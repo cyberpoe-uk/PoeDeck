@@ -92,6 +92,54 @@ class ProfileZoom(unittest.TestCase):
         self.assertEqual(app.profile['appearance'].get('dashboard_width',100),100)
         self.assertEqual(app.profile['appearance']['scale'],1)
 
+    def test_colour_picker_saves_without_an_extra_preview_click(self):
+        app=self.app
+        app.card_menu(app.cards['processes'])
+        def find(widget,kind):
+            if isinstance(widget,kind):return widget
+            if isinstance(widget,self.native.Gtk.Container):
+                for child in widget.get_children():
+                    result=find(child,kind)
+                    if result is not None:return result
+        chooser=find(app.drawer,self.native.Gtk.ColorChooserWidget)
+        orange=self.native.Gdk.RGBA();orange.parse('#ff7800')
+        chooser.set_rgba(orange);self.pump()
+        self.assertEqual(app.profile['card_colors']['processes'],'#ff7800')
+        app.save();self.pump()
+        self.assertEqual(self.native.Settings(app.root).profile['card_colors']['processes'],'#ff7800')
+        background=app.cards['processes'].get_style_context().get_background_color(self.native.Gtk.StateFlags.NORMAL)
+        self.assertAlmostEqual(background.red,1,places=2)
+        self.assertAlmostEqual(background.green,120/255,places=2)
+        self.assertAlmostEqual(background.blue,0,places=2)
+        # Opening or changing targets must not replace saved individual colours.
+        app.edit_menu();app.edit_actions['Card background colours'].clicked();self.pump()
+        self.assertEqual(app.profile['card_colors'],{'processes':'#ff7800'})
+        target=find(app.drawer,self.native.Gtk.ComboBoxText)
+        target.set_active_id('power');self.pump()
+        purple=self.native.Gdk.RGBA();purple.parse('#9141ac')
+        find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(purple)
+        app.save();self.pump()
+        self.assertEqual(app.profile['card_colors'],{'processes':'#ff7800','power':'#9141ac'})
+        before=deepcopy(app.profile['card_colors'])
+        app.open_settings('Card colours')
+        find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(orange)
+        self.assertEqual(app.profile['card_colors'],{key:'#ff7800' for key in self.native.CARDS})
+        app.cancel();self.pump()
+        self.assertEqual(app.profile['card_colors'],before)
+        app.open_settings('Card colours')
+        find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(orange)
+        app.save();self.pump()
+        self.assertEqual(self.native.Settings(app.root).profile['card_colors'],{key:'#ff7800' for key in self.native.CARDS})
+        # A later individual choice affects that card alone.
+        app.card_menu(app.cards['power'])
+        find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(purple)
+        app.save();self.pump()
+        self.assertEqual(app.profile['card_colors']['power'],'#9141ac')
+        self.assertEqual(app.profile['card_colors']['processes'],'#ff7800')
+        app.card_menu(app.cards['power'])
+        app.set_card_color('power',None);app.save();self.pump()
+        self.assertNotIn('power',app.profile['card_colors'])
+
     def tearDown(self):
         with patch.object(self.native.Gtk,'main_quit'):
             self.app.quit();self.app.window.destroy()

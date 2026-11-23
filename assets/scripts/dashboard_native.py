@@ -1245,6 +1245,7 @@ class Dashboard:
         content.pack_start(label(tip,wrap=True),False,False,0)
         self.edit_actions={}
         for text,callback in [('Move & resize cards',self.edit_layout),('Fit cards to screen',self.fit_cards_to_screen),('Refresh intervals',lambda:self.open_settings('Refresh intervals')),
+                              ('Card background colours',lambda:self.open_settings('Card colours')),
                               ('Appearance',lambda:self.open_settings('Appearance')),
                               ('Dashboard size & appearance',lambda:self.open_settings('Appearance')),('Add / hide cards',lambda:self.open_settings('Cards')),
                               ('Profiles',lambda:self.open_settings('Profiles'))]:
@@ -1367,6 +1368,7 @@ class Dashboard:
         for card in self.cards.values(): card.set_editing(False)
         content=self.drawer_page(section)
         if section=='Refresh intervals': self.refresh_settings(content)
+        elif section=='Card colours': self.card_colour_settings(content)
         elif section=='Appearance': self.appearance_settings(content)
         elif section=='Cards': self.card_settings(content)
         elif section=='Profiles': self.profile_settings(content)
@@ -1681,30 +1683,7 @@ class Dashboard:
         self.editing=False;self.control_stack.set_visible_child(self.healthbar)
         for item in self.cards.values():item.set_editing(False)
         content=self.drawer_page(CARDS[card.key][0]+' · edit')
-        content.pack_start(label('BACKGROUND COLOUR','heading'),False,False,0)
-        colour=Gtk.ColorChooserWidget()
-        colour.set_use_alpha(False)
-        rgba=Gdk.RGBA()
-        rgba.parse(self.profile.get('card_colors',{}).get(card.key,self.theme['card']))
-        colour.set_rgba(rgba)
-        colour.get_accessible().set_name('Card background colour')
-        def chosen(widget):
-            value=widget.get_rgba()
-            self.set_card_color(card.key,'#{:02x}{:02x}{:02x}'.format(
-                round(value.red*255),round(value.green*255),round(value.blue*255)))
-        palette_apply=button('Preview colour',lambda:chosen(colour))
-        line=box(False,8)
-        palette=Gtk.Expander(label='Choose background colour')
-        palette_body=box(True,6)
-        palette_body.pack_start(colour,False,False,0)
-        palette_body.pack_start(palette_apply,False,False,0)
-        palette.add(palette_body)
-        content.pack_start(palette,False,False,0)
-        def reset():
-            self.set_card_color(card.key,None)
-            rgba=Gdk.RGBA();rgba.parse(self.theme['card']);colour.set_rgba(rgba)
-        line.pack_start(button('Use theme default',reset),False,False,0)
-        content.pack_start(line,False,False,0)
+        self.card_colour_controls(content,card.key)
         sources=SOURCES.get(card.key,())
         if sources:
             content.pack_start(label('REFRESH INTERVALS','heading'),False,False,0)
@@ -1719,11 +1698,59 @@ class Dashboard:
         reveal(self.drawer)
         self.status.show();self.status.set_text('Changes remain a preview until you Save · Cancel restores previous settings')
 
+    def card_colour_settings(self,parent):
+        parent.pack_start(label('Choose All cards to replace every individual background colour, including hidden cards. You can customise individual cards again afterwards. Save keeps the preview; Cancel restores your previous colours.',wrap=True),False,False,0)
+        target=Gtk.ComboBoxText()
+        target.append('all','All cards')
+        for key,(title,_) in CARDS.items():target.append(key,title)
+        target.set_active_id('all')
+        target.get_accessible().set_name('Card colour target')
+        parent.pack_start(target,False,False,0)
+        controls=box(True,8);parent.pack_start(controls,False,False,0)
+        def selected(widget):
+            clear(controls)
+            self.card_colour_controls(controls,None if widget.get_active_id()=='all' else widget.get_active_id(),expanded=True)
+            controls.show_all()
+        target.connect('changed',selected)
+        selected(target)
+
+    def card_colour_controls(self,parent,key=None,expanded=False):
+        parent.pack_start(label('BACKGROUND COLOUR','heading'),False,False,0)
+        colour=Gtk.ColorChooserWidget()
+        colour.set_use_alpha(False)
+        colours=self.profile.get('card_colors',{})
+        initial=colours.get(key,self.theme['card']) if key is not None else (
+            next(iter(colours.values())) if len(colours)==len(CARDS) and len(set(colours.values()))==1 else self.theme['card'])
+        rgba=Gdk.RGBA();rgba.parse(initial);colour.set_rgba(rgba)
+        colour.get_accessible().set_name('All cards background colour' if key is None else 'Card background colour')
+        def chosen(widget,*_):
+            value=widget.get_rgba()
+            self.set_card_color(key,'#{:02x}{:02x}{:02x}'.format(
+                round(value.red*255),round(value.green*255),round(value.blue*255)))
+        handler=colour.connect('notify::rgba',chosen)
+        palette=Gtk.Expander(label='Choose background colour')
+        palette.set_expanded(expanded)
+        palette_body=box(True,6)
+        palette_body.pack_start(colour,False,False,0)
+        if key is None:
+            palette_body.pack_start(button('Apply selected colour to all cards',lambda:chosen(colour)),False,False,0)
+        palette.add(palette_body);parent.pack_start(palette,False,False,0)
+        parent.pack_start(label('Colour selections preview immediately. Save to keep them.',style='muted',wrap=True),False,False,0)
+        def reset():
+            self.set_card_color(key,None)
+            with colour.handler_block(handler):
+                rgba=Gdk.RGBA();rgba.parse(self.theme['card']);colour.set_rgba(rgba)
+        parent.pack_start(button('Use theme default for all cards' if key is None else 'Use theme default',reset),False,False,0)
+
     def set_card_color(self,key,value):
+        colours=deepcopy(self.profile.get('card_colors',{}))
+        if key is None:
+            colours={card:value for card in CARDS} if value is not None else {}
+        elif value is None:colours.pop(key,None)
+        else:colours[key]=value
+        if colours==self.profile.get('card_colors',{}):return
         self.transaction.checkpoint()
-        colours=self.profile.setdefault('card_colors',{})
-        if value is None: colours.pop(key,None)
-        else: colours[key]=value
+        self.profile['card_colors']=colours
         self.apply_appearance()
         self.update_edit_buttons()
 
