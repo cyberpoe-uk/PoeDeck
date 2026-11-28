@@ -9,6 +9,11 @@ poedeploy_detect_os() {
     POE_OS_ID=${ID:-unknown}
     POE_OS_VERSION=${VERSION_ID:-rolling/unknown}
     POE_OS_NAME=${PRETTY_NAME:-$POE_OS_ID}
+    # Preserve the previous Arch installer contract for systems with arch-release.
+    if [[ -f /etc/arch-release ]] && command -v pacman >/dev/null; then
+        POE_BACKEND=pacman
+        return 0
+    fi
     case "$POE_OS_ID" in
         arch)
             command -v pacman >/dev/null && POE_BACKEND=pacman ;;
