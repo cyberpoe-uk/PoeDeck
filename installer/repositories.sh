@@ -160,6 +160,8 @@ poedeploy_pacman_preflight() (
         { poedeploy_repo_error 'No Pacman repositories are enabled.'; return 1; }
     temp=$(mktemp -d -t poedeploy-repos-XXXXXXXX) || return 1
     trap 'sudo rm -rf -- "$temp"' EXIT
+    # Pacman's download user must be able to traverse the temporary database.
+    chmod 0755 "$temp" || return 1
     printf '%s\n' 'Checking Pacman repositories using a temporary database (no partial upgrade)...'
     sudo pacman --dbpath "$temp" --logfile /dev/null -Sy --noconfirm ||
         { poedeploy_repo_error 'Pacman repository refresh failed. Check mirrors, network and keyring.'; return 1; }
