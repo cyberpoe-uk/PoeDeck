@@ -43,6 +43,13 @@ poedeploy_package_install() {
             if declare -F ui_set_operation >/dev/null; then
                 ui_set_operation "Installing with APT: ${missing[*]}"
             fi
+            if [[ " ${missing[*]} " == *" code "* ]]; then
+                # PoeDeploy already configures Microsoft's repository for Code.
+                printf '%s\n' 'code code/add-microsoft-repo boolean false' |
+                    sudo debconf-set-selections || return 1
+                sudo env DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove --no-install-recommends install -- "${missing[@]}"
+                return $?
+            fi
             sudo apt-get -y --no-remove --no-install-recommends install -- "${missing[@]}"
             ;;
     esac
