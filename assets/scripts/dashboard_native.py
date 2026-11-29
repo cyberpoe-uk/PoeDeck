@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 
+import cairo
 import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
@@ -831,10 +832,9 @@ class Dashboard:
         self.theme_stamp=None
         self.theme={}
         self.history=History(self.root/'state/history.sqlite3')
+        self.tint_window=None
         self.window=Gtk.OffscreenWindow() if smoke else Gtk.Window(title='PoeDeck')
         self.window.set_app_paintable(True)
-        self.window.get_style_context().add_class('dashboard-tint')
-        self.window.connect('draw', self.draw_tint)
         visual=self.window.get_screen().get_rgba_visual()
         if visual:self.window.set_visual(visual)
         self.window.connect('destroy',lambda *_:self.quit())
@@ -846,11 +846,12 @@ class Dashboard:
             GtkLayerShell.set_layer(self.window,GtkLayerShell.Layer.BOTTOM)
             GtkLayerShell.set_keyboard_mode(self.window,GtkLayerShell.KeyboardMode.ON_DEMAND)
             GtkLayerShell.set_monitor(self.window,self.monitor)
-            # Let the tint extend beneath panels. Reserve space inside the surface.
-            GtkLayerShell.set_exclusive_zone(self.window,-1)
+            GtkLayerShell.set_exclusive_zone(self.window,0)
             for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM,GtkLayerShell.Edge.LEFT,GtkLayerShell.Edge.RIGHT):
                 GtkLayerShell.set_anchor(self.window,edge,True)
+            self.tint_window=self.create_tint_surface(visual)
         else:
+            self.style_tint(self.window)
             self.window.set_default_size(*size)
             if smoke: self.window.set_size_request(*size)
         self.provider=Gtk.CssProvider()
@@ -950,11 +951,12 @@ class Dashboard:
         self.spawn_listener('visualizer.py',[],self.receive_wave)
         self.ipc_path=self.root/'state/native.sock'
         self.start_ipc()
+        if self.tint_window is not None: self.tint_window.show()
         self.window.show_all()
         self.control_stack.set_visible_child(self.healthbar); self.drawer.hide()
         for card in self.cards.values(): card.set_editing(False)
         if not preview and (self.root/'state/home-visible').is_file() and (self.root/'state/home-visible').read_text().strip()=='false':
-            self.window.hide()
+            self.set_surface_visible(False)
         GLib.timeout_add_seconds(1,self.tick)
         GLib.timeout_add_seconds(5,self.poll_profile)
         if self.settings.error: self.message('Recovered default settings: '+self.settings.error)
@@ -980,7 +982,6 @@ class Dashboard:
         self.monitor=display.get_monitor(index)
         monitor=monitors[index] if index<len(monitors) else {}
         monitor_name=monitor.get('name') or self.monitor.get_model() or 'monitor'
-        self.panel_insets=monitor.get('reserved',[0,0,0,0])
         bounds=self.monitor.get_geometry()
         self.display_key=f'{monitor_name}:{bounds.width}x{bounds.height}@{self.monitor.get_scale_factor()}'
         if not getattr(self,'monitor_signal',None):
@@ -1118,14 +1119,35 @@ class Dashboard:
         horizontal=round(bounds.width*(1-appearance.get('dashboard_width',100)/100)/2)
         vertical=round(bounds.height*(1-appearance.get('dashboard_height',100)/100)/2)
         for edge in (GtkLayerShell.Edge.LEFT,GtkLayerShell.Edge.RIGHT):
-            GtkLayerShell.set_margin(self.window,edge,horizontal)
+            for window in (self.window,self.tint_window):
+                GtkLayerShell.set_margin(window,edge,horizontal)
         for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM):
-            GtkLayerShell.set_margin(self.window,edge,vertical)
-        left,top,right,bottom=(int(value) for value in self.panel_insets)
-        self.surface.set_margin_start(max(0,left-horizontal))
-        self.surface.set_margin_top(max(0,top-vertical))
-        self.surface.set_margin_end(max(0,right-horizontal))
-        self.surface.set_margin_bottom(max(0,bottom-vertical))
+            for window in (self.window,self.tint_window):
+                GtkLayerShell.set_margin(window,edge,vertical)
+
+    def create_tint_surface(self, visual):
+        window=Gtk.Window()
+        window.set_app_paintable(True)
+        if visual: window.set_visual(visual)
+        self.style_tint(window)
+        GtkLayerShell.init_for_window(window)
+        GtkLayerShell.set_namespace(window,'poedeck-tint')
+        GtkLayerShell.set_layer(window,GtkLayerShell.Layer.BACKGROUND)
+        GtkLayerShell.set_monitor(window,self.monitor)
+        GtkLayerShell.set_exclusive_zone(window,-1)
+        for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM,GtkLayerShell.Edge.LEFT,GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(window,edge,True)
+        window.connect('realize',lambda widget: widget.get_window().input_shape_combine_region(cairo.Region(),0,0))
+        return window
+
+    def style_tint(self, window):
+        window.get_style_context().add_class('dashboard-tint')
+        window.connect('draw',self.draw_tint)
+
+    def set_surface_visible(self, visible):
+        if self.tint_window is not None:
+            self.tint_window.set_visible(visible)
+        self.window.set_visible(visible)
 
     def draw_tint(self, window, context):
         Gtk.render_background(window.get_style_context(), context, 0, 0,
@@ -2053,8 +2075,8 @@ class Dashboard:
             self.visible=gate['visible'] or self.preview_window or self.smoke
             if (self.root/'disabled').exists(): self.quit(); return False
             if self.visible:
-                if not self.window.get_visible(): self.window.show()
-            else: self.window.hide()
+                if not self.window.get_visible(): self.set_surface_visible(True)
+            else: self.set_surface_visible(False)
         changed=set(payload)
         self.samples.update(payload)
         numeric={}
@@ -2399,7 +2421,9 @@ class Dashboard:
         self.closing=True
         if self.note_timer:
             GLib.source_remove(self.note_timer); self.save_note()
-        self.window.hide()
+        self.set_surface_visible(False)
+        if self.tint_window is not None:
+            self.tint_window.destroy()
         self.calendar_pool.shutdown(wait=False,cancel_futures=True)
         if hasattr(self,'engine'): self.engine.close()
         for child in self.children:

@@ -101,10 +101,13 @@ with tempfile.TemporaryDirectory(prefix='poedeck-header-wayland-') as temporary:
         panel.show_all();pump()
         print('Reserved test strip:',layer('poedeck-header-blocker'),flush=True)
         with patch.object(native.Engine,'start'), patch.object(native.Dashboard,'spawn_listener'), patch.object(native.Dashboard,'start_ipc'), \
-                patch.object(native.GtkLayerShell,'set_namespace', side_effect=lambda window,name:original_namespace(window,'poedeck-header-check')):
+                patch.object(native.GtkLayerShell,'set_namespace', side_effect=lambda window,name:original_namespace(window,'poedeck-header-check' if name == 'poedeck' else name)):
             app = native.Dashboard(root)
         app.run=Mock()
         pump(.7)
+        tint = layer('poedeck-tint')
+        monitor = monitors[0]
+        assert (tint['w'],tint['h']) == tuple(round(monitor[key]/monitor['scale']) for key in ('width','height'))
         for zone in (None,-1,0):
             if zone is not None: native.GtkLayerShell.set_exclusive_zone(app.window,zone)
             pump(.5)
@@ -112,7 +115,10 @@ with tempfile.TemporaryDirectory(prefix='poedeck-header-wayland-') as temporary:
             click(app.edit_button)
             editing = app.drawer.get_mapped()
             print('Edit opened:',editing,flush=True)
-            if editing: click(find(app.drawer,'Close'))
+            if editing:
+                click(find(app.drawer,'Profiles'))
+                assert any(isinstance(w,native.Gtk.Label) and w.get_text()=='Profiles' for w in descendants(app.drawer))
+                click(find(app.drawer,'Cancel'))
             before=app.profile['appearance']['scale']
             zoom = find(app.header_controls,'+')
             click(zoom)
