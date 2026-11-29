@@ -6,4 +6,4 @@ trap poedeck_release_cleanup EXIT
 printf 'POEDECK_UPDATE_STAGE=download\n'
 poedeck_prepare_release
 printf 'POEDECK_UPDATE_STAGE=install\n'
-poedeck_install_latest --skip-deps --non-interactive --no-integrate
+poedeck_install_latest --skip-deps --non-interactive --no-integrate --no-start

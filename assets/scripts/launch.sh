@@ -4,13 +4,7 @@ case "$1" in
     gpu) exec kitty --class dashboard-nvtop nvtop ;;
     network) exec kitty --class dashboard-network sh -c 'ip -brief address; printf "\nROUTES\n"; ip route; printf "\nPress Enter to close"; read -r answer' ;;
     system-upgrade)
-        if [[ -f "$(dirname -- "$0")/../update-ref" ]]; then
-            backend=apt
-        elif command -v pacman >/dev/null; then
-            backend=pacman
-        else
-            exit 2
-        fi
+        backend=$("$(dirname -- "$0")/arch-status.sh" backend) || exit 2
         exec kitty --class dashboard-updates sh -c '
             case "$1" in
                 apt) sudo apt-get update &&
@@ -27,7 +21,7 @@ case "$1" in
         ' poedeck-upgrade "$backend"
         ;;
     updates)
-        if [[ -f "$(dirname -- "$0")/../update-ref" ]]; then
+        if [[ $("$(dirname -- "$0")/arch-status.sh" backend) == apt ]]; then
             exec kitty --class dashboard-updates sh -c 'printf "Updates from the local APT index\n"; apt list --upgradable; printf "\nPress Enter to close"; read -r answer'
         fi
         exec kitty --class dashboard-updates sh -c 'checkupdates; result=$?; if [ "$result" = 2 ]; then echo "System is up to date."; elif [ "$result" != 0 ]; then echo "Update check failed."; fi; printf "\nPress Enter to close"; read -r answer' ;;

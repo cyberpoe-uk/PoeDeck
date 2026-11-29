@@ -319,7 +319,8 @@ def install(args, root):
     atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDeck Settings\n'
            'Comment=Change dashboard size and appearance\nExec=' + launcher_command +
            '\nIcon=preferences-desktop-display\nTerminal=false\nCategories=Settings;DesktopSettings;\n')
-    manifest.update({'bin': str(binpath), 'backup': str(backup), 'settings_launcher': str(launcher)})
+    manifest.update({'bin': str(binpath), 'backup': str(backup), 'settings_launcher': str(launcher),
+                     'package_backend': 'apt' if apt_platform() else 'pacman'})
     if not args.no_integrate:
         previous = hypr.read_text()
         atomic(hypr, without_hook(previous).rstrip() + '\n\n' + hook_text(root) + '\n', hypr.stat().st_mode & 0o777)

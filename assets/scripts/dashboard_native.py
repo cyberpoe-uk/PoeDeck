@@ -801,7 +801,7 @@ class Card(Gtk.EventBox):
 class Dashboard:
     def __init__(self, root, preview=False, smoke=False, size=(1440,960)):
         self.root=Path(root)
-        self.apt_preview=(self.root/'update-ref').is_file()
+        self.apt_preview=read_json(self.root/'install.json',{}).get('package_backend')=='apt'
         self.settings=Settings(root)
         self.transaction=None
         self.editing=False
@@ -833,6 +833,8 @@ class Dashboard:
         self.history=History(self.root/'state/history.sqlite3')
         self.window=Gtk.OffscreenWindow() if smoke else Gtk.Window(title='PoeDeck')
         self.window.set_app_paintable(True)
+        self.window.get_style_context().add_class('dashboard-tint')
+        self.window.connect('draw', self.draw_tint)
         visual=self.window.get_screen().get_rgba_visual()
         if visual:self.window.set_visual(visual)
         self.window.connect('destroy',lambda *_:self.quit())
@@ -844,9 +846,8 @@ class Dashboard:
             GtkLayerShell.set_layer(self.window,GtkLayerShell.Layer.BOTTOM)
             GtkLayerShell.set_keyboard_mode(self.window,GtkLayerShell.KeyboardMode.ON_DEMAND)
             GtkLayerShell.set_monitor(self.window,self.monitor)
-            # Respect panel reservations so the header sits below the status
-            # bar's input region and its controls receive pointer events.
-            GtkLayerShell.set_exclusive_zone(self.window,0)
+            # Let the tint extend beneath panels. Reserve space inside the surface.
+            GtkLayerShell.set_exclusive_zone(self.window,-1)
             for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM,GtkLayerShell.Edge.LEFT,GtkLayerShell.Edge.RIGHT):
                 GtkLayerShell.set_anchor(self.window,edge,True)
         else:
@@ -855,8 +856,7 @@ class Dashboard:
         self.provider=Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(),self.provider,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.overlay=Gtk.Overlay(); self.window.add(self.overlay)
-        self.surface=box(True,10); self.surface.set_border_width(16)
-        self.surface.get_style_context().add_class('dashboard')
+        self.surface=box(True,10); self.surface.set_border_width(24)
         self.overlay.add(self.surface)
         self.header=box(False,10)
         self.header.get_style_context().add_class('dashboard-header')
@@ -932,7 +932,7 @@ class Dashboard:
         self.status=label('','freshness')
         self.surface.pack_end(self.status,False,False,0)
         self.drawer=box(True,10)
-        self.drawer.set_border_width(16)
+        self.drawer.set_border_width(24)
         self.drawer.set_size_request(490,-1)
         self.drawer.set_halign(Gtk.Align.END); self.drawer.set_valign(Gtk.Align.FILL)
         self.drawer.set_margin_top(12); self.drawer.set_margin_bottom(12); self.drawer.set_margin_end(12)
@@ -978,7 +978,9 @@ class Dashboard:
         index=selector if type(selector) is int else next((i for i,m in enumerate(monitors) if m.get('name')==selector),0)
         index=max(0,min(index,display.get_n_monitors()-1))
         self.monitor=display.get_monitor(index)
-        monitor_name=monitors[index].get('name','monitor') if index<len(monitors) else self.monitor.get_model() or 'monitor'
+        monitor=monitors[index] if index<len(monitors) else {}
+        monitor_name=monitor.get('name') or self.monitor.get_model() or 'monitor'
+        self.panel_insets=monitor.get('reserved',[0,0,0,0])
         bounds=self.monitor.get_geometry()
         self.display_key=f'{monitor_name}:{bounds.width}x{bounds.height}@{self.monitor.get_scale_factor()}'
         if not getattr(self,'monitor_signal',None):
@@ -1047,7 +1049,7 @@ class Dashboard:
             return 'rgba('+','.join(str(int(value[i:i+2],16)) for i in (0,2,4))+','+str(alpha)+')'
         css=f'''
         window {{ background: transparent; color: {colors['foreground']}; }}
-        .dashboard {{ background: {rgba('background',appearance['opacity'])}; }}
+        window.dashboard-tint {{ background: {rgba('background',appearance['opacity'])}; }}
         * {{ font-family: "JetBrains Mono", monospace; font-size: {font}px; }}
         .card, .rail {{ background: {rgba('card', min(1,appearance['opacity']+.12))}; border: 1px solid {colors['border']}; border-radius: 10px; }}
         .edit-cover {{ background: rgba(180,150,240,.035); }}
@@ -1090,6 +1092,8 @@ class Dashboard:
         {metric_css}
         .drawer {{ background: {colors['background']}; border: 1px solid {colors['accent']}; border-radius: 10px; }}
         popover, menu {{ background: {colors['background']}; color: {colors['foreground']}; }}
+        popover {{ padding: 8px; }}
+        menu menuitem {{ padding: 6px 12px; }}
         scrollbar slider {{ min-width: 5px; min-height: 20px; background: {colors['border']}; border-radius: 3px; }}
         '''
         for key, value in self.profile.get('card_colors', {}).items():
@@ -1117,6 +1121,16 @@ class Dashboard:
             GtkLayerShell.set_margin(self.window,edge,horizontal)
         for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM):
             GtkLayerShell.set_margin(self.window,edge,vertical)
+        left,top,right,bottom=(int(value) for value in self.panel_insets)
+        self.surface.set_margin_start(max(0,left-horizontal))
+        self.surface.set_margin_top(max(0,top-vertical))
+        self.surface.set_margin_end(max(0,right-horizontal))
+        self.surface.set_margin_bottom(max(0,bottom-vertical))
+
+    def draw_tint(self, window, context):
+        Gtk.render_background(window.get_style_context(), context, 0, 0,
+                              window.get_allocated_width(), window.get_allocated_height())
+        return False
 
     def build_cards(self):
         saved=self.profile['layouts'].get(self.display_key)
@@ -1364,6 +1378,7 @@ class Dashboard:
         heading.pack_end(button('×',self.close_panel,'Close panel'),False,False,0)
         self.drawer.pack_start(heading,False,False,0)
         content=box(True,10)
+        content.set_border_width(6)
         self.drawer.pack_start(scroll(content),True,True,0)
         controls=box(False,7)
         if editable:

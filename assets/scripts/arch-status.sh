@@ -6,6 +6,11 @@ apt_platform() {
     [[ " $ID $ID_LIKE " == *" debian "* || " $ID $ID_LIKE " == *" ubuntu "* ]] && command -v dpkg-query >/dev/null
 }
 case "${1:-system}" in
+    backend)
+        if apt_platform; then echo apt
+        elif command -v pacman >/dev/null; then echo pacman
+        else exit 2
+        fi ;;
     system)
         seconds=$(cut -d. -f1 /proc/uptime)
         days=$((seconds / 86400)); hours=$((seconds / 3600 % 24)); minutes=$((seconds / 60 % 60))

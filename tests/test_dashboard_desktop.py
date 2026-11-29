@@ -113,8 +113,17 @@ class Activation(unittest.TestCase):
                 patch.object(desktop, 'call', side_effect=call), \
                 patch.object(desktop, 'start', side_effect=call), patch.object(desktop, 'remember'):
             desktop.launch(app('firefox'))
-        self.assertIn(('hyprctl', 'eval', 'hl.dispatch(hl.dsp.focus({workspace = "3"}))'), commands)
-        self.assertEqual(commands[-1], ('gio', 'launch', '/applications/firefox.desktop'))
+        self.assertEqual(commands[0], ('gio', 'launch', '/applications/firefox.desktop'))
+        self.assertEqual(commands[-1], ('hyprctl', 'eval', 'hl.dispatch(hl.dsp.focus({workspace = "3"}))'))
+
+    def test_failed_launch_reports_the_app_and_does_not_switch_workspaces(self):
+        with patch.object(desktop, 'focus', return_value=False), \
+                patch.object(desktop, 'start', side_effect=FileNotFoundError('gio')), \
+                patch.object(desktop, 'leave_home') as switch, patch.object(desktop, 'remember') as remember:
+            with self.assertRaisesRegex(RuntimeError, 'Could not open Firefox'):
+                desktop.launch(app('firefox'))
+        switch.assert_not_called()
+        remember.assert_not_called()
 
     def test_gui_child_does_not_keep_the_launch_action_waiting_on_output_pipes(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -195,9 +195,12 @@ def leave_home():
 
 def launch(app):
     if not focus(app):
-        leave_home()
         # GIO handles Desktop Entry field codes, quoting, Flatpak and Terminal=true.
-        start('gio', 'launch', app['path'])
+        try:
+            start('gio', 'launch', app['path'])
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"Could not open {app['name']}: {error}") from error
+        leave_home()
     remember([app['id']])
 
 

@@ -10,7 +10,7 @@ shares, idle controls and power profiles. See [the feature guide](FEATURES.md).
 Run as your normal desktop user, without sudo:
 
 ```bash
-git clone --branch v0.1.0 https://github.com/cyberpoe-uk/PoeDeck.git
+git clone --branch v0.1.1 https://github.com/cyberpoe-uk/PoeDeck.git
 cd PoeDeck
 bash install.sh --dry-run --no-integrate
 bash install.sh
