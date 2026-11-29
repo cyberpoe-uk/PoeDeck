@@ -73,11 +73,16 @@ def clear(widget):
     for child in widget.get_children(): widget.remove(child)
 
 
-def row(parent, name, value, style=''):
+def row(parent, name, value, style='', action=None):
     line = box(False, 12)
-    key, val = label(name, style or 'muted'), label(value, style)
-    val.set_xalign(1)
-    val.set_selectable(True)
+    key = label(name, style or 'muted')
+    if action is None:
+        val = label(value, style)
+        val.set_xalign(1)
+        val.set_selectable(True)
+    else:
+        val = button(str(value), action)
+        val.set_halign(Gtk.Align.END)
     val.set_tooltip_text(str(value))
     line.pack_start(key, True, True, 0)
     line.pack_end(val, True, True, 0)
@@ -423,14 +428,17 @@ class Card(Gtk.EventBox):
             for name, value in [('Kernel',data.get('kernel','—')),('Uptime',data.get('uptime','—')),
                                 ('Packages',self.value('packages','—'))]: row(self.body,name,value)
             updates=self.value('updates','—')
-            update_value=row(self.body,'Updates',updates)
+            upgrade = lambda: self.app.run('launch.sh', 'system-upgrade')
+            update_value=row(self.body,'Updates',updates,action=upgrade)
             try: count=int(str(updates).strip())
             except ValueError: count=-1
             error=self.app.samples.get('updates',{}).get('error')
             if error: count=-1
             state='unknown' if count<0 else 'current' if count==0 else 'critical' if count>50 else 'pending'
             update_value.get_style_context().add_class('updates-'+state)
-            update_value.set_tooltip_text(error or ('Update count unavailable' if count<0 else 'Up to date' if count==0 else f"{count} update{'s' if count!=1 else ''} available"))
+            tooltip = error or ('Update count unavailable' if count<0 else 'Up to date' if count==0 else f"{count} update{'s' if count!=1 else ''} available")
+            tooltip += '\nReview a system upgrade in a terminal'
+            update_value.set_tooltip_text(tooltip)
         elif key == 'system':
             data = self.value('system_info',{})
             for name, field in [('OS','os'),('CPU','cpu'),('GPU','gpu'),('Memory','memory'),('Home disk','disk')]:
