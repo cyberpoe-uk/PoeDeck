@@ -1,5 +1,5 @@
 """Real clicks on an isolated display:
-POEDASH_GUI_TEST=1 GDK_BACKEND=x11 xvfb-run -a -s '-screen 0 2560x1440x24' \
+POEDECK_GUI_TEST=1 GDK_BACKEND=x11 xvfb-run -a -s '-screen 0 2560x1440x24' \
     python3 -m unittest discover -s tests -p test_dashboard_buttons_ui.py -v
 """
 import ctypes
@@ -11,15 +11,15 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'assets/scripts'))
 
 
-@unittest.skipUnless(os.environ.get('POEDASH_GUI_TEST') == '1', 'Requires an isolated X11 display')
+@unittest.skipUnless(os.environ.get('POEDECK_GUI_TEST') == '1', 'Requires an isolated X11 display')
 class ButtonRefresh(unittest.TestCase):
     def setUp(self):
         import dashboard_native as native
         self.native = native
-        self.temporary = tempfile.TemporaryDirectory(prefix='poedash-buttons-')
+        self.temporary = tempfile.TemporaryDirectory(prefix='poedeck-buttons-')
         self.addCleanup(self.temporary.cleanup)
         self.x11 = ctypes.CDLL('libX11.so.6')
         self.xtst = ctypes.CDLL('libXtst.so.6')

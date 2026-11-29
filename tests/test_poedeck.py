@@ -13,21 +13,21 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-import poedash
+import poedeck
 
 
 class Installation(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='poedash test ')
+        self.temp = tempfile.TemporaryDirectory(prefix='poedeck test ')
         self.home = Path(self.temp.name)
         self.env = patch.dict(os.environ, {'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.home / '.config'),
             'XDG_DATA_HOME': str(self.home / '.local/share'), 'XDG_STATE_HOME': str(self.home / '.local/state'), 'XDG_CACHE_HOME': str(self.home / '.cache')})
         self.env.start()
-        self.root = self.home / '.config/poedash'
+        self.root = self.home / '.config/poedeck'
         self.hypr = self.home / '.config/hypr/hyprland.lua'
         self.hypr.parent.mkdir(parents=True)
         self.hypr.write_text('-- keep my compositor config\n')
-        self.monitor = patch.object(poedash, 'monitor_info', return_value={'name': 'TEST-1', 'width': 1920, 'height': 1080, 'scale': 1})
+        self.monitor = patch.object(poedeck, 'monitor_info', return_value={'name': 'TEST-1', 'width': 1920, 'height': 1080, 'scale': 1})
         self.monitor.start()
         self.args = argparse.Namespace(skip_deps=True, dry_run=False, no_integrate=False,
                                        hyprland_config=None, name=None, non_interactive=True,
@@ -39,7 +39,7 @@ class Installation(unittest.TestCase):
         self.temp.cleanup()
 
     def install(self):
-        poedash.install(self.args, self.root)
+        poedeck.install(self.args, self.root)
 
     def test_install_upgrade_uninstall_preserves_user_data(self):
         self.install()
@@ -57,36 +57,36 @@ class Installation(unittest.TestCase):
         (self.root / 'state/history.fixture').write_text('saved history')
         self.hypr.write_text(self.hypr.read_text() + '-- later user edit\n')
         self.install()
-        self.assertEqual(self.hypr.read_text().count(poedash.BEGIN), 1)
-        self.assertEqual(poedash.settings(self.root)['name'], 'My Workstation')
+        self.assertEqual(self.hypr.read_text().count(poedeck.BEGIN), 1)
+        self.assertEqual(poedeck.settings(self.root)['name'], 'My Workstation')
         self.assertEqual((self.root / 'colors.scss').read_text(), '// custom palette')
         self.assertFalse((self.root / 'obsolete-interface-file').exists())
         self.assertTrue((self.root / 'disabled').exists())
         self.assertFalse((self.root / 'layout.json').exists())
-        self.assertEqual(poedash.settings(self.root)['calendar'], 'google')
+        self.assertEqual(poedeck.settings(self.root)['calendar'], 'google')
         self.assertEqual((self.root / 'dashboard.json').read_text(), dashboard)
         self.assertEqual((self.root / 'dashboard.json').stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.root / 'state/history.fixture').read_text(), 'saved history')
         self.assertTrue((self.root / 'scripts/dashboard_native.py').is_file())
-        launcher = self.home / '.local/share/applications/poedash-settings.desktop'
+        launcher = self.home / '.local/share/applications/poedeck-settings.desktop'
         self.assertIn('display-settings.py', launcher.read_text())
-        self.assertIn('Name=PoeDash Settings', launcher.read_text())
+        self.assertIn('Name=PoeDeck Settings', launcher.read_text())
         self.assertTrue((self.root / 'scripts/workspace.py').stat().st_mode & 0o111)
-        self.assertEqual((self.root / 'dashboard-id').read_text(), 'poedash\n')
-        self.assertEqual((self.home / '.config/poedeploy/dashboard').read_text(), 'poedash\n')
+        self.assertEqual((self.root / 'dashboard-id').read_text(), 'poedeck\n')
+        self.assertEqual((self.home / '.config/poedeploy/dashboard').read_text(), 'poedeck\n')
         import tomllib
         theme = self.home / '.config/matugen/config.toml'
-        self.assertIn('poedash', tomllib.loads(theme.read_text())['templates'])
+        self.assertIn('poedeck', tomllib.loads(theme.read_text())['templates'])
         self.assertIn('config', tomllib.loads(theme.read_text()))
-        with patch.object(poedash.shutil, 'which', return_value=None):
-            poedash.uninstall(self.root)
+        with patch.object(poedeck.shutil, 'which', return_value=None):
+            poedeck.uninstall(self.root)
         self.assertIn('-- later user edit', self.hypr.read_text())
-        self.assertNotIn(poedash.BEGIN, self.hypr.read_text())
-        self.assertNotIn('poedash', theme.read_text())
+        self.assertNotIn(poedeck.BEGIN, self.hypr.read_text())
+        self.assertNotIn('poedeck', theme.read_text())
         self.assertTrue((self.root / 'settings.json').exists())
-        self.assertFalse((self.home / '.local/bin/poedash').exists())
+        self.assertFalse((self.home / '.local/bin/poedeck').exists())
         self.assertFalse(launcher.exists())
-        self.assertEqual(len(list((self.home / '.local/state/poedash/backups').iterdir())), 2)
+        self.assertEqual(len(list((self.home / '.local/state/poedeck/backups').iterdir())), 2)
 
     def test_dry_run_writes_nothing(self):
         before = sorted(str(p) for p in self.home.rglob('*'))
@@ -95,11 +95,11 @@ class Installation(unittest.TestCase):
         self.assertEqual(before, sorted(str(p) for p in self.home.rglob('*')))
 
     def test_dependency_installation_uses_only_native_runtime_packages(self):
-        with patch.object(poedash, 'apt_platform', return_value=False), \
-                patch.object(poedash.shutil, 'which', return_value='/usr/bin/pacman'), \
-                patch.object(poedash.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)), \
-                patch.object(poedash, 'run') as install:
-            poedash.dependencies()
+        with patch.object(poedeck, 'apt_platform', return_value=False), \
+                patch.object(poedeck.shutil, 'which', return_value='/usr/bin/pacman'), \
+                patch.object(poedeck.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)), \
+                patch.object(poedeck, 'run') as install:
+            poedeck.dependencies()
         packages=install.call_args.args[0]
         self.assertEqual(packages[:4],['sudo','pacman','-S','--needed'])
         for needed in ('python-gobject','python-cairo','gtk-layer-shell','gtk3'):
@@ -107,11 +107,11 @@ class Installation(unittest.TestCase):
         self.assertTrue(set(packages).isdisjoint({'eww','gcc','pkgconf','socat'}))
 
     def test_apt_dependencies_use_shared_transaction_and_distribution_gtk(self):
-        with patch.object(poedash, 'apt_platform', return_value=True), \
-                patch.object(poedash, 'run') as install:
-            poedash.dependencies(dry_run=True)
+        with patch.object(poedeck, 'apt_platform', return_value=True), \
+                patch.object(poedeck, 'run') as install:
+            poedeck.dependencies(dry_run=True)
             install.assert_not_called()
-            poedash.dependencies()
+            poedeck.dependencies()
         argv = install.call_args.args[0]
         self.assertIn('poedeploy_package_install "$@"', argv[2])
         self.assertIn('gir1.2-gtklayershell-0.1', argv)
@@ -121,12 +121,12 @@ class Installation(unittest.TestCase):
     def test_apt_manual_install_preserves_compositor_config(self):
         self.args.no_integrate = True
         before = self.hypr.read_text()
-        with patch.object(poedash, 'apt_platform', return_value=True):
+        with patch.object(poedeck, 'apt_platform', return_value=True):
             self.install()
         self.assertEqual(self.hypr.read_text(), before)
         ref = (self.root / 'update-ref').read_text().strip()
-        self.assertIn(ref, ('main', 'feature/debian-support'))
-        self.assertEqual((self.root / 'update-checkout').is_file(), ref == 'feature/debian-support')
+        self.assertEqual(ref, 'stable')
+        self.assertEqual((self.root / 'update-checkout').is_file(), False)
         self.assertTrue((self.root / 'scripts/dashboard_native.py').is_file())
 
     def test_files_only_refresh_preserves_existing_startup_registration(self):
@@ -135,7 +135,7 @@ class Installation(unittest.TestCase):
         self.install()
         manifest = json.loads((self.root / 'install.json').read_text())
         self.assertEqual(manifest['hyprland_config'], str(self.hypr))
-        self.assertEqual(self.hypr.read_text().count(poedash.BEGIN), 1)
+        self.assertEqual(self.hypr.read_text().count(poedeck.BEGIN), 1)
 
     def test_doctor_succeeds_without_eww_or_a_host_compiler(self):
         self.install()
@@ -144,14 +144,14 @@ class Installation(unittest.TestCase):
         def execute(argv,**kwargs):
             payload=json.dumps({'version':'0.57.1'}) if argv[0]=='hyprctl' else ''
             return subprocess.CompletedProcess(argv,0,payload,'')
-        with patch.object(poedash.shutil,'which',side_effect=available), patch.object(poedash,'run',side_effect=execute):
-            self.assertEqual(poedash.doctor(self.root),0)
+        with patch.object(poedeck.shutil,'which',side_effect=available), patch.object(poedeck,'run',side_effect=execute):
+            self.assertEqual(poedeck.doctor(self.root),0)
 
     def test_theme_update_does_not_start_another_renderer_when_dashboard_is_closed(self):
         self.install()
         wallpaper=self.home/'wallpaper.png'; wallpaper.touch()
-        with patch.object(poedash,'run') as generate, patch.object(poedash,'native_control',return_value=False):
-            poedash.theme(self.root,wallpaper)
+        with patch.object(poedeck,'run') as generate, patch.object(poedeck,'native_control',return_value=False):
+            poedeck.theme(self.root,wallpaper)
         generate.assert_called_once()
         self.assertEqual(generate.call_args.args[0][0],'matugen')
 
@@ -160,15 +160,15 @@ class Installation(unittest.TestCase):
         (self.root / 'state').mkdir(exist_ok=True)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
             server.bind(str(self.root / 'state/native.sock'))
-            with patch.object(poedash, 'native_control'):
+            with patch.object(poedeck, 'native_control'):
                 self.install()
-        for backup in (self.home / '.local/state/poedash/backups').iterdir():
+        for backup in (self.home / '.local/state/poedeck/backups').iterdir():
             self.assertFalse((backup / 'config/state/native.sock').exists())
 
     def test_interactive_desktop_install_refreshes_running_dashboard(self):
         self.args.no_start = False
         with patch.dict(os.environ, {'HYPRLAND_INSTANCE_SIGNATURE': 'test', 'WAYLAND_DISPLAY': 'wayland-1'}), \
-                patch.object(poedash, 'refresh') as launch:
+                patch.object(poedeck, 'refresh') as launch:
             self.install()
         launch.assert_called_once_with(self.root)
 
@@ -182,7 +182,7 @@ class Installation(unittest.TestCase):
         (self.root/'state/eww-host').mkdir()
         (self.root/'state/eww-host/module.so').write_bytes(b'old module')
         (self.root/'state/user-data.json').write_text('{"keep":true}')
-        with patch.object(poedash, 'retire_legacy_surface'):
+        with patch.object(poedeck, 'retire_legacy_surface'):
             self.install()
         for filename in ('surface-backend','eww.yuck','eww.scss','scripts/refresh.py',
                          'scripts/eww-host.py','scripts/eww_embed.py','scripts/layout.py',
@@ -194,56 +194,16 @@ class Installation(unittest.TestCase):
         self.install()
         self.assertIn('cd "$root"', (self.root / 'scripts/start.sh').read_text())
 
-    def test_recognised_legacy_dashboard_is_backed_up_and_retired(self):
+    def test_clean_install_leaves_poedash_and_other_dashboards_untouched(self):
+        old = self.home / '.config/poedash'
+        old.mkdir(parents=True)
+        (old / 'dashboard.json').write_text('{"keep":true}')
         legacy = self.home / '.config/eww'
-        legacy.mkdir(parents=True)
-        (legacy / 'eww.yuck').write_text('(label :text "MY DASHBOARD")')
-        (legacy / 'old-interface').write_text('legacy')
-        custom = self.hypr.parent / 'custom.lua'
-        custom.write_text('-- BEGIN OLDHOME\nhl.exec_cmd("~/.config/eww/scripts/start.sh")\n-- END OLDHOME\n-- BEGIN OTHER\n-- keep me\n-- END OTHER\n')
+        legacy.mkdir()
+        (legacy / 'eww.yuck').write_text('MY DASHBOARD')
         self.install()
-        self.assertFalse(legacy.exists())
-        backups = list((self.home / '.local/state/poedash/backups').iterdir())
-        self.assertEqual((backups[0] / 'retired-legacy-eww/old-interface').read_text(), 'legacy')
-        self.assertNotIn('.config/eww/scripts/start.sh', custom.read_text())
-        self.assertIn('-- keep me', custom.read_text())
-        self.assertNotIn('OLDHOME', custom.read_text())
-        self.assertIn('-- BEGIN OTHER', custom.read_text())
-
-    def test_legacy_eww_preferences_and_state_survive_upgrades(self):
-        legacy = self.home / '.config/eww'
-        legacy.mkdir(parents=True)
-        (legacy / 'eww.yuck').write_text('(label :text "MY DASHBOARD")')
-        (legacy / 'colors.scss').write_text('// laptop palette')
-        (legacy / 'layout.json').write_text('{"density":"compact","calendar":"auto"}')
-        (legacy / 'disabled').touch()
-        (legacy / 'state').mkdir()
-        (legacy / 'state/custom.json').write_text('{"keep":true}')
-        self.install()
-        self.assertEqual((self.root / 'colors.scss').read_text(), '// laptop palette')
-        self.assertFalse((self.root / 'layout.json').exists())
-        self.assertEqual(poedash.settings(self.root)['calendar'], 'auto')
-        self.assertTrue((self.root / 'disabled').exists())
-        self.assertTrue((self.root / 'state/custom.json').exists())
-        self.install()
-        self.assertTrue((self.root / 'state/custom.json').exists())
-
-    def test_install_removes_retired_theme_and_launcher_without_readding_them(self):
-        legacy = self.home / '.config/eww'
-        legacy.mkdir(parents=True)
-        (legacy / 'eww.yuck').write_text('PenDash')
-        old_command = self.home / '.local/bin/pendash'
-        old_command.parent.mkdir(parents=True)
-        old_command.write_text('old launcher')
-        theme = self.home / '.config/matugen/config.toml'
-        theme.parent.mkdir(parents=True)
-        theme.write_text('[config]\n[templates.eww]\noutput_path="~/.config/eww/colors.scss"\n[templates.keep]\noutput_path="keep.scss"\n')
-        self.install()
-        self.assertFalse(legacy.exists())
-        self.assertFalse(old_command.exists())
-        self.assertNotIn('templates.eww', theme.read_text())
-        self.assertIn('templates.keep', theme.read_text())
-        self.assertIn('templates.poedash', theme.read_text())
+        self.assertEqual((old / 'dashboard.json').read_text(), '{"keep":true}')
+        self.assertEqual((legacy / 'eww.yuck').read_text(), 'MY DASHBOARD')
 
     def test_old_launcher_settings_are_migrated_to_general_dashboard(self):
         self.install()
@@ -251,17 +211,17 @@ class Installation(unittest.TestCase):
                'network_width': 450, 'lower_height': 210}, 'launchers': {}, 'web_ctf': {}}
         (self.root / 'settings.json').write_text(json.dumps(old))
         self.install()
-        cfg = poedash.settings(self.root)
-        self.assertEqual(cfg['name'], 'PoeDash')
+        cfg = poedeck.settings(self.root)
+        self.assertEqual(cfg['name'], 'PoeDeck')
         self.assertEqual(set(cfg), {'name', 'monitor', 'calendar'})
 
     def test_render_preserves_named_monitor_and_user_settings(self):
         self.install()
-        cfg = poedash.settings(self.root)
+        cfg = poedeck.settings(self.root)
         cfg['monitor'] = 'eDP-1'
         (self.root / 'settings.json').write_text(json.dumps(cfg))
         before = (self.root / 'settings.json').read_text()
-        poedash.render(self.root)
+        poedeck.render(self.root)
         self.assertEqual((self.root / 'settings.json').read_text(), before)
         self.assertIn(str(self.root / 'disabled'), (self.root / 'hyprland.lua').read_text())
         self.assertNotIn('eww', (self.root / 'hyprland.lua').read_text().lower())
@@ -270,13 +230,13 @@ class Installation(unittest.TestCase):
         self.install()
         if shutil.which('luac'):
             subprocess.run(['luac', '-p', str(self.root / 'hyprland.lua')], check=True)
-        result = subprocess.run([str(self.home / '.local/bin/poedash'), 'render'], capture_output=True, text=True)
+        result = subprocess.run([str(self.home / '.local/bin/poedeck'), 'render'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_custom_name_and_general_monitor_collectors(self):
         self.args.name = 'Studio PC'
         self.install()
-        self.assertEqual(poedash.settings(self.root)['name'], 'Studio PC')
+        self.assertEqual(poedeck.settings(self.root)['name'], 'Studio PC')
         self.assertIn('desktop.py', (self.root / 'scripts/media-control.sh').read_text())
         self.assertTrue((self.root / 'scripts/desktop.py').stat().st_mode & 0o111)
         for script in ('system-info.py', 'processes.py', 'power.py', 'media.py', 'thunderbird-calendar.py'):

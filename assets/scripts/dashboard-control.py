@@ -15,8 +15,8 @@ import tempfile
 import time
 
 
-DASHBOARD_ID = 'poedash'
-DASHBOARD_NAME = 'PoeDash'
+DASHBOARD_ID = 'poedeck'
+DASHBOARD_NAME = 'PoeDeck'
 
 
 def validate_update_target(root):
@@ -55,7 +55,7 @@ def module(root):
 
 
 def update_cache():
-    return Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'poedash'
+    return Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'poedeck'
 
 
 def update_notice(message, failed=False):
@@ -97,8 +97,8 @@ def install_update(root, log):
         for line in process.stdout:
             log.write(line)
             log.flush()
-            phase = line.strip().removeprefix('POEDASH_UPDATE_STAGE=')
-            if line.startswith('POEDASH_UPDATE_STAGE=') and phase in stages:
+            phase = line.strip().removeprefix('POEDECK_UPDATE_STAGE=')
+            if line.startswith('POEDECK_UPDATE_STAGE=') and phase in stages:
                 stage, progress = stages[phase]
                 update_status('running', stage, progress)
         code = process.wait()
@@ -150,7 +150,7 @@ def run_update(root):
                             break
                         time.sleep(.5)
                     else:
-                        raise RuntimeError('Installed, but the dashboard did not reopen. Try poedash start.')
+                        raise RuntimeError('Installed, but the dashboard did not reopen. Try poedeck start.')
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                 print(str(exc), file=log, flush=True)
                 update_status('failed', 'Update failed', 0, f'{exc}. Details: {log_path}')

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('temps', ROOT / 'apps/poedash/assets/scripts/cpu-temperature.py')
+spec = importlib.util.spec_from_file_location('temps', ROOT / 'assets/scripts/cpu-temperature.py')
 temps = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(temps)
 

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts'
+SCRIPTS = Path(__file__).resolve().parents[1] / 'assets/scripts'
 sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location('power_control', SCRIPTS / 'power-control.py')
 power = importlib.util.module_from_spec(spec)
@@ -115,7 +115,7 @@ class PowerPolicy(unittest.TestCase):
         self.assertEqual((data['active'], data['mode']), ('balanced', 'Manual / external'))
 
     def test_uninstall_removes_owned_service_and_enabled_link(self):
-        unit = self.state / 'poedash-power.service'
+        unit = self.state / 'poedeck-power.service'
         unit.write_text(power.OWNER)
         wants = self.state / 'default.target.wants'
         wants.mkdir()

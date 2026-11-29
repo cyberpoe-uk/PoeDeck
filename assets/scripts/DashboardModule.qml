@@ -33,7 +33,7 @@ Item {
     }
     FileView {
         id: updateState
-        path: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/poedash/update-status.json"
+        path: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/poedeck/update-status.json"
         watchChanges: true
         printErrors: false
         onLoaded: {

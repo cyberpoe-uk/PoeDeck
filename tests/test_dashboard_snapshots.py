@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts'
+SCRIPTS = Path(__file__).resolve().parents[1] / 'assets/scripts'
 sys.path.insert(0, str(SCRIPTS))
 import dashboard_collect as collect
 import dashboard_model as model
@@ -117,9 +117,9 @@ class Snapshots(unittest.TestCase):
         data=json.loads(self.config.read_text())
         for key in self.data:self.assertEqual(data[key],self.data[key])
         self.assertEqual(data['schedule_daily'],'true');self.assertEqual(data['count_daily'],'5')
-        backups=list(self.root.glob('timeshift.json.poedash-*.bak'))
+        backups=list(self.root.glob('timeshift.json.poedeck-*.bak'))
         self.assertEqual(len(backups),1);self.assertEqual(backups[0].read_bytes(),original)
-        self.assertEqual(list(self.root.glob('.poedash-*')),[])
+        self.assertEqual(list(self.root.glob('.poedeck-*')),[])
 
     def test_schedule_conflict_busy_and_bad_values_leave_config_untouched(self):
         original=self.config.read_bytes()

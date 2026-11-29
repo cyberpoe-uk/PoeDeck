@@ -22,7 +22,7 @@ def call(*argv):
 
 def notify(message):
     if shutil.which('notify-send'):
-        subprocess.run(['notify-send', 'PoeDash player', message], check=False, timeout=3)
+        subprocess.run(['notify-send', 'PoeDeck player', message], check=False, timeout=3)
 
 
 def players():

@@ -61,7 +61,7 @@ def audio_command(directory, fps, prefer_cava=True):
 
 async def main(root=ROOT):
     runtime = os.environ.get('XDG_RUNTIME_DIR')
-    directory = Path(runtime) / 'poedash-wave' if runtime else Path(tempfile.mkdtemp(prefix='poedash-wave-'))
+    directory = Path(runtime) / 'poedeck-wave' if runtime else Path(tempfile.mkdtemp(prefix='poedeck-wave-'))
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

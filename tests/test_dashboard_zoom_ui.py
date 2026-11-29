@@ -1,4 +1,4 @@
-"""GTK zoom/profile checks. Run with POEDASH_GUI_TEST=1 GDK_BACKEND=x11 xvfb-run -a."""
+"""GTK zoom/profile checks. Run with POEDECK_GUI_TEST=1 GDK_BACKEND=x11 xvfb-run -a."""
 from copy import deepcopy
 import os
 from pathlib import Path
@@ -8,15 +8,15 @@ import time
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'assets/scripts'))
 
 
-@unittest.skipUnless(os.environ.get('POEDASH_GUI_TEST') == '1', 'Requires an isolated GTK display')
+@unittest.skipUnless(os.environ.get('POEDECK_GUI_TEST') == '1', 'Requires an isolated GTK display')
 class ProfileZoom(unittest.TestCase):
     def setUp(self):
         import dashboard_native as native
         self.native=native
-        self.temporary=tempfile.TemporaryDirectory(prefix='poedash-zoom-')
+        self.temporary=tempfile.TemporaryDirectory(prefix='poedeck-zoom-')
         self.addCleanup(self.temporary.cleanup)
         with patch.object(native.Engine,'start'), patch.object(native.Dashboard,'spawn_listener'), \
                 patch.object(native.Dashboard,'start_ipc'), patch.object(native.Dashboard,'smoke_test',return_value=False):

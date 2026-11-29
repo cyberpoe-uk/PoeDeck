@@ -11,7 +11,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('dashboard_calendar', ROOT / 'apps/shared/thunderbird-calendar.py')
+spec = importlib.util.spec_from_file_location('dashboard_calendar', ROOT / 'shared/thunderbird-calendar.py')
 calendar = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(calendar)
 UTC = timezone.utc
@@ -202,7 +202,7 @@ class ThunderbirdCalendar(unittest.TestCase):
         self.assertNotIn('calendar.registry.local', user.read_text())
         self.assertNotIn('calendar.registry.disabled', user.read_text())
         self.assertFalse(calendar.enable_offline_cache(self.home))
-        self.assertEqual(len(list(self.profile.glob('user.js.poedash-backup-*'))), 1)
+        self.assertEqual(len(list(self.profile.glob('user.js.poedeck-backup-*'))), 1)
         self.assertEqual(prefs.read_bytes(), before)
 
     def uncached(self):

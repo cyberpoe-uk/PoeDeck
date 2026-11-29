@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-SCRIPTS = Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts'
+SCRIPTS = Path(__file__).resolve().parents[1] / 'assets/scripts'
 def module(name):
     spec = importlib.util.spec_from_file_location(name.replace('-', '_'), SCRIPTS / (name + '.py'))
     value = importlib.util.module_from_spec(spec)
@@ -204,7 +204,7 @@ class NativeVisualizer(unittest.TestCase):
                 with self.assertRaises(self.Finished): asyncio.run(visual.main(root))
             self.assertEqual(len(frames),3)
             self.assertTrue(all(frame['active'] and len(frame['values'])==32 for frame in frames))
-            self.assertFalse(list((root/'poedash-wave').glob('wave-*.svg')))
+            self.assertFalse(list((root/'poedeck-wave').glob('wave-*.svg')))
             self.assertEqual(command.call_args.args[1],15)
             process.terminate.assert_called_once()
 

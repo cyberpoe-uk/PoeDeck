@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts'
+SCRIPTS = Path(__file__).resolve().parents[1] / 'assets/scripts'
 sys.path.insert(0, str(SCRIPTS))
 import dashboard_collect as collect
 import service_health as services

@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-CACHE = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'poedash/packages'
+CACHE = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'poedeck/packages'
 NAME = re.compile(r'[A-Za-z0-9@_+][A-Za-z0-9@._+\-]*\Z')
 AUR = 'https://aur.archlinux.org'
 
@@ -39,7 +39,7 @@ def run(argv, timeout=15, codes=(0,), extra_env=None):
 
 def notify(message):
     if shutil.which('notify-send'):
-        subprocess.run(['notify-send', 'PoeDash packages', message], check=False, timeout=5)
+        subprocess.run(['notify-send', 'PoeDeck packages', message], check=False, timeout=5)
 
 
 def atomic_json(path, value):
@@ -63,7 +63,7 @@ def json_cache(path, ttl):
 
 
 def fetch(url, limit=20 * 1024 * 1024):
-    request = urllib.request.Request(url, headers={'User-Agent': 'PoeDash package browser'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'PoeDeck package browser'})
     with urllib.request.urlopen(request, timeout=15) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -472,14 +472,14 @@ def transaction_command(source, target, upgrade=False):
         raise ValueError('Invalid package target')
     if source == 'aur':
         if not shutil.which('yay'):
-            raise RuntimeError('yay is not installed. Install it through PoeDeploy first.')
+            raise RuntimeError('yay is not installed. Install yay with your distribution tools first.')
         return ['yay', '-Syu' if upgrade else '-S', '--needed', '--', target]
     return ['sudo', 'pacman', '-Syu' if upgrade else '-S', '--needed', '--', target]
 
 
 def transaction(source, target, upgrade=False):
     if os.geteuid() == 0:
-        raise RuntimeError('Run PoeDash packages as your desktop user, never as root')
+        raise RuntimeError('Run PoeDeck packages as your desktop user, never as root')
     argv = transaction_command(source, target, upgrade)
     # Revalidate availability, letting the real package manager resolve changes.
     print('This installs/updates the selected package together with a full system upgrade.' if upgrade
@@ -496,7 +496,7 @@ def transaction(source, target, upgrade=False):
 def open_browser(initial_query=''):
     for binary in ('rofi', 'pacman', 'kitty'):
         if not shutil.which(binary):
-            raise RuntimeError(f'{binary} is required. Run poedash doctor.')
+            raise RuntimeError(f'{binary} is required. Run poedeck doctor.')
     CACHE.mkdir(parents=True, exist_ok=True)
     with (CACHE / 'browser.lock').open('w') as lock:
         try:
@@ -561,7 +561,7 @@ def open_browser(initial_query=''):
                 continue
             upgrade = confirmation == 1
             transaction_command(kind, target, upgrade)  # Check helper availability before opening a terminal.
-            subprocess.Popen(['kitty', '--title', 'PoeDash package transaction', sys.executable,
+            subprocess.Popen(['kitty', '--title', 'PoeDeck package transaction', sys.executable,
                               str(Path(__file__).resolve()), 'transaction', kind, target] + (['--upgrade'] if upgrade else []),
                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
@@ -588,7 +588,7 @@ def main():
     parser.add_argument('--upgrade', action='store_true', help='include a full system upgrade in a transaction')
     args = parser.parse_args()
     if os.geteuid() == 0:
-        raise RuntimeError('Run PoeDash packages as your desktop user, never as root')
+        raise RuntimeError('Run PoeDeck packages as your desktop user, never as root')
     if args.action in ('launch', 'open') and update_in_progress():
         return  # Replacing/reopening widgets must never summon the finder.
     if args.action == 'launch':
@@ -607,5 +607,5 @@ if __name__ == '__main__':
         main()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         notify(str(exc))
-        print('PoeDash packages: ' + str(exc), file=sys.stderr)
+        print('PoeDeck packages: ' + str(exc), file=sys.stderr)
         raise SystemExit(1)

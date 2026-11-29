@@ -3,7 +3,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
-p=Path(__file__).resolve().parents[1]/'apps/poedash/assets/scripts/weather_visual.py'
+p=Path(__file__).resolve().parents[1]/'assets/scripts/weather_visual.py'
 spec=importlib.util.spec_from_file_location('weather_visual',p)
 visual=importlib.util.module_from_spec(spec);spec.loader.exec_module(visual)
 

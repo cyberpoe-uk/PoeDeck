@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recent desktop applications and calendar/MPRIS activation for PoeDash."""
+"""Recent desktop applications and calendar/MPRIS activation for PoeDeck."""
 import argparse
 import configparser
 import fcntl
@@ -16,7 +16,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeploy/recent-apps.json'
+STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeck/recent-apps.json'
 SAFE_ID = re.compile(r'[A-Za-z0-9_.+\-]+\.desktop')
 
 

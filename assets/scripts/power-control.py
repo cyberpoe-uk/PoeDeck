@@ -15,10 +15,10 @@ import time
 from battery import POWER_SUPPLY, reading, read
 
 ROOT = Path(__file__).resolve().parents[1]
-STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedash'
+STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeck'
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
-UNIT = CONFIG / 'systemd/user/poedash-power.service'
-OWNER = '# Managed by PoeDash power policy'
+UNIT = CONFIG / 'systemd/user/poedeck-power.service'
+OWNER = '# Managed by PoeDeck power policy'
 PROFILES = ('performance', 'balanced', 'power-saver')
 
 
@@ -54,7 +54,7 @@ class Backend:
         tuned = active('tuned.service')
         tlp = active('tlp.service')
         if (native and (tuned or tlp)) or (tuned and tlp) or active('auto-cpufreq.service'):
-            raise RuntimeError('Conflicting automatic power managers are active. Review their policies before enabling PoeDash automation.')
+            raise RuntimeError('Conflicting automatic power managers are active. Review their policies before enabling PoeDeck automation.')
         self.kind, self.mapping = '', {}
         if shutil.which('powerprofilesctl'):
             try:
@@ -70,7 +70,7 @@ class Backend:
             self.mapping = {display: name for display, name in
                 [('performance', 'throughput-performance'), ('balanced', 'balanced'), ('power-saver', 'powersave')] if name in names}
         if not self.mapping:
-            raise RuntimeError('No supported power-profile service is available. Start your existing power-profiles-daemon, tuned-ppd or tuned service. PoeDash will not install a competing manager.')
+            raise RuntimeError('No supported power-profile service is available. Start your existing power-profiles-daemon, tuned-ppd or tuned service. PoeDeck will not install a competing manager.')
 
     def current(self):
         if self.kind == 'tuned':
@@ -165,14 +165,14 @@ class Policy:
 def unit_text():
     # systemd ExecStart quoting uses double quotes, not shell single quotes.
     command = ' '.join('"' + a.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"' for a in [sys.executable, str(ROOT / 'scripts/power-control.py'), 'watch'])
-    return OWNER + '\n[Unit]\nDescription=PoeDash automatic power profiles\nAfter=dbus.service\n\n[Service]\nExecStart=' + command + '\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n'
+    return OWNER + '\n[Unit]\nDescription=PoeDeck automatic power profiles\nAfter=dbus.service\n\n[Service]\nExecStart=' + command + '\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n'
 
 
 def install(policy, force=False):
     if not force and policy.saved().get('enabled') is False:
         return 'Automatic power management remains disabled by user preference.'
     if UNIT.exists() and not UNIT.read_text().startswith(OWNER):
-        raise RuntimeError('A custom poedash-power.service exists. It was left unchanged.')
+        raise RuntimeError('A custom poedeck-power.service exists. It was left unchanged.')
     data = policy.sync()
     if not data['supported']:
         return data['message']
@@ -182,9 +182,9 @@ def install(policy, force=False):
         UNIT.write_text(text)
     try:
         run(['systemctl', '--user', 'daemon-reload'])
-        run(['systemctl', '--user', 'enable', 'poedash-power.service'])
-        run(['systemctl', '--user', 'restart', 'poedash-power.service'])
-        if run(['systemctl', '--user', 'is-active', 'poedash-power.service']) != 'active':
+        run(['systemctl', '--user', 'enable', 'poedeck-power.service'])
+        run(['systemctl', '--user', 'restart', 'poedeck-power.service'])
+        if run(['systemctl', '--user', 'is-active', 'poedeck-power.service']) != 'active':
             raise RuntimeError('Power policy service did not start.')
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         wants = UNIT.parent / 'default.target.wants'

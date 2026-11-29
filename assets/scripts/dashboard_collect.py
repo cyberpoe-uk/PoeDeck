@@ -33,7 +33,7 @@ def fetch(url, token='', raw=False):
     parsed = urlparse(url)
     if parsed.scheme not in ('http', 'https') or not parsed.netloc:
         raise ValueError('Configure a valid HTTP or HTTPS URL')
-    headers = {'User-Agent': 'PoeDash/2', 'Accept': 'application/json, application/xml, text/xml, */*'}
+    headers = {'User-Agent': 'PoeDeck/2', 'Accept': 'application/json, application/xml, text/xml, */*'}
     if token: headers['Authorization'] = 'Bearer ' + token
     with urlopen(Request(url, headers=headers), timeout=5) as response:
         payload = response.read(2_000_001)
@@ -251,7 +251,7 @@ class Engine:
         self.queue.put(('refresh', source))
 
     def start(self):
-        self.thread = threading.Thread(target=self.loop, name='poedash-collectors', daemon=True)
+        self.thread = threading.Thread(target=self.loop, name='poedeck-collectors', daemon=True)
         self.thread.start()
 
     def close(self):
@@ -261,8 +261,8 @@ class Engine:
         if self.thread: self.thread.join(timeout=10)
 
     def loop(self):
-        pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='poedash-read')
-        media_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='poedash-media')
+        pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='poedeck-read')
+        media_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='poedeck-media')
         next_gate = 0
         try:
             while not self.stop_event.is_set():
@@ -276,7 +276,7 @@ class Engine:
                 if now >= next_gate:
                     try:
                         self.on_battery = battery_reading(with_estimate=False).get('on_battery', False)
-                        spec = importlib.util.spec_from_file_location('poedash_workspace', self.root / 'scripts/workspace.py')
+                        spec = importlib.util.spec_from_file_location('poedeck_workspace', self.root / 'scripts/workspace.py')
                         workspace = importlib.util.module_from_spec(spec)
                         spec.loader.exec_module(workspace)
                         reading = workspace.query(self.root)

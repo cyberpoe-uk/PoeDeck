@@ -4,7 +4,7 @@ local function dashboard_disabled()
     return false
 end
 if not dashboard_disabled() then
--- PoeDash startup and reserved home workspace (Hyprland Lua).
+-- PoeDeck startup and reserved home workspace (Hyprland Lua).
 hl.on("hyprland.start", function()
     hl.exec_cmd(@@START@@)
 end)

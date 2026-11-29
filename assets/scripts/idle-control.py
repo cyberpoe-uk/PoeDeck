@@ -260,7 +260,7 @@ def plan(config, values):
 
 def atomic(path, text):
     mode = path.stat().st_mode & 0o777
-    temporary = path.with_name(f'.{path.name}.poedash-{os.getpid()}')
+    temporary = path.with_name(f'.{path.name}.poedeck-{os.getpid()}')
     try:
         temporary.write_text(text)
         temporary.chmod(mode)

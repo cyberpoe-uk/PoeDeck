@@ -1,6 +1,6 @@
 """Opt-in Hyprland header click check with an isolated reserved input strip.
 
-Run: python3 apps/poedash/tests/gui/check_header_wayland.py --run
+Run: python3 tests/gui/check_header_wayland.py --run
 Uses a temporary dashboard, mocks application launches, briefly visits workspace
 1, and restores the original workspace and pointer. A temporary transparent
 panel reproduces the blocked header without depending on the current status bar.
@@ -50,7 +50,7 @@ top = min(m['y'] for m in monitors)
 width = max(m['x'] + m['width']/m['scale'] for m in monitors) - left
 height = max(m['y'] + m['height']/m['scale'] for m in monitors) - top
 
-with tempfile.TemporaryDirectory(prefix='poedash-header-wayland-') as temporary:
+with tempfile.TemporaryDirectory(prefix='poedeck-header-wayland-') as temporary:
     root = Path(temporary)
     assets = Path(__file__).resolve().parent
     subprocess.run(['wayland-scanner', 'client-header', str(assets/'virtual-pointer.xml'), str(root/'virtual-pointer.h')], check=True)
@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='poedash-header-wayland-') as temporary:
         assert pointer.stdout.readline().strip() == 'ok'
     def move(x,y):
         send(f'm {round(x-left)} {round(y-top)} {round(width)} {round(height)}')
-    def layer(namespace='poedash-header-check'):
+    def layer(namespace='poedeck-header-check'):
         return next(item for monitor in query('layers').values() for items in monitor['levels'].values() for item in items if item['namespace']==namespace)
     def click(widget):
         surface = layer()
@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix='poedash-header-wayland-') as temporary:
         if visual:panel.set_visual(visual)
         panel.set_size_request(-1,80)
         native.GtkLayerShell.init_for_window(panel)
-        native.GtkLayerShell.set_namespace(panel,'poedash-header-blocker')
+        native.GtkLayerShell.set_namespace(panel,'poedeck-header-blocker')
         native.GtkLayerShell.set_layer(panel,native.GtkLayerShell.Layer.OVERLAY)
         native.GtkLayerShell.set_monitor(panel,native.Gdk.Display.get_default().get_monitor(0))
         native.GtkLayerShell.set_exclusive_zone(panel,80)
@@ -99,9 +99,9 @@ with tempfile.TemporaryDirectory(prefix='poedash-header-wayland-') as temporary:
             return False
         panel.connect('draw',transparent)
         panel.show_all();pump()
-        print('Reserved test strip:',layer('poedash-header-blocker'),flush=True)
+        print('Reserved test strip:',layer('poedeck-header-blocker'),flush=True)
         with patch.object(native.Engine,'start'), patch.object(native.Dashboard,'spawn_listener'), patch.object(native.Dashboard,'start_ipc'), \
-                patch.object(native.GtkLayerShell,'set_namespace', side_effect=lambda window,name:original_namespace(window,'poedash-header-check')):
+                patch.object(native.GtkLayerShell,'set_namespace', side_effect=lambda window,name:original_namespace(window,'poedeck-header-check')):
             app = native.Dashboard(root)
         app.run=Mock()
         pump(.7)

@@ -17,12 +17,12 @@ SIGNATURES = ('MY DASHBOARD', 'START WEB CTF', 'BlackArch home screen', 'PenDash
 
 
 def stop_legacy_surface(root):
-    """Stop an old PoeDash Eww surface only during an installation upgrade."""
+    """Stop an old PoeDeck Eww surface only during an installation upgrade."""
     if not (root / 'eww.yuck').is_file(): return
     if shutil.which('eww'):
         subprocess.run(['eww', '--config', str(root), 'kill'], check=False,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-    stop_workers([root], exclude={'dashboard-control.py', 'update.sh', 'poedash.py', 'retire-dashboard.py'})
+    stop_workers([root], exclude={'dashboard-control.py', 'update.sh', 'poedeck.py', 'retire-dashboard.py'})
 
 
 def recognised(root):
@@ -48,10 +48,10 @@ def rewrite_waybar(text, root, old_roots):
                 break
         if end is None: raise RuntimeError('Unclosed retired Waybar control. No bar configuration was changed.')
         suffix = '-update' if match.group(1).endswith('-update') else ''
-        new_name = 'custom/poedash' + suffix
+        new_name = 'custom/poedeck' + suffix
         block = text[match.start():end]
         if re.search(r'"' + re.escape(new_name) + r'"\s*:', text):
-            # Existing PoeDash controls win. Remove the old object and its comma.
+            # Existing PoeDeck controls win. Remove the old object and its comma.
             start = match.start()
             tail = re.match(r'\s*,', text[end:])
             if tail: end += tail.end()
@@ -69,7 +69,7 @@ def rewrite_waybar(text, root, old_roots):
             if suffix:
                 entry = {'exec-if': 'test -f ' + shlex.quote(str(root / 'scripts/start.sh')),
                          'exec': "printf '↻'", 'interval': 60, 'format': ' {} ',
-                         'tooltip-format': 'Update PoeDash', 'on-click': command + ' update'}
+                         'tooltip-format': 'Update PoeDeck', 'on-click': command + ' update'}
             else:
                 entry = {'exec': command + ' status', 'return-type': 'json', 'interval': 2,
                          'on-click': command + ' toggle', 'format': ' {text} ', 'escape': True}
@@ -208,7 +208,7 @@ def retire(config_home, backup, new_root):
             if not path.is_file() or not (path.suffix in ('.css','.json','.jsonc') or path.name == 'config'): continue
             original = path.read_text()
             if path.suffix == '.css':
-                text = original.replace('#custom-' + RETIRED, '#custom-poedash')
+                text = original.replace('#custom-' + RETIRED, '#custom-poedeck')
             elif path.name in ('config','config.json','config.jsonc') or path.suffix in ('.json','.jsonc'):
                 text = rewrite_waybar(original, new_root, roots)
             else: continue
@@ -217,7 +217,7 @@ def retire(config_home, backup, new_root):
     if module.is_file() and owned(module.read_text()):
         source = (Path(__file__).parent / 'assets/scripts/DashboardModule.qml').read_text()
         text = source.replace('"@@DASHBOARD_ROOT@@"', json.dumps(str(new_root)))
-        text = text.replace('"@@DASHBOARD_NAME@@"', json.dumps('PoeDash'))
+        text = text.replace('"@@DASHBOARD_NAME@@"', json.dumps('PoeDeck'))
         if text != module.read_text(): write(module, text)
     for root in roots:
         destination = backup / ('retired-legacy-eww' if root == roots[0] else 'retired-legacy-extra')

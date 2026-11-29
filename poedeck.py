@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PoeDash installer and management CLI; Python standard library only."""
+"""PoeDeck installer and management CLI; Python standard library only."""
 import argparse
 import datetime
 import importlib.util
@@ -15,13 +15,10 @@ import sys
 import tempfile
 
 SOURCE = Path(__file__).resolve().parent
-DEFAULT_ROOT = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'poedash'
-BEGIN, END = '-- BEGIN POEDASH', '-- END POEDASH'
-THEME_BEGIN, THEME_END = '# BEGIN POEDASH', '# END POEDASH'
-PACKAGES = ['hyprland', 'jq', 'python', 'iproute2', 'util-linux', 'procps-ng',
-            'coreutils', 'glib2', 'gawk', 'sed', 'grep', 'bash', 'pacman-contrib', 'kitty',
-            'btop', 'nvtop', 'rofi', 'libnotify', 'ttf-jetbrains-mono-nerd',
-            'matugen', 'playerctl', 'libpulse', 'python-gobject', 'python-cairo', 'gtk-layer-shell', 'gtk3']
+DEFAULT_ROOT = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'poedeck'
+BEGIN, END = '-- BEGIN POEDECK', '-- END POEDECK'
+THEME_BEGIN, THEME_END = '# BEGIN POEDECK', '# END POEDECK'
+PACKAGES = (SOURCE / 'pacman-packages.txt').read_text().splitlines()
 REQUIRED = ['hyprctl', 'jq', 'python3', 'ip', 'flock', 'free',
             'timeout', 'gio', 'checkupdates', 'kitty', 'btop', 'nvtop', 'rofi', 'notify-send', 'matugen', 'playerctl', 'parec']
 
@@ -57,7 +54,7 @@ def atomic(path, text, mode=None):
 
 def settings(root, code_root=None):
     script = (code_root or root) / 'scripts/config.py'
-    spec = importlib.util.spec_from_file_location('poedash_config', script)
+    spec = importlib.util.spec_from_file_location('poedeck_config', script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.load(root)
@@ -92,14 +89,14 @@ def dependencies(dry_run=False):
         packages = (SOURCE / 'apt-packages.txt').read_text().splitlines()
         print('APT dependencies:', ' '.join(packages), flush=True)
         if not dry_run:
-            installer = SOURCE.parent.parent / 'installer'
+            installer = SOURCE / 'installer'
             run(['bash', '-euc', """
                 source "$1/distribution.sh"
                 source "$1/repositories.sh"
                 source "$1/packages.sh"
                 shift
                 poedeploy_detect_os && poedeploy_package_install "$@"
-            """, 'poedash-dependencies', installer, *packages])
+            """, 'poedeck-dependencies', installer, *packages])
         return
     if not shutil.which('pacman'):
         raise RuntimeError('Automatic dependency installation supports Arch-based systems only.')
@@ -113,8 +110,9 @@ def dependencies(dry_run=False):
 
 def apt_platform():
     try:
-        return (platform.freedesktop_os_release().get('ID') in {'debian', 'kali', 'ubuntu'}
-                and shutil.which('apt-get'))
+        info = platform.freedesktop_os_release()
+        family = {info.get('ID', ''), *info.get('ID_LIKE', '').split()}
+        return bool(family & {'debian', 'ubuntu'} and shutil.which('apt-get'))
     except OSError:
         return False
 
@@ -168,7 +166,7 @@ def without_hook(text):
 
 
 def chosen_name(args, root):
-    current = 'PoeDash'
+    current = 'PoeDeck'
     path = root / 'settings.json'
     if path.is_file():
         try:
@@ -193,7 +191,7 @@ def retire_legacy_dashboard(config_home, backup, root=None):
     spec = importlib.util.spec_from_file_location('retire_dashboard', source)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    return migration.retire(config_home, backup, root or config_home / 'poedash')
+    return migration.retire(config_home, backup, root or config_home / 'poedeck')
 
 
 def retire_legacy_surface(root):
@@ -207,19 +205,19 @@ def retire_legacy_surface(root):
 def install(args, root):
     assets = SOURCE / 'assets'
     if not assets.is_dir() or not (SOURCE / 'migration.py').is_file():
-        raise RuntimeError('Run install from a cloned PoeDash repository.')
+        raise RuntimeError('Run install from a cloned PoeDeck repository.')
     config_home = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
     hypr = Path(args.hyprland_config).expanduser().resolve() if args.hyprland_config else config_home / 'hypr/hyprland.lua'
-    binpath = Path.home() / '.local/bin/poedash'
-    launcher = Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'applications/poedash-settings.desktop'
+    binpath = Path.home() / '.local/bin/poedeck'
+    launcher = Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'applications/poedeck-settings.desktop'
     matugen = config_home / 'matugen/config.toml'
     matugen_text = matugen.read_text() if matugen.exists() else ''
     name = chosen_name(args, root)
     if not args.no_integrate:
         import tomllib
         parsed = tomllib.loads(matugen_text)
-        if 'poedash' in parsed.get('templates', {}) and THEME_BEGIN not in matugen_text:
-            raise RuntimeError('Matugen already has an unmanaged templates.poedash entry.')
+        if 'poedeck' in parsed.get('templates', {}) and THEME_BEGIN not in matugen_text:
+            raise RuntimeError('Matugen already has an unmanaged templates.poedeck entry.')
     if not args.no_integrate:
         if not hypr.is_file() or hypr.suffix != '.lua':
             raise RuntimeError('An existing Hyprland Lua configuration is required. Start Hyprland once or use --hyprland-config PATH / --no-integrate.')
@@ -233,21 +231,20 @@ def install(args, root):
     if not args.skip_deps:
         dependencies()
     # Versioned snapshots are never overwritten; uninstall does not delete user data.
-    backup = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedash/backups' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    backup = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeck/backups' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     backup.mkdir(parents=True, mode=0o700)
     if root.exists():
         native_control(root, 'quit')
         retire_legacy_surface(root)
         shutil.copytree(root, backup / 'config', ignore=shutil.ignore_patterns('native.sock', '__pycache__', '*.pyc'))
     if binpath.exists():
-        shutil.copy2(binpath, backup / 'poedash-command')
+        shutil.copy2(binpath, backup / 'poedeck-command')
     if launcher.exists():
         shutil.copy2(launcher, backup / launcher.name)
     if not args.no_integrate:
         shutil.copy2(hypr, backup / 'hyprland.lua')
         if matugen.exists():
             shutil.copy2(matugen, backup / 'matugen.toml')
-        retire_legacy_dashboard(config_home, backup, root)
         matugen_text = matugen.read_text() if matugen.exists() else ''
         parsed = tomllib.loads(matugen_text)
     preserved = {}
@@ -267,26 +264,17 @@ def install(args, root):
                             ignore=shutil.ignore_patterns('native.sock', 'surface-backend', 'eww-host', 'share-count.json', 'wave-size.json', '__pycache__'))
     for directory in ('scripts', 'templates'):
         shutil.copytree(assets / directory, root / directory, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    shutil.copy2(SOURCE.parent / 'shared/workspace-state.py', root / 'scripts/workspace.py')
+    shutil.copy2(SOURCE / 'bootstrap.sh', root / 'scripts/release.sh')
+    shutil.copy2(SOURCE / 'shared/workspace-state.py', root / 'scripts/workspace.py')
     (root / 'scripts/workspace.py').chmod(0o755)
-    shutil.copy2(SOURCE.parent / 'shared/desktop-actions.py', root / 'scripts/desktop.py')
+    shutil.copy2(SOURCE / 'shared/desktop-actions.py', root / 'scripts/desktop.py')
     (root / 'scripts/desktop.py').chmod(0o755)
-    shutil.copy2(SOURCE.parent / 'shared/thunderbird-calendar.py', root / 'scripts/thunderbird-calendar.py')
+    shutil.copy2(SOURCE / 'shared/thunderbird-calendar.py', root / 'scripts/thunderbird-calendar.py')
     (root / 'scripts/thunderbird-calendar.py').chmod(0o755)
-    shutil.copytree(SOURCE.parent / 'shared/calendar-vendor', root / 'scripts/calendar-vendor', dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    atomic(root / 'dashboard-id', 'poedash\n', 0o600)
-    if apt_platform():
-        checkout = SOURCE.parent.parent
-        branch = ''
-        if (checkout / '.git').exists() and (checkout / 'poedeploy.sh').is_file() and shutil.which('git'):
-            branch = subprocess.run(['git', '-C', str(checkout), 'branch', '--show-current'],
-                                    capture_output=True, text=True, check=False).stdout.strip()
-        if branch == 'feature/debian-support':
-            atomic(root / 'update-ref', 'feature/debian-support\n', 0o600)
-            atomic(root / 'update-checkout', str(checkout) + '\n', 0o600)
-        else:
-            atomic(root / 'update-ref', 'main\n', 0o600)
-            (root / 'update-checkout').unlink(missing_ok=True)
+    shutil.copytree(SOURCE / 'shared/calendar-vendor', root / 'scripts/calendar-vendor', dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    atomic(root / 'dashboard-id', 'poedeck\n', 0o600)
+    atomic(root / 'update-ref', 'stable\n', 0o600)
+    (root / 'update-checkout').unlink(missing_ok=True)
     for filename in ('colors.scss', 'settings.example.json'):
         shutil.copy2(assets / filename, root / filename)
     if 'colors.scss' in preserved:
@@ -316,17 +304,19 @@ def install(args, root):
         (root / 'disabled').write_bytes(preserved['disabled'])
     if 'dashboard.json' in preserved:
         atomic(root / 'dashboard.json', preserved['dashboard.json'].decode(), 0o600)
-    shutil.copy2(SOURCE / 'poedash.py', root / 'poedash.py')
+    shutil.copy2(SOURCE / 'poedeck.py', root / 'poedeck.py')
+    shutil.copy2(SOURCE / 'pacman-packages.txt', root / 'pacman-packages.txt')
     render(root)
-    run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
-    cli = '#!/usr/bin/env bash\nexec python3 ' + shlex.quote(str(root / 'poedash.py')) + ' --root ' + shlex.quote(str(root)) + ' "$@"\n'
+    if not args.no_integrate:
+        run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
+    cli = '#!/usr/bin/env bash\nexec python3 ' + shlex.quote(str(root / 'poedeck.py')) + ' --root ' + shlex.quote(str(root)) + ' "$@"\n'
     atomic(binpath, cli, 0o755)
     manifest_path = root / 'install.json'
     previous_manifest = backup / 'config/install.json'
     manifest = json.loads(previous_manifest.read_text()) if previous_manifest.is_file() else {}
     launcher_command = ' '.join(json.dumps(str(value), ensure_ascii=False).replace('%', '%%')
                                 for value in (sys.executable, root / 'scripts/display-settings.py'))
-    atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDash Settings\n'
+    atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDeck Settings\n'
            'Comment=Change dashboard size and appearance\nExec=' + launcher_command +
            '\nIcon=preferences-desktop-display\nTerminal=false\nCategories=Settings;DesktopSettings;\n')
     manifest.update({'bin': str(binpath), 'backup': str(backup), 'settings_launcher': str(launcher)})
@@ -336,14 +326,14 @@ def install(args, root):
         manifest['hyprland_config'] = str(hypr)
         if 'config' not in parsed:
             matugen_text = '[config]\n' + matugen_text
-        clean_theme = re.sub(r'(?ms)^# BEGIN POEDASH\n.*?^# END POEDASH\n?', '', matugen_text)
-        block = THEME_BEGIN + '\n[templates.poedash]\ninput_path = ' + json.dumps(str(root / 'templates/matugen.scss'))
+        clean_theme = re.sub(r'(?ms)^# BEGIN POEDECK\n.*?^# END POEDECK\n?', '', matugen_text)
+        block = THEME_BEGIN + '\n[templates.poedeck]\ninput_path = ' + json.dumps(str(root / 'templates/matugen.scss'))
         block += '\noutput_path = ' + json.dumps(str(root / 'colors.scss'))
         block += '\n' + THEME_END + '\n'
         atomic(matugen, clean_theme.rstrip() + '\n\n' + block)
         manifest['matugen_config'] = str(matugen)
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
-    atomic(config_home / 'poedeploy/dashboard', 'poedash\n', 0o600)
+    atomic(config_home / 'poedeploy/dashboard', 'poedeck\n', 0o600)
     if not args.no_start:
         try:
             run([sys.executable, root / 'scripts/power-control.py', 'install'])
@@ -355,8 +345,8 @@ def install(args, root):
         try:
             refresh(root)
         except OSError as exc:
-            print(f'WARNING: PoeDash was installed but could not be refreshed automatically: {exc}', file=sys.stderr)
-    print(f'Installed. Backup: {backup}\nRun ~/.local/bin/poedash doctor, then ~/.local/bin/poedash start.')
+            print(f'WARNING: PoeDeck was installed but could not be refreshed automatically: {exc}', file=sys.stderr)
+    print(f'Installed. Backup: {backup}\nRun ~/.local/bin/poedeck doctor, then ~/.local/bin/poedeck start.')
     print('Log in again to activate workspace protection, or reload Hyprland after reviewing the appended block.')
 
 
@@ -376,14 +366,14 @@ def uninstall(root):
     if manifest.get('matugen_config'):
         matugen = Path(manifest['matugen_config'])
         if matugen.exists():
-            text = re.sub(r'(?ms)^# BEGIN POEDASH\n.*?^# END POEDASH\n?', '', matugen.read_text())
+            text = re.sub(r'(?ms)^# BEGIN POEDECK\n.*?^# END POEDECK\n?', '', matugen.read_text())
             atomic(matugen, text)
     if manifest.get('settings_launcher'):
         launcher = Path(manifest['settings_launcher'])
         if launcher.exists() and str(root / 'scripts/display-settings.py') in launcher.read_text():
             launcher.unlink()
     binary = Path(manifest['bin'])
-    if binary.exists() and str(root / 'poedash.py') in binary.read_text():
+    if binary.exists() and str(root / 'poedeck.py') in binary.read_text():
         binary.unlink()
     print(f'Autostart and CLI removed. Settings remain at {root}; state and backups are retained. Log in again to reset workspace bindings.')
 
@@ -391,8 +381,8 @@ def uninstall(root):
 def theme(root, wallpaper):
     wallpaper = Path(wallpaper).expanduser().resolve(strict=True)
     # A separate Matugen config avoids modifying another desktop theme setup.
-    cfg = '[config]\n[templates.poedash]\ninput_path = ' + json.dumps(str(root / 'templates/matugen.scss')) + '\noutput_path = ' + json.dumps(str(root / 'colors.scss')) + '\n'
-    with tempfile.TemporaryDirectory(prefix='poedash-matugen-') as tmp:
+    cfg = '[config]\n[templates.poedeck]\ninput_path = ' + json.dumps(str(root / 'templates/matugen.scss')) + '\noutput_path = ' + json.dumps(str(root / 'colors.scss')) + '\n'
+    with tempfile.TemporaryDirectory(prefix='poedeck-matugen-') as tmp:
         path = Path(tmp) / 'config.toml'
         path.write_text(cfg)
         run(['matugen', '--config', path, 'image', wallpaper])
@@ -451,5 +441,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
-        print('PoeDash: ' + str(exc), file=sys.stderr)
+        print('PoeDeck: ' + str(exc), file=sys.stderr)
         sys.exit(1)

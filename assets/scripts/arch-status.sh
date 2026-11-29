@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 apt_platform() {
-    local ID=''
+    local ID='' ID_LIKE=''
     [[ -r /etc/os-release ]] || return 1
     . /etc/os-release
-    [[ "$ID" =~ ^(debian|kali|ubuntu)$ ]] && command -v dpkg-query >/dev/null
+    [[ " $ID $ID_LIKE " == *" debian "* || " $ID $ID_LIKE " == *" ubuntu "* ]] && command -v dpkg-query >/dev/null
 }
 case "${1:-system}" in
     system)

@@ -24,7 +24,7 @@ case "$1" in
             fi
             printf "\nPress Enter to close"
             read -r answer
-        ' poedash-upgrade "$backend"
+        ' poedeck-upgrade "$backend"
         ;;
     updates)
         if [[ -f "$(dirname -- "$0")/../update-ref" ]]; then

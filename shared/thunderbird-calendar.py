@@ -230,7 +230,7 @@ def database_events(path, enabled, now, local, window=None):
     # live database or use immutable=1 (which would ignore uncheckpointed WAL).
     # Recover a private, stable copy including WAL/rollback journal instead.
     sources = [path, Path(str(path) + '-wal'), Path(str(path) + '-journal')]
-    with tempfile.TemporaryDirectory(prefix='poedash-calendar-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='poedeck-calendar-') as tmp:
         copied = Path(tmp) / path.name
         for _ in range(3):
             before = fingerprint(sources)
@@ -275,12 +275,12 @@ def enable_offline_cache(home=None, identifiers=None):
     if not additions:
         return False
     if path.exists():
-        backup = path.with_name('user.js.poedash-backup-' + datetime.now().strftime('%Y%m%d%H%M%S%f'))
+        backup = path.with_name('user.js.poedeck-backup-' + datetime.now().strftime('%Y%m%d%H%M%S%f'))
         shutil.copy2(path, backup)
     updated = original + ('\n' if original and not original.endswith('\n') else '')
-    updated += '// PoeDash: retain remote calendar events for the local agenda.\n' + '\n'.join(additions) + '\n'
+    updated += '// PoeDeck: retain remote calendar events for the local agenda.\n' + '\n'.join(additions) + '\n'
     # The profile stays live: do not edit prefs.js or stop Thunderbird.
-    descriptor, temporary = tempfile.mkstemp(prefix='.poedash-user-', dir=selected)
+    descriptor, temporary = tempfile.mkstemp(prefix='.poedeck-user-', dir=selected)
     try:
         with os.fdopen(descriptor, 'w') as stream:
             stream.write(updated)
@@ -311,7 +311,7 @@ def approve_cache(count):
     result = subprocess.run(
         ['rofi', '-dmenu', '-no-custom', '-format', 'i', '-p', 'Thunderbird calendar',
          '-mesg', f'Enable offline caching for {count} remote calendar(s)?\n'
-                  'PoeDash will add calendar-only preferences to user.js.\n'
+                  'PoeDeck will add calendar-only preferences to user.js.\n'
                   'Restart Thunderbird and synchronize afterward.'],
         input='Keep settings unchanged\nEnable offline caching\n', text=True,
         capture_output=True, timeout=180)
@@ -363,7 +363,7 @@ def check_offline_cache(home=None, state=None):
                 Path(temporary).unlink(missing_ok=True)
         changed = enable_offline_cache(home, approved)
         if changed and shutil.which('notify-send'):
-            subprocess.run(['notify-send', 'PoeDash calendar',
+            subprocess.run(['notify-send', 'PoeDeck calendar',
                             'Offline caching enabled. Restart Thunderbird and synchronize calendars.'],
                            check=False, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return changed

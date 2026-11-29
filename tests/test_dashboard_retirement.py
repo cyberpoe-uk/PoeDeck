@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('retirement', ROOT / 'apps/poedash/migration.py')
+spec = importlib.util.spec_from_file_location('retirement', ROOT / 'migration.py')
 migration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migration)
 
@@ -27,7 +27,7 @@ class Retirement(unittest.TestCase):
         (self.old / 'eww.yuck').write_text('(label :text "PenDash")')
         self.backup = self.home / 'backup'
         self.backup.mkdir()
-        self.new = self.config / 'poedash'
+        self.new = self.config / 'poedeck'
         self.env = patch.dict(os.environ, HOME=str(self.home), XDG_CACHE_HOME=str(self.home/'.cache'))
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -65,18 +65,18 @@ class Retirement(unittest.TestCase):
         module=self.file('.config/quickshell/StatusbarApp/DashboardModule.qml','property string root: "~/.config/eww"\nproperty string name: "PenDash"\n')
         self.retire()
         data=json.loads(bar.read_text().split('\n',1)[1])
-        self.assertEqual(data['modules-right'],['clock','custom/poedash','custom/poedash-update'])
-        self.assertIn(str(self.new),data['custom/poedash']['exec'])
+        self.assertEqual(data['modules-right'],['clock','custom/poedeck','custom/poedeck-update'])
+        self.assertIn(str(self.new),data['custom/poedeck']['exec'])
         self.assertEqual(data['clock']['format'],'keep')
         self.assertNotIn('pendash',module.read_text().lower())
         self.assertIn(str(self.new),module.read_text())
 
     def test_existing_new_controls_are_not_duplicated(self):
-        original=json.dumps({'modules-right':['custom/pendash','custom/poedash','clock'], 'custom/pendash':{'exec':'old'},'custom/poedash':{'exec':'keep'}})
+        original=json.dumps({'modules-right':['custom/pendash','custom/poedeck','clock'], 'custom/pendash':{'exec':'old'},'custom/poedeck':{'exec':'keep'}})
         data=json.loads(migration.rewrite_waybar(original,self.new,[self.old]))
-        self.assertEqual(data['modules-right'],['custom/poedash','clock'])
+        self.assertEqual(data['modules-right'],['custom/poedeck','clock'])
         self.assertNotIn('custom/pendash',data)
-        self.assertEqual(data['custom/poedash']['exec'],'keep')
+        self.assertEqual(data['custom/poedeck']['exec'],'keep')
 
     def test_symlinked_config_is_unlinked_without_deleting_dotfiles_source(self):
         actual=self.home/'dotfiles/eww'
@@ -100,9 +100,9 @@ class Retirement(unittest.TestCase):
         self.assertFalse(self.retire())
 
     def test_duplicate_last_module_and_default_autostart_are_cleaned(self):
-        original=json.dumps({'modules-right':['custom/poedash','clock','custom/pendash'], 'custom/poedash':{'exec':'keep'},'custom/pendash':{'exec':'old'}})
+        original=json.dumps({'modules-right':['custom/poedeck','clock','custom/pendash'], 'custom/poedeck':{'exec':'keep'},'custom/pendash':{'exec':'old'}})
         data=json.loads(migration.rewrite_waybar(original,self.new,[self.old]))
-        self.assertEqual(data['modules-right'],['custom/poedash','clock'])
+        self.assertEqual(data['modules-right'],['custom/poedeck','clock'])
         startup=self.file('.config/hypr/autostart.conf','exec-once = eww daemon\nexec-once = eww open dashboard\nexec-once = eww --config /other/widgets daemon\n')
         self.retire()
         self.assertEqual(startup.read_text(),'exec-once = eww --config /other/widgets daemon\n')
@@ -144,7 +144,7 @@ class Retirement(unittest.TestCase):
         self.retire()
         self.assertTrue(tool.exists())
         self.assertIn('BurpSuite',startup.read_text())
-        self.assertIn('#custom-poedash',style.read_text())
+        self.assertIn('#custom-poedeck',style.read_text())
         self.assertIn('#clock { color: blue; }',style.read_text())
 
     def test_orphaned_old_worker_is_stopped(self):

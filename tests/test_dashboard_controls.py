@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-REPO = Path(__file__).resolve().parents[1] / 'apps/poedash'
+REPO = Path(__file__).resolve().parents[1] / '.'
 SCRIPT = next(REPO.glob('**/scripts/dashboard-control.py'))
 spec = importlib.util.spec_from_file_location('control', SCRIPT)
 c = importlib.util.module_from_spec(spec)
@@ -26,7 +26,7 @@ class DashboardControl(unittest.TestCase):
 
     def test_disable_enable_preserves_settings_and_stops_only_its_native_surface(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / 'poedash'
+            root = Path(tmp) / 'poedeck'
             (root / 'scripts').mkdir(parents=True)
             (root / 'scripts/start.sh').write_text('#!/bin/sh\nexit 0\n')
             (root / 'settings.json').write_text('{"keep": true}')
@@ -42,10 +42,10 @@ class DashboardControl(unittest.TestCase):
 
     def test_disabled_startup_does_not_launch_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / 'poedash'
+            root = Path(tmp) / 'poedeck'
             (root / 'scripts').mkdir(parents=True)
             start = root / 'scripts/start.sh'
-            start.write_text((Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts/start.sh').read_text())
+            start.write_text((Path(__file__).resolve().parents[1] / 'assets/scripts/start.sh').read_text())
             (root / 'disabled').touch()
             result = c.subprocess.run(['bash', str(start)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0)
@@ -55,36 +55,36 @@ class DashboardControl(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / 'config'
             config.write_text('{"modules-right": ["clock"], "clock": {"format": "{:%H:%M}"}}')
-            root = Path(tmp) / 'poedash'
+            root = Path(tmp) / 'poedeck'
             c.install_waybar(root, config)
             first = config.read_text()
             c.install_waybar(root, config)
             self.assertEqual(config.read_text(), first)
             data = json.loads(first)
-            self.assertEqual(data['modules-right'], ['custom/poedash', 'custom/poedash-update', 'clock'])
-            self.assertIn(' toggle', data['custom/poedash']['on-click'])
+            self.assertEqual(data['modules-right'], ['custom/poedeck', 'custom/poedeck-update', 'clock'])
+            self.assertIn(' toggle', data['custom/poedeck']['on-click'])
 
     def test_waybar_empty_array(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / 'config'
             config.write_text('{"modules-right": []}')
-            c.install_waybar(Path(tmp) / 'poedash', config)
-            self.assertEqual(json.loads(config.read_text())['modules-right'], ['custom/poedash', 'custom/poedash-update'])
+            c.install_waybar(Path(tmp) / 'poedeck', config)
+            self.assertEqual(json.loads(config.read_text())['modules-right'], ['custom/poedeck', 'custom/poedeck-update'])
 
 
     def test_existing_switch_gets_one_adjacent_update_button(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / 'config'
-            config.write_text('{"modules-right": ["clock", "custom/poedash"], "custom/poedash": {"on-click": "keep"}}')
-            c.install_waybar(Path(tmp) / 'poedash', config)
-            c.install_waybar(Path(tmp) / 'poedash', config)
+            config.write_text('{"modules-right": ["clock", "custom/poedeck"], "custom/poedeck": {"on-click": "keep"}}')
+            c.install_waybar(Path(tmp) / 'poedeck', config)
+            c.install_waybar(Path(tmp) / 'poedeck', config)
             data = json.loads(config.read_text())
-            self.assertEqual(data['modules-right'], ['clock', 'custom/poedash', 'custom/poedash-update'])
-            self.assertEqual(data['custom/poedash']['on-click'], 'keep')
-            self.assertIn(' update', data['custom/poedash-update']['on-click'])
+            self.assertEqual(data['modules-right'], ['clock', 'custom/poedeck', 'custom/poedeck-update'])
+            self.assertEqual(data['custom/poedeck']['on-click'], 'keep')
+            self.assertIn(' update', data['custom/poedeck-update']['on-click'])
 
     def test_update_detaches_background_worker_without_terminal(self):
-        root = Path('/tmp/path with spaces/poedash')
+        root = Path('/tmp/path with spaces/poedeck')
         with patch.object(c.subprocess, 'Popen') as launch:
             c.update(root)
         launch.assert_called_once_with([c.sys.executable, str(root / 'scripts/dashboard-control.py'),
@@ -168,8 +168,8 @@ class DashboardControl(unittest.TestCase):
                 root = Path(tmp)
                 (root / 'scripts').mkdir()
                 (root / 'scripts/update.sh').write_text(
-                    'echo POEDASH_UPDATE_STAGE=download\n'
-                    'echo POEDASH_UPDATE_STAGE=install\n'
+                    'echo POEDECK_UPDATE_STAGE=download\n'
+                    'echo POEDECK_UPDATE_STAGE=install\n'
                     'echo installer-details >&2\nexit ' + str(code) + '\n')
                 with patch.object(c, 'update_cache', return_value=root / 'cache'), \
                      patch.object(c, 'update_status', wraps=c.update_status) as status, \
@@ -196,7 +196,7 @@ class DashboardControl(unittest.TestCase):
     def test_quickshell_integration_adds_two_button_module_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            root = home / '.config/poedash'
+            root = home / '.config/poedeck'
             scripts = root / 'scripts'
             scripts.mkdir(parents=True)
             (scripts / 'start.sh').write_text('#!/bin/sh\n')

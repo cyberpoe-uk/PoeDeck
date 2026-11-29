@@ -1,4 +1,4 @@
-"""Run with POEDASH_GUI_TEST=1 GDK_BACKEND=x11 xvfb-run -a python -m unittest
+"""Run with POEDECK_GUI_TEST=1 GDK_BACKEND=x11 xvfb-run -a python -m unittest
 discover -s tests -p test_dashboard_service_ui.py.
 """
 import os
@@ -9,10 +9,10 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'assets/scripts'))
 
 
-@unittest.skipUnless(os.environ.get('POEDASH_GUI_TEST') == '1', 'Requires an isolated GTK display')
+@unittest.skipUnless(os.environ.get('POEDECK_GUI_TEST') == '1', 'Requires an isolated GTK display')
 class ServiceNavigation(unittest.TestCase):
     def setUp(self):
         import dashboard_native as native

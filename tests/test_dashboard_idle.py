@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'apps/poedash/assets/scripts/idle-control.py'
+SCRIPT = Path(__file__).resolve().parents[1] / 'assets/scripts/idle-control.py'
 spec = importlib.util.spec_from_file_location('idle_control', SCRIPT)
 idle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(idle)

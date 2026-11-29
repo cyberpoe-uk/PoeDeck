@@ -1,0 +1,276 @@
+# PoeDeck
+
+PoeDeck is a local GTK 3 desktop dashboard for Hyprland. Python builds the
+interface directly with GTK and GTK Layer Shell. Eww is not required or started.
+Profiles, card layouts, calendar, weather, refresh intervals, history, idle timers
+and power integration all use this single interface.
+
+Install with `bash install.sh`, then run `poedeck doctor` and
+`poedeck start`. The installer checks the GTK dependencies. A compiler and an
+AUR helper are not needed for the dashboard itself.
+
+## Zoom
+
+Use **− / percentage / +** beside the profile selector to scale the dashboard
+from 50% to 200% in 5% steps. **↶** restores 100%. Cards stay within the screen
+width and fit within the visible board. Card contents can scroll inside a
+card; adding a card never extends the dashboard vertically. The header stays compact so zoom and profile
+controls remain accessible. Zoom is saved per profile. During an editing session
+it remains a preview until Save. Your saved card arrangement returns when there
+is enough room; zoom alone does not replace it.
+
+Resolution changes update the view live. Saved layouts are separate for each
+display, resolution and display scale.
+
+Entering and leaving layout editing keeps the card area the same size. Save
+preserves the positions, sizes and gaps shown in the preview, including after
+reloading the dashboard. Extra available height leaves existing card spacing
+intact while layouts from older versions remain readable.
+
+## Edit
+
+The **Edit** button beside **Packages** provides:
+
+- **Fit cards to screen**: fills the available board and closes excess gaps to
+  the configured Card spacing. Space below the last card extends it downward,
+  leaving cards above unchanged. Space at the right extends the rightmost card.
+  Excess space between neighbors is shared equally between their widths or
+  heights. Existing rows and columns are retained where possible. Staggered
+  arrangements that cannot be filled as-is are packed in reading order.
+  From the Edit menu, Fit applies and saves in one click. During an existing
+  editing session it updates the draft, with Undo, Redo, Save and Cancel.
+- **Move & resize cards**: drag inside a card to move it; drag any edge or corner
+  to resize. Only releasing within the central 65% of another card exchanges
+  their slots, fitting each card to its new space; hovering or dropping on an
+  edge does not swap cards. Expanding an edge into a neighbour shrinks that
+  neighbour along the affected side. Resizing stops at usable minimum sizes.
+  Nearby edge/gap snapping and alignment guides are optional. Moving/resizing
+  uses the configured card spacing as the minimum gap; live measurements show
+  when the spacing matches. Invalid placements roll back. Use **Save**, **Cancel**,
+  **Undo**, **Redo**, or **Reset layout**. Ctrl+Z and Ctrl+Shift+Z/Ctrl+Y work in
+  layout mode; Escape cancels the editing session.
+- **Refresh intervals**: each card lists its data sources with seconds and
+  increment/decrement controls. Performance has separate CPU, temperature, GPU
+  and RAM intervals. Intervals range from 1 second to 24 hours. Restore defaults
+  is available. Changes take effect when saved.
+- **Appearance**: preview background opacity, font size, spacing, history graphs,
+  graph range and snap grid. **Recent Apps text size** (9–24 px) and **Recent Apps
+  icon size** (16–80 px) adjust the app rail independently. These also apply to
+  pinned apps, preview immediately, and are saved per profile. Save keeps changes;
+  Cancel restores the saved view.
+- **Add / hide cards**: control visibility and configure optional cards.
+- **Profiles**: duplicate, rename, delete or reset profiles. Daily, Monitoring and
+  Minimal are supplied. Each profile has its own card selection, appearance,
+  intervals and separate layouts for each display/resolution.
+
+Adding cards fits them into the available space while preserving existing cards.
+If another card cannot fit, PoeDeck asks you to hide a card or reduce zoom.
+Other display layouts remain saved. Short displays scroll the board; individual
+cards also scroll when their content exceeds their chosen height. Recent Apps
+remains in its own sidebar. Layout editing temporarily captures clicks so that
+moving a card does not activate its normal controls.
+
+## History and health
+
+Performance displays CPU/RAM and CPU-temperature graphs, Connectivity displays
+upload/download history, and Power displays battery-consumption history.
+Performance and Connectivity readings and graph legends share their line colours.
+Choose 5, 15, 30 or 60 minutes in Appearance. History is stored locally and limited to
+one hour; collection gaps are not filled with invented samples.
+
+The health strip reports disks at least 90% full, failed system/user services,
+network disconnection, low battery, disconnected monitored shares and selected
+VPNs. Select **Health/Details** to inspect issues or jump to a card. Use **Monitor
+these mounts** on Mounted Shares, or enter expected paths and choose monitored
+VPNs in Edit → Cards. Monitoring a VPN is opt-in.
+
+Hover over a card's ↻ button to see its last update time. Collection errors and
+stale readings change the button to a warning indicator, with details on hover.
+Cards reserve their full body height for content, without an update footer.
+The shared audio visualiser pauses whenever the dashboard is hidden. While
+visible, it draws orange, red, purple and blue waveforms directly at 15 fps on
+AC or 10 fps on battery, avoiding per-frame SVG file decoding.
+On battery, collectors also pause while the dashboard
+is hidden. On AC, collection continues. Custom refresh intervals are retained
+across power-source changes. A card's ↻ button requests an immediate update.
+
+Click a calendar date to show cached Thunderbird events for that day. Clicking
+today restores the next-two-weeks agenda. Returning to the dashboard workspace
+automatically returns the calendar to today. Date selection is temporary and
+does not change Thunderbird or your saved dashboard settings.
+
+## Card actions
+
+- Mounted Shares opens a mount in the file manager and can monitor its presence.
+- Top Processes filters/sorts its list and opens process details without exposing
+  command-line arguments. btop remains available for deeper inspection.
+- Connectivity opens addresses/routes; System expands storage/service details.
+- Failed units in the health summary and System card open their exact system or
+  user status and recent journal entries. Details load in the background and can
+  be refreshed; opening them does not change the unit.
+- Player scales artwork to the available card space and keeps the audio visualiser,
+  seeking and playback controls at the bottom.
+- Session & Idle adjusts and applies the existing Hypridle configuration.
+- Power reads the existing power-profile policy and offers supported profiles.
+- Notes saves locally after typing; Tasks saves a local checklist.
+
+## Optional cards
+
+Enable cards and enter their settings in Edit → Cards:
+
+| Card | Configuration |
+| --- | --- |
+| Weather | Latitude and longitude; uses Open-Meteo, no key required |
+| RSS Feeds | One HTTP(S) RSS/Atom URL per line, up to 20 feeds |
+| Containers | Uses existing local `docker ps -a` access; Docker is not installed automatically |
+| NAS | HTTP(S) endpoint returning a JSON object; optional bearer token |
+| Remote Machine | HTTP(S) endpoint returning a JSON object; optional bearer token |
+| Notes / Tasks | No external service required |
+
+NAS and Remote Machine accept an existing service or agent's JSON endpoint, for
+example:
+
+```json
+{"host":"nas", "status":"healthy", "disk_free_gib":240, "cpu_percent":18}
+```
+
+Fields are displayed as readable details. PoeDeck does not install a server
+agent or discover credentials. Requests occur only for cards that are enabled
+and configured. Responses have a 2 MB limit and bounded timeouts. Feed links
+open in your browser. Weather data is attributed to
+[Open-Meteo](https://open-meteo.com/).
+
+## Settings and recovery
+
+The installation root defaults to `~/.config/poedeck`. Profiles, layouts,
+integration settings, notes and tasks are stored in `dashboard.json` with
+user-only permissions. History is in `state/history.sqlite3`. Existing
+The monitor, name and calendar preference live in `settings.json`. Palette and
+power/idle state are retained. The calendar preference from an old `layout.json`
+is migrated, and obsolete density and renderer settings are retired.
+
+Writes are atomic. An invalid dashboard configuration is copied to a dated
+`dashboard.invalid-*.json` before defaults are recovered. Installer updates
+preserve `dashboard.json` and state, and create a backup as before.
+
+`poedeck start`, `stop`, `reload`, `enable` and `disable` handle the native
+surface. Its local control socket is user-only. For GUI verification without
+changing the installed dashboard, prepare a temporary root and run:
+
+```sh
+GDK_BACKEND=x11 xvfb-run -a python3 assets/scripts/dashboard_native.py --root /tmp/poedeck-preview --preview --smoke
+```
+
+The offscreen check exercises pointer-driven swapping, resize handles, undo/
+redo, settings panels, profile operations, save/cancel and card bounds. Results
+and a screenshot are written under that temporary root's `state` directory.
+
+For a compositor-level input regression check, run:
+
+```sh
+python tests/gui/check_wayland.py --run
+```
+
+This opt-in check requires `wayland-scanner`, a C compiler and Wayland client
+headers. It creates an isolated temporary configuration, briefly overlays a
+Wayland test surface, and sends real virtual-pointer events through the
+compositor. It checks card actions, Health, drag/swap, corner resize, visible
+Save/Cancel controls, refresh interval editing, appearance preview/cancel and
+layout saving. The pointer is restored and the temporary surface closes. The
+installed dashboard settings are not used or changed.
+
+To check the header against a reserved top input region, run
+`python3 tests/gui/check_header_wayland.py --run` in Hyprland.
+It creates a temporary transparent panel, checks Edit, Packages and zoom with
+real clicks, reproduces the old overlap, and verifies the corrected placement.
+It briefly visits workspace 1 and restores
+the original workspace and pointer; application launches are mocked.
+
+Card clicks, seeking and expanded details across refreshes can also be checked
+on a separate display without interacting with the desktop:
+
+```sh
+POEDECK_GUI_TEST=1 GDK_BACKEND=x11 xvfb-run -a -s '-screen 0 2560x1440x24' \
+    python3 -m unittest discover -s tests -p test_dashboard_buttons_ui.py -v
+```
+
+Weather locations are chosen in **Edit → Cards → Weather location**. Search for a town or city, select the matching region/country, then Save. Existing coordinate-based settings remain compatible. Search results are provided by Open-Meteo geocoding (GeoNames); locations must exist in its database.
+
+Weather shows original local SVG condition artwork, a condition-coloured current summary and a three-day forecast with high/low temperatures and precipitation probabilities. Clear nights use moon artwork. Icons are static and add no animation timers or image downloads.
+
+Each card’s ⋯ editor includes inline − / + refresh controls for that card only, with a directly editable seconds value and Save/Cancel. The complete interval list remains under the dashboard’s top-right **Edit → Refresh intervals**. Cards such as Notes and Tasks need no polling interval.
+
+Adding or hiding cards preserves the existing layout, including narrow custom cards. New cards use free space first. On a full dashboard, cards in the chosen column share the height reduction equally. Adding a card does not extend the scroll area; additions are refused if minimum usable sizes cannot be maintained. **Edit → Fit cards to screen** compacts an existing tall layout while retaining columns and gaps. Hidden cards remember their previous slot and return there when it is still free.
+
+
+## GTK layout checks
+
+The layout check runs on an isolated display and verifies fixed-height fitting,
+adding cards without extending the board, and saving display-specific layouts:
+
+```sh
+GDK_BACKEND=x11 xvfb-run -a python3 tests/gui/check_fitted_layout.py --size 1440x960
+```
+
+Updates automatically replace old dashboard assets while preserving profiles,
+notes, history, palette, calendar preferences and idle/power state. Old backend
+selectors, Eww templates, host modules and renderer-only helpers are removed.
+Only the upgrade code recognises older Eww installations so it can stop and
+retire the dashboard safely. It never installs Eww or changes unrelated widgets.
+Recovery snapshots remain outside the checkout under
+`~/.local/state/poedeck/backups`.
+
+## Timeshift snapshots
+
+Add **Snapshots** from **Edit → Add / hide cards**. The card shows the configured
+Timeshift mode, free space on its snapshot device, enabled schedule levels,
+and the last loaded snapshot count and date. **Manage snapshots** lists dates,
+descriptions and schedule tags. **Create** makes a manual snapshot;
+deletion requires confirmation for the selected snapshot. **Open Timeshift**
+opens the existing system application. Dashboard restore is not implemented.
+
+**Schedule** controls monthly, weekly, daily, hourly and boot snapshots, with
+1–100 snapshots retained per level. Apply requires administrator authentication,
+preserves unrelated Timeshift settings and saves a dated copy of the previous
+configuration beside `/etc/timeshift/timeshift.json`. Concurrent configuration
+changes are rejected; close Timeshift and reopen Schedule before trying again.
+Lower retention limits take effect during subsequent Timeshift runs.
+
+Timeshift and a running cron scheduler must already be configured. PoeDeck does
+not install either or alter their services. Background status checks never
+authenticate, mount snapshot devices or create snapshots. Loading or refreshing
+the snapshot list requires authentication, as do Create, Delete and Apply
+schedule. The list is cached with its check time; refresh it to include changes
+from Timeshift or scheduled jobs. Completed Create/Delete requests refresh the
+list within the same authenticated operation. Cancelling authentication preserves
+the last successful list. No passwordless privilege rules or root services are
+installed. The normal dashboard continues to run as your user.
+
+Card titles are centred and emphasized. Use a card’s ⋯ menu to choose its background colour inside the dashboard; Selecting a colour previews it immediately; Save keeps it and Use theme default resets it. Save keeps changes and Cancel restores the previous appearance.
+
+Open **PoeDeck Settings** from your app launcher or **Edit → Dashboard size & appearance** for width, height, content size and opacity. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per profile.
+
+Use **Edit → Card background colours** to select All cards or a specific card. Applying a colour to All cards replaces every individual override, including hidden cards. Later individual edits affect only that card. Opening the editor does not change colours, and Cancel restores the previous settings.
+
+
+## APT development preview
+
+In PoeDeploy's optional installer, choose **PoeDeck desktop dashboard** under setup sections.
+From a checkout of the development branch you can also run
+`bash install.sh --no-integrate --no-start`. From the PoeDeploy
+menu, Hyprland 0.55 or later with a user-owned Lua configuration enables
+startup at the next Hyprland login. For manual use, start it as your desktop
+user with `~/.local/bin/poedeck start` from a Wayland compositor that supports
+layer-shell.
+
+The preview installs the distribution's GTK bindings and uses APT metadata for
+package and cached update counts. Arch package search, Matugen package installation and
+power-profile integration are outside the bundled APT setup.
+PoeDeck refresh on APT follows `main`. Installations from a local
+`feature/debian-support` checkout refresh from that checkout. Desktop rendering on
+Debian, Kali and Ubuntu still needs validation in real desktop sessions.
+
+On laptops with an internal battery, **PoeDeck automatic battery power
+profiles** enables the policy separately from the dashboard. It reuses a
+supported power manager when present and can preflight and install
+`power-profiles-daemon` when no competing manager is detected.

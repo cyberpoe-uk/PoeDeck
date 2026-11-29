@@ -110,7 +110,7 @@ def save_schedule(value, expected):
     metadata = CONFIG.stat()
     temporary = None
     try:
-        fd, temporary = tempfile.mkstemp(prefix='.poedash-', dir=CONFIG.parent)
+        fd, temporary = tempfile.mkstemp(prefix='.poedeck-', dir=CONFIG.parent)
         with os.fdopen(fd, 'w') as stream:
             os.fchmod(stream.fileno(), stat.S_IMODE(metadata.st_mode))
             os.fchown(stream.fileno(), metadata.st_uid, metadata.st_gid)
@@ -118,7 +118,7 @@ def save_schedule(value, expected):
             stream.write('\n'); stream.flush(); os.fsync(stream.fileno())
         if CONFIG.read_bytes() != raw or timeshift_running():
             raise RuntimeError('Timeshift settings changed or Timeshift started. Reopen Schedule and try again.')
-        backup = CONFIG.with_name(CONFIG.name + '.poedash-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.bak')
+        backup = CONFIG.with_name(CONFIG.name + '.poedeck-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.bak')
         with backup.open('xb') as stream:
             os.fchmod(stream.fileno(), 0o600)
             stream.write(raw); stream.flush(); os.fsync(stream.fileno())
@@ -143,7 +143,7 @@ def execute(action, payload):
         description = payload.get('description', '')
         if not isinstance(description, str) or len(description) > 200 or any(ord(c) < 32 for c in description):
             raise ValueError('Use a description of up to 200 characters on one line.')
-        timeshift(['--create', '--comments', description or 'Created from PoeDash', '--tags', 'O'])
+        timeshift(['--create', '--comments', description or 'Created from PoeDeck', '--tags', 'O'])
         message = 'Snapshot created.'
     else:
         name = payload.get('name', '')

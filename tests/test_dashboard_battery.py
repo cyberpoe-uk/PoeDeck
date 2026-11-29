@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('battery', ROOT / 'apps/poedash/assets/scripts/battery.py')
+spec = importlib.util.spec_from_file_location('battery', ROOT / 'assets/scripts/battery.py')
 battery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(battery)
 

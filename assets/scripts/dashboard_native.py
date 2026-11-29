@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PoeDash's editable GTK/Wayland desktop surface."""
+"""PoeDeck's editable GTK/Wayland desktop surface."""
 import argparse
 import calendar
 from concurrent.futures import ThreadPoolExecutor
@@ -818,7 +818,7 @@ class Dashboard:
         self.calendar_day_data={}
         self.calendar_generation=0
         self.calendar_future=None
-        self.calendar_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='poedash-calendar')
+        self.calendar_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='poedeck-calendar')
         self.children=[]
         self.closing=False
         self.paused=False
@@ -831,7 +831,7 @@ class Dashboard:
         self.theme_stamp=None
         self.theme={}
         self.history=History(self.root/'state/history.sqlite3')
-        self.window=Gtk.OffscreenWindow() if smoke else Gtk.Window(title='PoeDash')
+        self.window=Gtk.OffscreenWindow() if smoke else Gtk.Window(title='PoeDeck')
         self.window.set_app_paintable(True)
         visual=self.window.get_screen().get_rgba_visual()
         if visual:self.window.set_visual(visual)
@@ -840,7 +840,7 @@ class Dashboard:
         self.choose_monitor()
         if not preview and GtkLayerShell.is_supported():
             GtkLayerShell.init_for_window(self.window)
-            GtkLayerShell.set_namespace(self.window,'poedash')
+            GtkLayerShell.set_namespace(self.window,'poedeck')
             GtkLayerShell.set_layer(self.window,GtkLayerShell.Layer.BOTTOM)
             GtkLayerShell.set_keyboard_mode(self.window,GtkLayerShell.KeyboardMode.ON_DEMAND)
             GtkLayerShell.set_monitor(self.window,self.monitor)
@@ -862,7 +862,7 @@ class Dashboard:
         self.header.get_style_context().add_class('dashboard-header')
         titlebox=box(True,2)
         self.hostname=label(socket.gethostname(),'hostname'); titlebox.pack_start(self.hostname,False,False,0)
-        titlebox.pack_start(label(read_json(self.root/'settings.json',{}).get('name','PoeDash'),'muted'),False,False,0)
+        titlebox.pack_start(label(read_json(self.root/'settings.json',{}).get('name','PoeDeck'),'muted'),False,False,0)
         self.header.pack_start(titlebox,True,True,0)
         self.header_controls=box(False,8)
         self.header_controls.set_valign(Gtk.Align.CENTER)
@@ -1916,7 +1916,7 @@ class Dashboard:
                 if not error and self.drawer.get_visible():self.show_snapshots()
             self.message(self.snapshot_notice)
             return False
-        threading.Thread(target=work,daemon=True,name='poedash-snapshots').start()
+        threading.Thread(target=work,daemon=True,name='poedeck-snapshots').start()
 
     def run(self,script,*arguments):
         path=self.root/'scripts'/script
@@ -2024,7 +2024,7 @@ class Dashboard:
         reveal(self.drawer)
 
     def power_profile(self):
-        base=Path(os.environ.get('XDG_STATE_HOME',Path.home()/'.local/state'))/'poedash'
+        base=Path(os.environ.get('XDG_STATE_HOME',Path.home()/'.local/state'))/'poedeck'
         # Existing power-policy service is retained; this surface only reads it.
         return read_json(base/'power-policy.json',{})
 
@@ -2147,7 +2147,7 @@ class Dashboard:
             try: result=service_details(unit,scope)
             except (OSError,ValueError) as exc: result={'status':str(exc),'journal':'Details unavailable.'}
             GLib.idle_add(receive_details,result)
-        threading.Thread(target=read_details,daemon=True,name='poedash-service-details').start()
+        threading.Thread(target=read_details,daemon=True,name='poedeck-service-details').start()
 
     def focus_card(self,key):
         self.drawer.hide()
@@ -2172,7 +2172,7 @@ class Dashboard:
                         except ValueError: continue
                         GLib.idle_add(callback,payload)
                 except (OSError,ValueError): pass
-            threading.Thread(target=read,daemon=True,name='poedash-'+name).start()
+            threading.Thread(target=read,daemon=True,name='poedeck-'+name).start()
         except OSError: pass
 
     def select_calendar_date(self,day):
@@ -2286,7 +2286,7 @@ class Dashboard:
                         elif command=='diagnostics': connection.sendall(self.diagnostic_payload.encode()+b'\n')
                         elif command=='reload': GLib.idle_add(self.reload); connection.sendall(b'ok\n')
                 except (OSError,TimeoutError): continue
-        threading.Thread(target=serve,daemon=True,name='poedash-control').start()
+        threading.Thread(target=serve,daemon=True,name='poedeck-control').start()
 
     def reload(self):
         if self.closing: return False

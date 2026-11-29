@@ -1,4 +1,4 @@
-"""Strict PoeDash configuration validation."""
+"""Strict PoeDeck configuration validation."""
 import json
 from pathlib import Path
 

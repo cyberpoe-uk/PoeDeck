@@ -1,6 +1,6 @@
 """Opt-in real-pointer regression checks for a temporary Wayland surface.
 
-Run: python apps/poedash/tests/gui/check_wayland.py --run
+Run: python tests/gui/check_wayland.py --run
 The test briefly overlays the selected desktop, then restores the pointer.
 It never loads or writes the installed dashboard's settings.
 """
@@ -20,14 +20,14 @@ parser.add_argument('--run',action='store_true',help='Allow a temporary test sur
 args=parser.parse_args()
 if not args.run: parser.error('Pass --run to execute the desktop interaction test')
 source=Path(__file__).resolve().parents[2]
-fixture=tempfile.TemporaryDirectory(prefix='poedash-wayland-')
+fixture=tempfile.TemporaryDirectory(prefix='poedeck-wayland-')
 root=Path(fixture.name)/'dashboard'
 shutil.copytree(source/'assets',root,ignore=shutil.ignore_patterns('__pycache__'))
 for filename,dest in [('workspace-state.py','workspace.py'),('desktop-actions.py','desktop.py'),('thunderbird-calendar.py','thunderbird-calendar.py')]:
- shutil.copy2(source.parent/'shared'/filename,root/'scripts'/dest)
-shutil.copytree(source.parent/'shared/calendar-vendor',root/'scripts/calendar-vendor',ignore=shutil.ignore_patterns('__pycache__'))
+ shutil.copy2(source/'shared'/filename,root/'scripts'/dest)
+shutil.copytree(source/'shared/calendar-vendor',root/'scripts/calendar-vendor',ignore=shutil.ignore_patterns('__pycache__'))
 shutil.copy2(root/'settings.example.json',root/'settings.json')
-(root/'dashboard-id').write_text('poedash\n')
+(root/'dashboard-id').write_text('poedeck\n')
 os.environ['XDG_STATE_HOME']=str(Path(fixture.name)/'state')
 os.environ['XDG_CACHE_HOME']=str(Path(fixture.name)/'cache')
 assets=Path(__file__).resolve().parent
@@ -143,7 +143,7 @@ def execute():
   return True
  except Exception as exc:
   print(json.dumps({'ok':False,'error':str(exc),'checks':checks}),flush=True)
-  subprocess.run(['grim','/tmp/poedash-wayland-failure.png'],check=False)
+  subprocess.run(['grim','/tmp/poedeck-wayland-failure.png'],check=False)
   state['failed']=True;finish();return False
 def finish():
  try:send('u')

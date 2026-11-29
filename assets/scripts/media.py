@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Return the most relevant MPRIS player's state for the PoeDash media card."""
+"""Return the most relevant MPRIS player's state for the PoeDeck media card."""
 import json
 import hashlib
 import os
@@ -37,14 +37,14 @@ def artwork(url):
         return str(path) if path.is_file() else ''
     if parsed.scheme not in ('http', 'https'):
         return ''
-    cache = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'poedash/artwork'
+    cache = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'poedeck/artwork'
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / ('cover-' + hashlib.sha256(url.encode()).hexdigest()[:20])
     if target.is_file() and target.stat().st_size:
         return str(target)
     temporary = None
     try:
-        request = Request(url, headers={'User-Agent': 'PoeDash/1'})
+        request = Request(url, headers={'User-Agent': 'PoeDeck/1'})
         with urlopen(request, timeout=3) as response:
             content = response.read(5 * 1024 * 1024 + 1)
         if not content or len(content) > 5 * 1024 * 1024:

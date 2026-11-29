@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('packages', ROOT / 'apps/poedash/assets/scripts/packages.py')
+spec = importlib.util.spec_from_file_location('packages', ROOT / 'assets/scripts/packages.py')
 packages = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packages)
 ORIGINAL_REPOSITORY_DESCRIPTIONS = packages.repository_descriptions

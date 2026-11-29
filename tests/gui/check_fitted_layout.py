@@ -9,15 +9,15 @@ import sys
 import tempfile
 import traceback
 
-REPO=Path(__file__).resolve().parents[4]
+REPO=Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--size',default='1440x960')
 args=parser.parse_args()
 size=tuple(map(int,args.size.split('x')))
-with tempfile.TemporaryDirectory(prefix='poedash-fitted-gui-') as directory:
+with tempfile.TemporaryDirectory(prefix='poedeck-fitted-gui-') as directory:
     root=Path(directory)
-    shutil.copytree(REPO/'apps/poedash/assets/scripts',root/'scripts',ignore=shutil.ignore_patterns('__pycache__'))
-    shutil.copy2(REPO/'apps/poedash/assets/colors.scss',root/'colors.scss')
+    shutil.copytree(REPO/'assets/scripts',root/'scripts',ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copy2(REPO/'assets/colors.scss',root/'colors.scss')
     sys.path.insert(0,str(root/'scripts'))
     import dashboard_native as app
     class Engine:

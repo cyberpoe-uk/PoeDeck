@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('workspace_state', ROOT / 'apps/shared/workspace-state.py')
+spec = importlib.util.spec_from_file_location('workspace_state', ROOT / 'shared/workspace-state.py')
 workspace = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(workspace)
 
@@ -112,13 +112,13 @@ class ObserverRecovery(unittest.TestCase):
 
 class SurfaceVisibility(unittest.TestCase):
     def test_native_startup_releases_lock_and_reloads_only_its_own_surface(self):
-        with tempfile.TemporaryDirectory(prefix='poedash startup ') as tmp:
+        with tempfile.TemporaryDirectory(prefix='poedeck startup ') as tmp:
             home = Path(tmp)
             root = home / 'dashboard with spaces'
             (root / 'scripts').mkdir(parents=True)
             script = root / 'scripts/start.sh'
-            script.write_text((ROOT / 'apps/poedash/assets/scripts/start.sh').read_text())
-            (root / 'poedash.py').write_text('')
+            script.write_text((ROOT / 'assets/scripts/start.sh').read_text())
+            (root / 'poedeck.py').write_text('')
             (root / 'scripts/dashboard_native.py').write_text('''import os, sys, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
@@ -140,7 +140,7 @@ time.sleep(30)
             try:
                 subprocess.run(['bash', str(script)], env=env, check=True, timeout=10)
                 pid = (root / 'pid').read_text()
-                with (home / '.cache/poedash/start.lock').open() as lock:
+                with (home / '.cache/poedeck/start.lock').open() as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 subprocess.run(['bash', str(script)], env=env, check=True, timeout=10)
                 self.assertTrue((root / 'reloaded').exists())
