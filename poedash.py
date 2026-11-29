@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
@@ -87,6 +88,19 @@ def render(root):
 
 
 def dependencies(dry_run=False):
+    if apt_platform():
+        packages = (SOURCE / 'apt-packages.txt').read_text().splitlines()
+        print('APT dependencies:', ' '.join(packages), flush=True)
+        if not dry_run:
+            installer = SOURCE.parent.parent / 'installer'
+            run(['bash', '-euc', """
+                source "$1/distribution.sh"
+                source "$1/repositories.sh"
+                source "$1/packages.sh"
+                shift
+                poedeploy_detect_os && poedeploy_package_install "$@"
+            """, 'poedash-dependencies', installer, *packages])
+        return
     if not shutil.which('pacman'):
         raise RuntimeError('Automatic dependency installation supports Arch-based systems only.')
     missing = [p for p in PACKAGES if subprocess.run(['pacman', '-Q', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
@@ -97,6 +111,14 @@ def dependencies(dry_run=False):
             run(argv)
 
 
+def apt_platform():
+    try:
+        return (platform.freedesktop_os_release().get('ID') in {'debian', 'kali', 'ubuntu'}
+                and shutil.which('apt-get'))
+    except OSError:
+        return False
+
+
 def doctor(root):
     failures = []
     print('Dashboard: GTK 3')
@@ -105,12 +127,21 @@ def doctor(root):
             capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         failures.append('GTK 3, python-gobject, python-cairo and gtk-layer-shell are required')
-    for command in REQUIRED:
+    integrated = False
+    manifest = root / 'install.json'
+    if manifest.is_file():
+        integrated = bool(json.loads(manifest.read_text()).get('hyprland_config'))
+    required = REQUIRED
+    apt = apt_platform()
+    if apt and not integrated:
+        required = [command for command in REQUIRED
+                    if command not in {'hyprctl', 'checkupdates', 'matugen', 'rofi', 'btop', 'nvtop'}]
+    for command in required:
         found = shutil.which(command)
         print(f'{"OK" if found else "MISSING"}: {command}')
         if not found:
             failures.append(command)
-    if shutil.which('hyprctl'):
+    if (not apt or integrated) and shutil.which('hyprctl'):
         try:
             version = run(['hyprctl', 'version', '-j'], capture_output=True, text=True, timeout=3)
             data = json.loads(version.stdout)
@@ -244,6 +275,18 @@ def install(args, root):
     (root / 'scripts/thunderbird-calendar.py').chmod(0o755)
     shutil.copytree(SOURCE.parent / 'shared/calendar-vendor', root / 'scripts/calendar-vendor', dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     atomic(root / 'dashboard-id', 'poedash\n', 0o600)
+    if apt_platform():
+        checkout = SOURCE.parent.parent
+        branch = ''
+        if (checkout / '.git').exists() and (checkout / 'poedeploy.sh').is_file() and shutil.which('git'):
+            branch = subprocess.run(['git', '-C', str(checkout), 'branch', '--show-current'],
+                                    capture_output=True, text=True, check=False).stdout.strip()
+        if branch == 'feature/debian-support':
+            atomic(root / 'update-ref', 'feature/debian-support\n', 0o600)
+            atomic(root / 'update-checkout', str(checkout) + '\n', 0o600)
+        else:
+            atomic(root / 'update-ref', 'main\n', 0o600)
+            (root / 'update-checkout').unlink(missing_ok=True)
     for filename in ('colors.scss', 'settings.example.json'):
         shutil.copy2(assets / filename, root / filename)
     if 'colors.scss' in preserved:
@@ -279,7 +322,8 @@ def install(args, root):
     cli = '#!/usr/bin/env bash\nexec python3 ' + shlex.quote(str(root / 'poedash.py')) + ' --root ' + shlex.quote(str(root)) + ' "$@"\n'
     atomic(binpath, cli, 0o755)
     manifest_path = root / 'install.json'
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    previous_manifest = backup / 'config/install.json'
+    manifest = json.loads(previous_manifest.read_text()) if previous_manifest.is_file() else {}
     launcher_command = ' '.join(json.dumps(str(value), ensure_ascii=False).replace('%', '%%')
                                 for value in (sys.executable, root / 'scripts/display-settings.py'))
     atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDash Settings\n'

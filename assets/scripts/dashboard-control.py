@@ -228,7 +228,7 @@ def install_quickshell(root, statusbar=None):
     window = statusbar / 'StatusbarWindow.qml'
     if not window.is_file():
         return False
-    source = root / 'scripts/DashboardModule.qml'
+    source = Path(__file__).with_name('DashboardModule.qml')
     if not source.is_file():
         raise RuntimeError('Bundled QuickShell dashboard module is missing.')
     original = window.read_text()

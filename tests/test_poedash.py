@@ -95,7 +95,8 @@ class Installation(unittest.TestCase):
         self.assertEqual(before, sorted(str(p) for p in self.home.rglob('*')))
 
     def test_dependency_installation_uses_only_native_runtime_packages(self):
-        with patch.object(poedash.shutil, 'which', return_value='/usr/bin/pacman'), \
+        with patch.object(poedash, 'apt_platform', return_value=False), \
+                patch.object(poedash.shutil, 'which', return_value='/usr/bin/pacman'), \
                 patch.object(poedash.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)), \
                 patch.object(poedash, 'run') as install:
             poedash.dependencies()
@@ -104,6 +105,37 @@ class Installation(unittest.TestCase):
         for needed in ('python-gobject','python-cairo','gtk-layer-shell','gtk3'):
             self.assertIn(needed,packages)
         self.assertTrue(set(packages).isdisjoint({'eww','gcc','pkgconf','socat'}))
+
+    def test_apt_dependencies_use_shared_transaction_and_distribution_gtk(self):
+        with patch.object(poedash, 'apt_platform', return_value=True), \
+                patch.object(poedash, 'run') as install:
+            poedash.dependencies(dry_run=True)
+            install.assert_not_called()
+            poedash.dependencies()
+        argv = install.call_args.args[0]
+        self.assertIn('poedeploy_package_install "$@"', argv[2])
+        self.assertIn('gir1.2-gtklayershell-0.1', argv)
+        self.assertIn('python3-gi', argv)
+        self.assertNotIn('pacman-contrib', argv)
+
+    def test_apt_manual_install_preserves_compositor_config(self):
+        self.args.no_integrate = True
+        before = self.hypr.read_text()
+        with patch.object(poedash, 'apt_platform', return_value=True):
+            self.install()
+        self.assertEqual(self.hypr.read_text(), before)
+        ref = (self.root / 'update-ref').read_text().strip()
+        self.assertIn(ref, ('main', 'feature/debian-support'))
+        self.assertEqual((self.root / 'update-checkout').is_file(), ref == 'feature/debian-support')
+        self.assertTrue((self.root / 'scripts/dashboard_native.py').is_file())
+
+    def test_files_only_refresh_preserves_existing_startup_registration(self):
+        self.install()
+        self.args.no_integrate = True
+        self.install()
+        manifest = json.loads((self.root / 'install.json').read_text())
+        self.assertEqual(manifest['hyprland_config'], str(self.hypr))
+        self.assertEqual(self.hypr.read_text().count(poedash.BEGIN), 1)
 
     def test_doctor_succeeds_without_eww_or_a_host_compiler(self):
         self.install()

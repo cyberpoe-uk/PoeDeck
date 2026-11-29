@@ -2,15 +2,17 @@
 # Shared distribution detection; no package or system changes.
 poedeploy_support_url='https://github.com/cyberpoe-uk/PoeDeploy/issues'
 poedeploy_detect_os() {
-    local ID='' ID_LIKE='' VERSION_ID='' PRETTY_NAME=''
+    local os_release="${1:-/etc/os-release}" arch_release="${2:-/etc/arch-release}"
+    local ID='' VERSION_ID='' PRETTY_NAME=''
+    if [[ $# == 0 && ! -r "$os_release" ]]; then os_release=/usr/lib/os-release; fi
     POE_OS_ID=unknown POE_OS_VERSION=unknown POE_OS_NAME=unknown POE_BACKEND=unsupported
-    [[ -r /etc/os-release ]] || return 1
-    . /etc/os-release
+    [[ -r "$os_release" ]] || return 1
+    . "$os_release"
     POE_OS_ID=${ID:-unknown}
     POE_OS_VERSION=${VERSION_ID:-rolling/unknown}
     POE_OS_NAME=${PRETTY_NAME:-$POE_OS_ID}
     # Preserve the previous Arch installer contract for systems with arch-release.
-    if [[ -f /etc/arch-release ]] && command -v pacman >/dev/null; then
+    if [[ -f "$arch_release" ]] && command -v pacman >/dev/null; then
         POE_BACKEND=pacman
         return 0
     fi

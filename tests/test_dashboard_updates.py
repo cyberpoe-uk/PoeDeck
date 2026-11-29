@@ -70,6 +70,33 @@ INSTALLER
                 self.assertIn('https://github.com/cyberpoe-uk/PoeDeploy.git', args)
                 self.assertNotIn('ls-remote', args)
 
+    def test_apt_installation_without_local_checkout_refreshes_from_main(self):
+        (self.root / 'update-ref').write_text('feature/debian-support\n')
+        result = self.run_script(UPDATERS['poedash'], str(self.root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git_record.read_text().splitlines()[4], 'main')
+        self.assertEqual(self.record.read_text().splitlines(), ['--install-dashboard', 'poedash'])
+
+    def test_apt_update_uses_the_recorded_development_checkout(self):
+        checkout = self.root / 'development checkout'
+        (checkout / '.git').mkdir(parents=True)
+        (checkout / 'poedeploy.sh').write_text('printf "%s\\n" "$@" > "$RECORD"\n')
+        (self.root / 'update-ref').write_text('feature/debian-support\n')
+        (self.root / 'update-checkout').write_text(str(checkout) + '\n')
+        self.command('git', '''
+[[ "$*" == "-C ${CHECKOUT} branch --show-current" ]] || exit 97
+printf '%s\n' "${BRANCH:-feature/debian-support}"
+''')
+        self.env['CHECKOUT'] = str(checkout)
+        result = self.run_script(UPDATERS['poedash'], str(self.root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.record.read_text().splitlines(), ['--install-dashboard', 'poedash'])
+        self.record.unlink()
+        self.env['BRANCH'] = 'main'
+        result = self.run_script(UPDATERS['poedash'], str(self.root))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.record.exists())
+
     def test_failed_download_never_runs_the_installer(self):
         self.env['FAIL_DOWNLOAD'] = '1'
         for script in UPDATERS.values():

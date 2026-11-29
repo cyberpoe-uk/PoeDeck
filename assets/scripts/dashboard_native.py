@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -445,7 +446,8 @@ class Card(Gtk.EventBox):
                 contents.pack_start(button(f"Failed {unit['scope']} unit: {unit['unit']}",
                     lambda unit=unit:self.app.show_service_details(unit['unit'],unit['scope']),
                     'Show this unit’s status and recent logs'),False,False,0)
-            contents.pack_start(button('Open system monitor',lambda: self.app.run('launch.sh','system')),False,False,0)
+            if not self.app.apt_preview or shutil.which('btop'):
+                contents.pack_start(button('Open system monitor',lambda: self.app.run('launch.sh','system')),False,False,0)
             detail.add(contents); self.body.pack_start(detail,False,False,0)
         elif key == 'performance':
             gpu = self.value('gpu',{})
@@ -464,7 +466,8 @@ class Card(Gtk.EventBox):
             system=self.value('system_info',{})
             if system.get('load'): row(self.body,'Load 1 / 5 / 15m',system['load'])
             self.chart([('cpu','CPU %'),('ram','RAM %'),('temperature','CPU °C')],110)
-            self.body.pack_start(button('Open btop',lambda: self.app.run('launch.sh','system')),False,False,0)
+            if not self.app.apt_preview or shutil.which('btop'):
+                self.body.pack_start(button('Open btop',lambda: self.app.run('launch.sh','system')),False,False,0)
         elif key == 'processes':
             controls = box(False,6)
             self.process_filter = Gtk.SearchEntry(); self.process_filter.set_placeholder_text('Filter processes…')
@@ -790,6 +793,7 @@ class Card(Gtk.EventBox):
 class Dashboard:
     def __init__(self, root, preview=False, smoke=False, size=(1440,960)):
         self.root=Path(root)
+        self.apt_preview=(self.root/'update-ref').is_file()
         self.settings=Settings(root)
         self.transaction=None
         self.editing=False
@@ -864,7 +868,8 @@ class Dashboard:
         zoom_controls.pack_start(button('+',lambda:self.change_zoom(.05),'Zoom in'),False,False,0)
         zoom_controls.pack_start(button('↶',lambda:self.change_zoom(reset=True),'Reset dashboard zoom to 100%'),False,False,0)
         self.header_controls.pack_start(zoom_controls,False,False,0)
-        self.header_controls.pack_start(button('Packages',lambda: self.run('packages.py','launch')),False,False,0)
+        if not self.apt_preview:
+            self.header_controls.pack_start(button('Packages',lambda: self.run('packages.py','launch')),False,False,0)
         self.edit_button=button('Edit',self.edit_menu)
         self.header_controls.pack_start(self.edit_button,False,False,0)
         self.clock=label(datetime.datetime.now().strftime('%H:%M\n%a %d %b'),'clock'); self.header.pack_end(self.clock,False,False,0)
@@ -1611,7 +1616,7 @@ class Dashboard:
         parent.pack_start(button('Duplicate current profile',lambda:self.duplicate_profile(entry.get_text())),False,False,0)
         parent.pack_start(button('Rename current profile',lambda:self.rename_profile(entry.get_text())),False,False,0)
         parent.pack_start(button('Delete current profile',self.delete_profile),False,False,0)
-        parent.pack_start(label('Daily balances the existing cards. Monitoring gives Performance more space. Minimal starts with five essential cards. Switch using the profile selector beside Packages.',wrap=True),False,False,0)
+        parent.pack_start(label('Daily balances the existing cards. Monitoring gives Performance more space. Minimal starts with five essential cards. Switch using the profile selector.',wrap=True),False,False,0)
         parent.pack_start(label('Display: '+self.display_key,'muted',True),False,False,0)
         parent.pack_start(button('Reset current display layout',self.reset_profile_layout),False,False,0)
 
@@ -2006,7 +2011,8 @@ class Dashboard:
                 for title,key in [('State','State'),('Threads','Threads'),('Resident memory','VmRSS'),('Virtual memory','VmSize')]: row(parent,title,fields.get(key,'—').strip())
                 row(parent,'Executable',os.readlink(path/'exe'))
             except (OSError,ValueError): parent.pack_start(label('This process ended or its details are restricted.',wrap=True),False,False,0)
-        parent.pack_start(button('Open btop for more details',lambda:self.run('launch.sh','system')),False,False,0)
+        if not self.apt_preview or shutil.which('btop'):
+            parent.pack_start(button('Open btop for more details',lambda:self.run('launch.sh','system')),False,False,0)
         reveal(self.drawer)
 
     def power_profile(self):

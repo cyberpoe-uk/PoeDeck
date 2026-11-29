@@ -201,7 +201,7 @@ class DashboardControl(unittest.TestCase):
             scripts.mkdir(parents=True)
             (scripts / 'start.sh').write_text('#!/bin/sh\n')
             (scripts / 'DashboardModule.qml').write_text(
-                'root: "@@DASHBOARD_ROOT@@"\ntoggleButton\nupdateButton\n')
+                'old installed template')
             statusbar = home / '.config/quickshell/StatusbarApp'
             statusbar.mkdir(parents=True)
             window = statusbar / 'StatusbarWindow.qml'
@@ -231,4 +231,6 @@ class DashboardControl(unittest.TestCase):
             self.assertIn(str(root), module)
             self.assertIn('toggleButton', module)
             self.assertIn('updateButton', module)
-            self.assertIn('󰍹', (REPO / 'assets/scripts/DashboardModule.qml').read_text())
+            self.assertIn('id: monitorIcon', module)
+            self.assertIn('visible: !dashboardControls.dashboardEnabled', module)
+            self.assertNotRegex(module, r'[\ue000-\uf8ff\U000f0000-\U0010fffd]')

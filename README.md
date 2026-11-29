@@ -251,3 +251,26 @@ Card titles are centred and emphasized. Use a card’s ⋯ menu to choose its ba
 Open **PoeDash Settings** from your app launcher or **Edit → Dashboard size & appearance** for width, height, content size and opacity. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per profile.
 
 Use **Edit → Card background colours** to select All cards or a specific card. Applying a colour to All cards replaces every individual override, including hidden cards. Later individual edits affect only that card. Opening the editor does not change colours, and Cancel restores the previous settings.
+
+
+## APT development preview
+
+In PoeDeploy's APT installer, choose **PoeDash desktop dashboard** under setup sections.
+From a checkout of the development branch you can also run
+`bash apps/poedash/install.sh --no-integrate --no-start`. From the PoeDeploy
+menu, Hyprland 0.55 or later with a user-owned Lua configuration enables
+startup at the next Hyprland login. For manual use, start it as your desktop
+user with `~/.local/bin/poedash start` from a Wayland compositor that supports
+layer-shell.
+
+The preview installs the distribution's GTK bindings and uses APT metadata for
+package and cached update counts. Arch package search, Matugen package installation and
+power-profile integration are outside the bundled APT setup.
+PoeDash refresh on APT follows `main`. Installations from a local
+`feature/debian-support` checkout refresh from that checkout. Desktop rendering on
+Debian, Kali and Ubuntu still needs validation in real desktop sessions.
+
+On laptops with an internal battery, **PoeDash automatic battery power
+profiles** enables the policy separately from the dashboard. It reuses a
+supported power manager when present and can preflight and install
+`power-profiles-daemon` when no competing manager is detected.

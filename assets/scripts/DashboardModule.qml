@@ -67,8 +67,50 @@ Item {
             implicitWidth: 34; implicitHeight: 28; radius: 14
             color: dashboardControls.dashboardEnabled ? Theme.primary : Theme.background
             border.width: 1; border.color: Theme.primary
-            Text { anchors.centerIn: parent; text: dashboardControls.dashboardEnabled ? "󰍹" : "󰶐"; color: dashboardControls.dashboardEnabled ? Theme.background : Theme.primary; font.pixelSize: 18; font.bold: true }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: toggleButton.activate() }
+            Controls.ToolTip.visible: toggleMouse.containsMouse
+            Controls.ToolTip.text: (dashboardControls.dashboardEnabled ? "Disable " : "Enable ") + dashboardControls.dashboardName
+            Controls.ToolTip.delay: 350
+            Item {
+                id: monitorIcon
+                anchors.centerIn: parent
+                width: 16
+                height: 15
+                readonly property color ink: dashboardControls.dashboardEnabled ? Theme.background : Theme.primary
+
+                Rectangle {
+                    width: parent.width
+                    height: 11
+                    radius: 2
+                    color: "transparent"
+                    border.width: 2
+                    border.color: monitorIcon.ink
+                }
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 10
+                    width: 2
+                    height: 4
+                    color: monitorIcon.ink
+                }
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    width: 8
+                    height: 2
+                    radius: 1
+                    color: monitorIcon.ink
+                }
+                Rectangle {
+                    visible: !dashboardControls.dashboardEnabled
+                    anchors.centerIn: parent
+                    width: 19
+                    height: 2
+                    radius: 1
+                    rotation: -45
+                    color: monitorIcon.ink
+                }
+            }
+            MouseArea { id: toggleMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: toggleButton.activate() }
         }
         Rectangle {
             id: updateButton

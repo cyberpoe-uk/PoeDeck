@@ -73,6 +73,32 @@ class DashboardStateTests(unittest.TestCase):
                 os.waitpid(pid, 0)
             os.close(fd)
 
+    def test_dashboard_shows_package_output_before_the_stage_finishes(self):
+        output = self.check_pty(r'''
+POE_OS_NAME='Kali GNU/Linux'
+POEDEPLOY_LOG=$(mktemp)
+printf 'STALE_PREVIOUS_STAGE\n' > "$POEDEPLOY_LOG"
+ui_progress_init 'Optional applications'
+ui_dashboard_start
+ui_step_start 1 'Optional applications'
+printf 'Get:1 downloading sample\n' >> "$POEDEPLOY_LOG"
+sleep 1
+printf 'Setting up sample package\n' >> "$POEDEPLOY_LOG"
+sleep 1
+ui_step_complete 1
+sleep 1
+ui_cleanup 0
+rm -f -- "$POEDEPLOY_LOG"
+echo PTY_REGRESSION_DONE
+''', [])
+        self.assertIn(b'Kali GNU/Linux installer', output)
+        self.assertIn(b'Latest command output', output)
+        self.assertNotIn(b'STALE_PREVIOUS_STAGE', output)
+        self.assertLess(output.index(b'Get:1 downloading sample'),
+                        output.index(b'Setting up sample package'))
+        self.assertLess(output.index(b'Setting up sample package'),
+                        output.index(b'Completed Optional applications'))
+
     def test_utf8_rows_have_equal_width_and_colour_does_not_change_padding(self):
         output = self.check(r'''
 export LC_ALL=C.UTF-8
@@ -163,7 +189,7 @@ rm -f -- "$POEDEPLOY_LOG"
 echo PTY_REGRESSION_DONE
 ''', [(b'Install ML4W Hyprland? [Y/n]: ', b'y\n'),
       (b'ML4W_EXTERNAL_CHOICE: ', b'Lq-fixture\n'),
-      (b'Install and configure SDDM graphical login? [Y/n]: ', b'n\n'),
+      (b'Install and configure SDDM graphical login? [y/N]: ', b'n\n'),
       (b'Create UKIs alongside the existing boot images? [y/N]: ', b'n\n'),
       (b'Select the default browser [0-1]: ', b'0\n'),
       (b'Select an option [0-3]: ', b'0\n'),
@@ -428,7 +454,7 @@ echo PTY_REGRESSION_DONE
 '''
         body = body.replace('PICKER_EXPECTED_RESULT',
                             'PICKER_CANCELLED' if cancel else 'PICKER_SUCCESS')
-        marker = b'> Keep current theme' if use_gum else b'Select a theme [0-2]: '
+        marker = b'Keep current theme' if use_gum else b'Select a theme [0-2]: '
         answer = (b'\x1b' if cancel else b'j\r') if use_gum else b'1\n'
         output = self.check_pty(body, [(marker, answer), (b'AFTER_PLYMOUTH: ', b'yes\n')])
         self.assertIn(b'Current theme: spinner', output)
@@ -508,8 +534,8 @@ rm -f -- "$POEDEPLOY_LOG"
         self.assertNotIn('curl ', installer)
         poe_controls = (root / 'apps/poedash/assets/scripts/DashboardModule.qml').read_text()
         for controls in (poe_controls,):
-            self.assertIn('󰍹', controls)
-            self.assertIn('󰶐', controls)
+            self.assertIn('id: monitorIcon', controls)
+            self.assertIn('visible: !dashboardControls.dashboardEnabled', controls)
             self.assertIn('Quickshell.execDetached', controls)
 
     def test_live_log_switch_and_terminal_cleanup_in_a_real_pty(self):

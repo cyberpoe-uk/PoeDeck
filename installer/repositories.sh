@@ -9,7 +9,7 @@ poedeploy_repo_error() {
 poedeploy_apt_packages_available() {
     local package candidate versions
     for package in "$@"; do
-        candidate=$(LC_ALL=C apt-cache policy "$package" | awk '/Candidate:/ {print $2; exit}') || return 1
+        candidate=$(LC_ALL=C apt-cache policy "$package" | awk '/Candidate:/ && !found {print $2; found=1}') || return 1
         versions=$(LC_ALL=C apt-cache madison "$package") || return 1
         if [[ -z "$candidate" || "$candidate" == '(none)' || -z "$versions" ]] ||
            ! awk -F '|' -v want="$candidate" '{gsub(/^[ \t]+|[ \t]+$/, "", $2); if ($2 == want) found=1} END {exit !found}' <<< "$versions"; then
@@ -35,12 +35,22 @@ poedeploy_apt_preflight() {
     done <<< "$targets"
     [[ "$available" == true ]] ||
         { poedeploy_repo_error 'No usable APT binary package indexes. Configure official distribution sources before retrying.'; return 1; }
-    poedeploy_apt_packages_available "$@" || return 1
-    if (( $# )); then
-        sudo apt-get -s --no-remove install "$@" ||
-            { poedeploy_repo_error 'APT cannot resolve the selected packages without removals.'; return 1; }
-    fi
+    poedeploy_apt_validate_transaction "$@" || return 1
     printf '%s\n' 'APT repository preflight passed.'
+}
+
+poedeploy_apt_validate_transaction() {
+    local plan
+    (( $# )) || return 0
+    poedeploy_apt_packages_available "$@" || return 1
+    plan=$(LC_ALL=C sudo apt-get -s --no-remove --no-install-recommends install -- "$@") ||
+        { poedeploy_repo_error 'APT cannot resolve the selected packages without removals.'; return 1; }
+    printf '%s\n' "$plan"
+    # Boot packages can run maintainer scripts that write to a shared ESP.
+    if grep -Eq '^(Inst|Conf|Remv) (grub[^ :]*|shim[^ :]*|systemd-boot[^ :]*|linux-image[^ :]*|linux-base|mokutil|efibootmgr|fwupd[^ :]*|initramfs-tools[^ :]*|dracut[^ :]*)([ :]|$)' <<< "$plan"; then
+        poedeploy_repo_error 'The APT transaction includes boot packages. Resolve that transaction separately before using PoeDeploy.'
+        return 1
+    fi
 }
 
 poedeploy_pacman_preflight() (
@@ -65,5 +75,15 @@ poedeploy_pacman_preflight() (
         pacman --dbpath "$temp" -Si "$package" >/dev/null ||
             { poedeploy_repo_error "Package $package is unavailable in enabled Pacman repositories."; return 1; }
     done
+    if (( $# )); then
+        # Read installed dependencies from the live local DB without writing to it.
+        local live_database
+        live_database=$(pacman-conf DBPath) || return 1
+        [[ "$live_database" == /* ]] || return 1
+        rmdir "$temp/local" 2>/dev/null || true
+        ln -s -- "${live_database%/}/local" "$temp/local" || return 1
+        pacman --dbpath "$temp" --logfile /dev/null -Sp --needed --print-format '%n' -- "$@" >/dev/null ||
+            { poedeploy_repo_error 'Pacman cannot resolve the selected repository packages.'; return 1; }
+    fi
     printf '%s\n' 'Pacman repository preflight passed. Live sync databases are unchanged.'
 )
