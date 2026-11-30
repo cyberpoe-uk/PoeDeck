@@ -12,6 +12,7 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
@@ -210,6 +211,66 @@ def compare(available, installed):
     return _LIB.alpm_pkg_vercmp(available.encode(), installed.encode())
 
 
+APT_NAME = re.compile(r'[a-z0-9][a-z0-9+.-]*(?::[a-z0-9][a-z0-9-]*)?\Z')
+
+
+def apt_backend():
+    try:
+        info = platform.freedesktop_os_release()
+    except OSError:
+        return False
+    return bool({'debian', 'ubuntu'} & {info.get('ID'), *info.get('ID_LIKE', '').split()})
+
+
+def apt_catalog():
+    installed = {}
+    records = run(['dpkg-query', '-W', '-f=${Status}\t${binary:Package}\t${Version}\n'])
+    for line in records.splitlines():
+        state, _, entry = line.partition('\t')
+        name, _, version = entry.partition('\t')
+        if state == 'install ok installed' and APT_NAME.fullmatch(name):
+            installed[name] = version
+    packages = {}
+    for record in run(['apt-cache', 'dumpavail'], timeout=60).split('\n\n'):
+        fields = dict(line.split(': ', 1) for line in record.splitlines()
+                      if line and not line[0].isspace() and ': ' in line)
+        name = fields.get('Package', '')
+        if APT_NAME.fullmatch(name):
+            packages.setdefault(name, dict(name=name, source='APT', version=None,
+                                           description=fields.get('Description', ''), aur=False))
+    for name in installed:
+        packages.setdefault(name, dict(name=name, source='APT', version=None, description='', aur=False))
+    try:
+        upgrades = run(['apt', 'list', '--upgradable'], timeout=15)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        upgrades = ''
+    for line in upgrades.splitlines():
+        match = re.match(r'^([^/\s]+)/\S+\s+(\S+)\s+\S+\s+\[upgradable from:', line)
+        if match and match[1] in packages and match[1] in installed:
+            packages[match[1]].update(version=match[2], apt_upgrade=True)
+    return list(packages.values()), installed
+
+
+def apt_candidate(name):
+    if not APT_NAME.fullmatch(name):
+        raise ValueError('Invalid APT package target')
+    match = re.search(r'^\s*Candidate:\s+(\S+)', run(['apt-cache', 'policy', '--', name]), re.M)
+    return match[1] if match and match[1] != '(none)' else None
+
+
+def package_comparison(package, old):
+    if package['source'] != 'APT':
+        return compare(package['version'], old)
+    for operator, difference in (('gt', 1), ('lt', -1)):
+        command = ['dpkg', '--compare-versions', package['version'], operator, old]
+        result = subprocess.run(command, check=False, capture_output=True, timeout=5)
+        if result.returncode == 0:
+            return difference
+        if result.returncode != 1:
+            raise RuntimeError('APT package version comparison failed')
+    return 0
+
+
 def installed_packages():
     return dict(line.split(None, 1) for line in run(['pacman', '-Q']).splitlines() if len(line.split(None, 1)) == 2)
 
@@ -294,7 +355,7 @@ def status(package, installed):
     version = package.get('version')
     if not version:
         return f'Installed {old} · update status unknown'
-    difference = compare(version, old)
+    difference = 1 if package.get('apt_upgrade') else package_comparison(package, old)
     if difference > 0:
         return f'Update available {old} → {version}'
     return f'Installed {old} · ' + ('newer local version' if difference < 0 else 'up to date')
@@ -406,9 +467,9 @@ def ranked(packages, icon_map, repository=None):
                                            p['name'].casefold(), p['source']))
 
 
-def package_picker(loader, query='', repository=None):
+def package_picker(loader, query='', repository=None, *, apt=False):
     """Show the input immediately, then feed freshly loaded, fully sorted rows."""
-    scope = repository or 'All repositories + AUR'
+    scope = repository or ('Enabled APT repositories' if apt else 'All repositories + AUR')
     argv = ['rofi', '-dmenu', '-i', '-no-sort', '-matching', 'normal',
             '-show-icons', '-markup-rows', '-eh', '3',
             '-format', 'i\x1ff', '-filter', query, '-kb-custom-1', 'Alt+r', '-kb-custom-2', 'Alt+d',
@@ -464,6 +525,10 @@ def show_details(package, installed):
     choose(rows, 'Package details')
 
 def transaction_command(source, target, upgrade=False):
+    if source == 'apt':
+        if upgrade or not APT_NAME.fullmatch(target):
+            raise ValueError('Invalid APT package transaction')
+        return ['sudo', 'apt-get', '--no-remove', 'install', '--', target]
     if source not in ('repo', 'aur'):
         raise ValueError('Invalid package source')
     parts = target.split('/')
@@ -484,7 +549,8 @@ def transaction(source, target, upgrade=False):
     # Revalidate availability, letting the real package manager resolve changes.
     print('This installs/updates the selected package together with a full system upgrade.' if upgrade
           else 'This installs/updates only the selected package and its required dependencies, using existing repository databases.')
-    print('AUR builds, dependencies and package-manager confirmations remain interactive.')
+    print('Package-manager confirmations remain interactive.' if source == 'apt'
+          else 'AUR builds, dependencies and package-manager confirmations remain interactive.')
     print('\nCommand: ' + shlex.join(argv))
     if input('\nContinue? [y/N]: ').strip().lower() != 'y':
         return
@@ -494,7 +560,9 @@ def transaction(source, target, upgrade=False):
 
 
 def open_browser(initial_query=''):
-    for binary in ('rofi', 'pacman', 'kitty'):
+    apt = apt_backend()
+    binaries = ('apt', 'apt-cache', 'apt-get', 'dpkg', 'dpkg-query') if apt else ('pacman',)
+    for binary in ('rofi', 'kitty', *binaries):
         if not shutil.which(binary):
             raise RuntimeError(f'{binary} is required. Run poedeck doctor.')
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -511,7 +579,11 @@ def open_browser(initial_query=''):
         def load_rows():
             nonlocal data, installed, icon_map, visible
             if data is None:
-                data, installed, note = catalog('both', CACHE, refresh=True)
+                if apt:
+                    data, installed = apt_catalog()
+                    note = ''
+                else:
+                    data, installed, note = catalog('both', CACHE, refresh=True)
                 icon_map = icons()
                 if 'unavailable' in note.lower() or 'offline' in note.lower():
                     notify(note)
@@ -519,18 +591,24 @@ def open_browser(initial_query=''):
             return [row(p, installed, icon_map) for p in visible]
 
         while True:
-            selection = package_picker(load_rows, query, repository)
+            selection = (package_picker(load_rows, query, repository, apt=True)
+                         if apt else package_picker(load_rows, query, repository))
             if selection is None:
                 return
             query = selection['query']
             if selection.get('filter'):
+                if data is None:
+                    load_rows()
                 sources = sorted({p['source'] for p in data})
-                index = choose(['All repositories + AUR'] + sources, 'Repository',
+                index = choose(['Enabled APT repositories' if apt else 'All repositories + AUR'] + sources, 'Repository',
                                'Choose a repository, then continue typing in the package search.')
                 if index is not None:
                     repository = None if index == 0 else sources[index - 1]
                 continue
             package = visible[selection['index']]
+            if apt:
+                package = dict(package, version=apt_candidate(package['name']))
+                package.pop('apt_upgrade', None)
             if package['aur']:
                 try:
                     detail = aur_details([package['name']]).get(package['name'], {})
@@ -546,20 +624,28 @@ def open_browser(initial_query=''):
                 continue
             information = status(package, installed)
             old = installed.get(package['name'])
-            if old is not None and compare(package['version'], old) <= 0:
+            if not package['version'] or (old is not None and package_comparison(package, old) <= 0):
                 show_details(package, installed)
                 continue
-            target = package['name'] if package['aur'] else package['source'] + '/' + package['name']
-            kind = 'aur' if package['aur'] else 'repo'
+            target = package['name'] if apt or package['aur'] else package['source'] + '/' + package['name']
+            kind = 'apt' if apt else 'aur' if package['aur'] else 'repo'
             action = 'Update' if old else 'Install'
-            confirmation = choose([action, action + ' and upgrade', 'Full description', 'Cancel'], package['name'],
-                                  information + ' · First option: selected package only. Second option: full system upgrade.')
-            if confirmation == 2:
-                show_details(package, installed)
-                continue
-            if confirmation not in (0, 1):
-                continue
-            upgrade = confirmation == 1
+            if apt:
+                confirmation = choose([action, 'Full description', 'Cancel'], package['name'], information)
+                if confirmation == 1:
+                    show_details(package, installed)
+                if confirmation != 0:
+                    continue
+                upgrade = False
+            else:
+                confirmation = choose([action, action + ' and upgrade', 'Full description', 'Cancel'], package['name'],
+                                      information + ' · First option: selected package only. Second option: full system upgrade.')
+                if confirmation == 2:
+                    show_details(package, installed)
+                    continue
+                if confirmation not in (0, 1):
+                    continue
+                upgrade = confirmation == 1
             transaction_command(kind, target, upgrade)  # Check helper availability before opening a terminal.
             subprocess.Popen(['kitty', '--title', 'PoeDeck package transaction', sys.executable,
                               str(Path(__file__).resolve()), 'transaction', kind, target] + (['--upgrade'] if upgrade else []),
@@ -582,7 +668,7 @@ def update_in_progress():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('launch', 'open', 'transaction'))
-    parser.add_argument('source', nargs='?', choices=('repo', 'aur'))
+    parser.add_argument('source', nargs='?', choices=('repo', 'aur', 'apt'))
     parser.add_argument('target', nargs='?')
     parser.add_argument('--query', default='', help='prefill the package search')
     parser.add_argument('--upgrade', action='store_true', help='include a full system upgrade in a transaction')

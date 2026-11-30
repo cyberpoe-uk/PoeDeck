@@ -21,6 +21,7 @@ class ServiceNavigation(unittest.TestCase):
         self.app.drawer = native.Gtk.Box(orientation=native.Gtk.Orientation.VERTICAL)
         self.app.closing = False
         self.app.transaction = None
+        self.app.settings = Mock(data={})
         self.app.samples = {'health': {'value': {'failed': []}}}
         self.app.engine = Mock()
         self.app.focus_card = Mock()

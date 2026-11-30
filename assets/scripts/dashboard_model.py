@@ -14,8 +14,7 @@ import tempfile
 import time
 
 CARDS = {
-    'arch': ('Arch', 'Packages, updates and uptime'),
-    'system': ('System', 'Hardware and operating system'),
+    'system': ('System', 'Hostname, hardware, operating system and updates'),
     'performance': ('Performance', 'Usage, temperatures and history'),
     'processes': ('Top Processes', 'Sort, filter and inspect running processes'),
     'connectivity': ('Connectivity', 'Addresses, VPNs and network traffic'),
@@ -32,31 +31,82 @@ CARDS = {
     'nas': ('NAS', 'Storage and status from a configured JSON endpoint'),
     'remote': ('Remote Machine', 'Metrics from a configured JSON endpoint'),
     'snapshots': ('Snapshots', 'Timeshift snapshots, storage and schedules'),
+    'projects': ('Projects', 'Pinned folders and local Git status'),
 }
-BASE_CARDS = list(CARDS)[:10]
+BASE_CARDS = list(CARDS)[:9]
+
+# The Daily preset uses relative card bounds so it also works on other monitors.
+DAILY_CARD_LAYOUT = {
+    'system': [0.0, 0.0, 0.299392, 0.257017],
+    'performance': [0.0, 0.260297, 0.299392, 0.268937],
+    'processes': [0.0, 0.532449, 0.299392, 0.467551],
+    'connectivity': [0.300609, 0.0, 0.443904, 0.257017],
+    'player': [0.54634, 0.260232, 0.198173, 0.518341],
+    'shares': [0.300609, 0.781789, 0.244513, 0.218211],
+    'session': [0.74573, 0.781789, 0.25427, 0.218211],
+    'power': [0.54634, 0.781789, 0.198173, 0.218211],
+    'calendar': [0.74573, 0.328472, 0.25427, 0.450102],
+    'snapshots': [0.300609, 0.260232, 0.244513, 0.269001],
+    'weather': [0.74573, 0.0, 0.25427, 0.325256],
+    'feeds': [0.300609, 0.532449, 0.244513, 0.246125],
+}
 REFRESH = {'cpu': 2, 'cpu_temperature': 5, 'ram': 3, 'gpu': 5,
            'network': 5, 'vpn': 5, 'power': 5, 'processes': 3,
            'shares': 15, 'arch': 60, 'media': 5, 'system_info': 300,
            'packages': 1800, 'updates': 1800, 'calendar': 60, 'session': 5,
            'health': 30, 'weather': 900, 'feeds': 600, 'containers': 15,
-           'nas': 30, 'remote': 30, 'snapshots': 60}
+           'nas': 30, 'remote': 30, 'snapshots': 60, 'projects': 30}
 SOURCES = {
-    'arch': ('arch', 'packages', 'updates'), 'system': ('system_info',),
+    'system': ('system_info', 'arch', 'packages', 'updates'),
     'performance': ('cpu', 'cpu_temperature', 'ram', 'gpu'),
     'processes': ('processes',), 'connectivity': ('network', 'vpn'),
     'player': ('media',), 'shares': ('shares',), 'session': ('session',),
     'power': ('power',), 'calendar': ('calendar',),
-    **{key: (key,) for key in ('weather', 'feeds', 'containers', 'nas', 'remote', 'snapshots')},
+    **{key: (key,) for key in ('weather', 'feeds', 'containers', 'nas', 'remote', 'snapshots', 'projects')},
 }
 SOURCE_TITLES = {'cpu': 'CPU usage', 'cpu_temperature': 'CPU temperature', 'ram': 'RAM',
                  'gpu': 'GPU usage / temperature', 'network': 'Network / traffic',
                  'vpn': 'VPNs', 'arch': 'Kernel / uptime', 'packages': 'Package count',
                  'updates': 'Available updates', 'media': 'Player metadata',
                  'system_info': 'Specifications', 'calendar': 'Agenda', 'health': 'Health checks',
-                 'snapshots': 'Snapshot status'}
+                 'snapshots': 'Snapshot status', 'projects': 'Git working tree status'}
+CLOCK_TIME_FORMATS = {
+    '24h': ('24-hour', '%H:%M'),
+    '24h_seconds': ('24-hour with seconds', '%H:%M:%S'),
+    '12h': ('12-hour with AM/PM', '%I:%M %p'),
+    '12h_seconds': ('12-hour with seconds', '%I:%M:%S %p'),
+}
+CLOCK_DATE_FORMATS = {
+    'short': ('Short weekday and date', '%a %d %b'),
+    'long': ('Full weekday and date', '%A, %d %B %Y'),
+    'month_day': ('Month and day', '%b %d'),
+    'iso': ('Numeric year-month-day', '%Y-%m-%d'),
+}
+CLOCK_DATE_POSITIONS = {'below': 'Below time', 'above': 'Above time', 'left': 'Left of time', 'right': 'Right of time'}
+CLOCK_STYLES = {'balanced': 'Balanced', 'large_time': 'Large time', 'compact': 'Compact'}
+CLOCK_OPTIONS = {
+    'clock_time_format': CLOCK_TIME_FORMATS,
+    'clock_date_format': CLOCK_DATE_FORMATS,
+    'clock_date_position': CLOCK_DATE_POSITIONS,
+    'clock_style': CLOCK_STYLES,
+}
+CLOCK_DEFAULTS = {
+    'clock_time_format': '24h', 'clock_date_format': 'short',
+    'clock_date_position': 'below', 'clock_style': 'balanced',
+}
+HEALTH_CHECKS = {
+    'disk': 'Disk space (90% full or more)',
+    'services': 'Failed system and user services',
+    'network': 'Network connectivity',
+    'shares': 'Disconnected monitored shares',
+    'vpn': 'Disconnected monitored VPNs',
+    'battery': 'Battery below 15%',
+}
+CARD_EDGE_DEFAULTS = {'card_margin_left': 12, 'card_margin_right': 12, 'card_margin_bottom': 8}
 DEFAULT_APPEARANCE = {'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
                       'history_minutes': 15, 'snap': True, 'grid_size': 12,
-                      'recent_text_size': 14, 'recent_icon_size': 40}
+                      'recent_text_size': 14, 'recent_icon_size': 40,
+                      'font_family': 'JetBrains Mono', 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
 
 
 def atomic_json(path, value):
@@ -82,28 +132,100 @@ def read_json(path, fallback=None):
         return deepcopy(fallback)
 
 
+DAY_DECK = 'Day-to-day'
+DECK_TEMPLATES = {
+    DAY_DECK: list(DAILY_CARD_LAYOUT),
+    'Dev': ['projects', 'tasks', 'system', 'performance', 'processes', 'containers'],
+    'Homelab': ['system', 'connectivity', 'nas', 'remote', 'shares', 'containers', 'snapshots'],
+    'Blank': [],
+}
+
+
+def new_profile(visible, spacing=None):
+    appearance = deepcopy(DEFAULT_APPEARANCE)
+    if spacing is not None:
+        appearance['spacing'] = spacing
+    return {'visible': list(visible), 'layouts': {}, 'refresh': deepcopy(REFRESH),
+            'appearance': appearance}
+
+
+def deck_template(template):
+    if template == DAY_DECK:
+        profiles = {'Daily': new_profile(DECK_TEMPLATES[DAY_DECK], spacing=4),
+                    'Monitoring': new_profile(BASE_CARDS),
+                    'Minimal': new_profile(['system', 'performance', 'calendar', 'player', 'power'])}
+        return {'active_profile': 'Daily', 'profiles': profiles}
+    return {'active_profile': 'Default', 'profiles': {'Default': new_profile(DECK_TEMPLATES[template])}}
+
+
+def starter_decks():
+    return {name: deck_template(name) for name in ('Dev', 'Homelab')}
+
+
+def deck_names(data):
+    return sorted((*data['inactive_decks'], data['active_deck']), key=str.casefold)
+
+
+def switch_deck(data, name):
+    if name == data['active_deck']:
+        return
+    decks = data['inactive_decks']
+    previous = {'profiles': data['profiles'], 'active_profile': data['active_profile']}
+    target = decks.pop(name)
+    data.update(profiles=target['profiles'], active_profile=target['active_profile'])
+    decks[data['active_deck']] = previous
+    data['active_deck'] = name
+
+
+def change_deck(data, action, name='', template='Blank'):
+    current = data['active_deck']
+    decks = data['inactive_decks']
+    if action == 'remove':
+        if not decks:
+            raise ValueError('Keep at least one deck')
+        switch_deck(data, next(iter(decks)))
+        del decks[current]
+        return
+    if not valid_deck_name(name):
+        raise ValueError('Use a deck name with 1–40 printable characters')
+    if action == 'rename' and name == current:
+        return
+    taken = (other for other in deck_names(data) if action != 'rename' or other != current)
+    if any(other.casefold() == name.casefold() for other in taken):
+        raise ValueError('A deck already uses that name')
+    if action == 'rename':
+        data['active_deck'] = name
+        return
+    if len(decks) >= 29:
+        raise ValueError('Keep at most 30 decks')
+    if action == 'duplicate':
+        deck = deepcopy({'profiles': data['profiles'], 'active_profile': data['active_profile']})
+    elif action == 'add':
+        deck = deck_template(template)
+    else:
+        raise ValueError('Unknown deck action')
+    decks[name] = deck
+    switch_deck(data, name)
+
+
 def defaults():
-    profiles = {}
-    for name in ('Daily', 'Monitoring', 'Minimal'):
-        visible = BASE_CARDS.copy()
-        if name == 'Minimal':
-            visible = ['arch', 'performance', 'calendar', 'player', 'power']
-        profiles[name] = {'visible': visible, 'layouts': {}, 'refresh': deepcopy(REFRESH),
-                          'appearance': deepcopy(DEFAULT_APPEARANCE)}
-    return {'version': 1, 'active_profile': 'Daily', 'profiles': profiles,
+    return {'version': 1, 'active_deck': DAY_DECK, 'inactive_decks': starter_decks(), **deck_template(DAY_DECK),
             'integrations': {'weather': {'latitude': '', 'longitude': '', 'location': ''},
-                             'feeds': {'urls': ''}, 'nas': {'url': '', 'token': ''},
+                             'feeds': {'urls': ''}, 'projects': {'paths': ''}, 'nas': {'url': '', 'token': ''},
                              'remote': {'url': '', 'token': ''}},
-            'expected_shares': [], 'expected_vpns': [], 'notes': '', 'tasks': []}
+            'health_checks': list(HEALTH_CHECKS), 'expected_shares': [], 'expected_vpns': [], 'notes': '', 'tasks': []}
 
 
 def number(value, low, high):
     return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
 
 
-def validate(data):
-    if not isinstance(data, dict) or data.get('version') != 1:
-        raise ValueError('Unsupported dashboard settings version')
+def valid_deck_name(name):
+    return (isinstance(name, str) and 1 <= len(name) <= 40 and name.strip() == name
+            and all(char.isprintable() for char in name))
+
+
+def validate_profiles(data):
     profiles = data.get('profiles')
     if not isinstance(profiles, dict) or not 1 <= len(profiles) <= 30:
         raise ValueError('Keep between 1 and 30 profiles')
@@ -112,7 +234,21 @@ def validate(data):
     for name, profile in profiles.items():
         if not isinstance(name, str) or not name.strip() or len(name) > 40 or any(ord(c) < 32 for c in name):
             raise ValueError('Profile names must contain 1–40 printable characters')
+        # Translate saved profiles from before the cards were combined.
         visible = profile.get('visible')
+        if isinstance(visible, list) and 'arch' in visible:
+            if 'system' in visible:
+                visible.remove('arch')
+            else:
+                visible[visible.index('arch')] = 'system'
+        card_colors = profile.get('card_colors')
+        if isinstance(card_colors, dict) and 'arch' in card_colors:
+            card_colors.setdefault('system', card_colors.pop('arch'))
+        layouts = profile.get('layouts')
+        if isinstance(layouts, dict):
+            for layout in layouts.values():
+                if isinstance(layout, dict) and 'arch' in layout:
+                    layout.setdefault('system', layout.pop('arch'))
         if not isinstance(visible, list) or len(visible) != len(set(visible)) or any(c not in CARDS for c in visible):
             raise ValueError('Unknown or repeated card')
         for source, seconds in profile.get('refresh', {}).items():
@@ -128,7 +264,21 @@ def validate(data):
         for dimension in ('dashboard_width','dashboard_height'):
             if not number(appearance.get(dimension,100),40,100):
                 raise ValueError('Dashboard width and height must be between 40 and 100 percent')
+        for key, default in CARD_EDGE_DEFAULTS.items():
+            margin = appearance.setdefault(key, default)
+            if type(margin) is not int or not 0 <= margin <= 96:
+                raise ValueError('Card edge spacing must be a whole number from 0 to 96 pixels')
         appearance.setdefault('scale', 1.0)
+        for key, options in CLOCK_OPTIONS.items():
+            choice = appearance.setdefault(key, CLOCK_DEFAULTS[key])
+            if not isinstance(choice, str) or choice not in options:
+                raise ValueError('Invalid clock setting: ' + key)
+        for key in ('font_family', 'clock_font_family'):
+            family = appearance.setdefault(key, DEFAULT_APPEARANCE[key])
+            if (not isinstance(family, str) or len(family) > 240 or
+                    (not family.strip() and (bool(family) or key == 'font_family')) or
+                    any(ord(char) < 32 or ord(char) == 127 for char in family)):
+                raise ValueError('Invalid font family: ' + key)
         appearance.setdefault('recent_text_size', appearance.get('font_size', 14))
         appearance.setdefault('recent_icon_size', DEFAULT_APPEARANCE['recent_icon_size'])
         for key, low, high in [('scale', .5, 2), ('opacity', .15, 1), ('font_size', 9, 24), ('spacing', 4, 24), ('grid_size', 4, 40),
@@ -152,6 +302,23 @@ def validate(data):
         if not isinstance(sizes,dict):raise ValueError('Invalid layout canvas sizes')
         for display,size in sizes.items():
             if not isinstance(display,str) or not isinstance(size,(list,tuple)) or len(size)!=2 or not all(number(v,1,1000000) for v in size):raise ValueError('Invalid layout canvas size')
+
+
+def validate(data):
+    if not isinstance(data, dict) or data.get('version') != 1:
+        raise ValueError('Unsupported dashboard settings version')
+    active = data.setdefault('active_deck', DAY_DECK)
+    decks = data.get('inactive_decks')
+    if 'inactive_decks' not in data:
+        decks = data['inactive_decks'] = starter_decks()
+    if not valid_deck_name(active) or not isinstance(decks, dict) or len(decks) >= 30 or active in decks:
+        raise ValueError('Invalid deck configuration')
+    names = [active, *decks]
+    if not all(valid_deck_name(name) for name in names) or len({name.casefold() for name in names}) != len(names):
+        raise ValueError('Deck names must be unique and contain 1–40 printable characters')
+    validate_profiles(data)
+    for deck in decks.values():
+        validate_profiles(deck)
     integrations = data.get('integrations', {})
     for key in ('nas', 'remote'):
         cfg = integrations.get(key, {})
@@ -160,6 +327,11 @@ def validate(data):
             raise ValueError('Endpoint must start with http:// or https://')
         if not isinstance(cfg.get('token', ''), str) or len(cfg.get('token', '')) > 4096:
             raise ValueError('Invalid endpoint token')
+    paths = integrations.get('projects', {}).get('paths', '')
+    if (not isinstance(paths, str) or len(paths) > 8192 or len(paths.splitlines()) > 20
+            or any(not line.strip().startswith(('/', '~/')) for line in paths.splitlines() if line.strip())
+            or '\0' in paths):
+        raise ValueError('Enter up to 20 project folders, one absolute path or ~/ path per line')
     weather = integrations.get('weather', {})
     if not isinstance(weather.get('location',''),str) or len(weather.get('location',''))>300:
         raise ValueError('Invalid weather location')
@@ -180,6 +352,10 @@ def validate(data):
     tasks = data.get('tasks', [])
     if not isinstance(tasks, list) or len(tasks) > 500 or any(not isinstance(t, dict) or not isinstance(t.get('text'), str) or not 1 <= len(t['text']) <= 1000 or type(t.get('done')) is not bool for t in tasks):
         raise ValueError('Invalid task list')
+    checks = data.setdefault('health_checks', list(HEALTH_CHECKS))
+    if (not isinstance(checks, list) or not all(isinstance(check, str) and check in HEALTH_CHECKS for check in checks)
+            or len(checks) != len(set(checks))):
+        raise ValueError('Invalid health checks')
     if not isinstance(data.get('expected_vpns', []), list) or any(v not in ('tailscale', 'proton') for v in data.get('expected_vpns', [])):
         raise ValueError('Unknown monitored VPN')
     expected = data.get('expected_shares', [])
@@ -612,10 +788,17 @@ def transform(rect, dx, dy, edge, width, height, grid=0, others=(), gap=0):
 def default_layout(visible, width, height, gap=10, preset='Daily'):
     """Three balanced columns or a narrow-screen list; all cards fit the canvas."""
     if not visible: return {}
+    if preset == 'Daily' and width >= 1100 and set(visible) == DAILY_CARD_LAYOUT.keys():
+        return deepcopy(DAILY_CARD_LAYOUT)
     columns = 3 if width >= 850 else 2 if width >= 550 else 1
-    groups = [['arch','system','connectivity','session','power'],
+    groups = [['system','connectivity','session','power'],
               ['performance','processes','shares'], ['calendar','player']]
-    optional = [c for c in visible if c not in BASE_CARDS]
+    if 'projects' in visible:
+        groups = [['projects', 'tasks'], ['performance', 'processes', 'containers'], ['system']]
+    elif 'nas' in visible and 'remote' in visible:
+        groups = [['system', 'connectivity'], ['remote', 'containers'], ['nas', 'shares', 'snapshots']]
+    assigned = {card for group in groups for card in group}
+    optional = [card for card in visible if card not in assigned]
     if columns < 3:
         groups = [visible[i::columns] for i in range(columns)]
     else:
@@ -624,9 +807,9 @@ def default_layout(visible, width, height, gap=10, preset='Daily'):
             groups[min(range(3), key=lambda i: len(groups[i]))].append(card)
     ratios = [.30, .40, .30] if columns == 3 else [1/columns]*columns
     result, x = {}, 0
-    weights = {'arch': 1.1, 'system': 1.5, 'connectivity': 1.8, 'session': 1.6,
+    weights = {'system': 3.4, 'connectivity': 1.8, 'session': 1.6,
                'power': 2.0, 'performance': 1.6, 'processes': 3.5, 'shares': 2.2,
-               'calendar': 3, 'player': 2}
+               'calendar': 3, 'player': 2, 'projects': 3.5, 'remote': 2.5, 'nas': 2.5}
     if preset == 'Monitoring':
         weights.update(performance=3, processes=3, shares=2)
     for group, ratio in zip(groups, ratios):

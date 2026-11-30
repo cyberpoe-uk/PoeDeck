@@ -195,7 +195,55 @@ class PackageDataTests(unittest.TestCase):
 
 
 
+class AptBrowserTests(unittest.TestCase):
+    def test_search_uses_cached_apt_metadata_and_installed_versions(self):
+        def command(argv, **kwargs):
+            if argv[0] == 'dpkg-query':
+                return 'install ok installed\talpha\t1.0\ndeinstall ok config-files\told\t1.0'
+            if argv == ['apt-cache', 'dumpavail']:
+                return 'Package: alpha\nDescription: Alpha app\n\nPackage: beta\nDescription: Beta app\n'
+            if argv == ['apt', 'list', '--upgradable']:
+                return 'alpha/stable 2.0 amd64 [upgradable from: 1.0]'
+            self.fail(argv)
+
+        with patch.object(packages, 'run', side_effect=command):
+            rows, installed = packages.apt_catalog()
+        self.assertEqual(installed, {'alpha': '1.0'})
+        self.assertEqual([row['name'] for row in rows], ['alpha', 'beta'])
+        self.assertIn('Update available 1.0 → 2.0', packages.status(rows[0], installed))
+        self.assertEqual(rows[1]['description'], 'Beta app')
+
+    def test_apt_selection_opens_a_terminal_for_one_validated_package(self):
+        data = [dict(name='alpha', source='APT', version=None, aur=False)]
+        def picker(loader, query, repository, *, apt):
+            self.assertTrue(apt)
+            self.assertIn('alpha', loader()[0])
+            return {'index': 0, 'query': query}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(packages, 'CACHE', Path(tmp)), \
+             patch.object(packages, 'apt_backend', return_value=True), \
+             patch.object(packages.shutil, 'which', return_value='/bin/test'), \
+             patch.object(packages, 'apt_catalog', return_value=(data, {})), \
+             patch.object(packages, 'apt_candidate', return_value='2.0'), \
+             patch.object(packages, 'icons', return_value={}), \
+             patch.object(packages, 'package_picker', side_effect=picker), \
+             patch.object(packages, 'choose', return_value=0), \
+             patch.object(packages.subprocess, 'Popen') as launch:
+            packages.open_browser('alpha')
+        self.assertEqual(launch.call_args.args[0][-3:], ['transaction', 'apt', 'alpha'])
+        self.assertEqual(packages.transaction_command('apt', 'alpha'),
+                         ['sudo', 'apt-get', '--no-remove', 'install', '--', 'alpha'])
+        for invalid in ('-y', 'alpha;pwd', '../alpha'):
+            with self.assertRaises(ValueError):
+                packages.transaction_command('apt', invalid)
+
+
 class PopupTests(unittest.TestCase):
+    def setUp(self):
+        backend = patch.object(packages, 'apt_backend', return_value=False)
+        backend.start()
+        self.addCleanup(backend.stop)
+
     def test_rofi_inherits_user_config_and_preserves_alphabetical_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / 'rofi/config.rasi'

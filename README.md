@@ -32,6 +32,13 @@ helpers in `installer/`. They check the configured repositories and reject APT
 removals and boot-package changes. They never add distro-specific repositories.
 Optional applications, proprietary drivers and ML4W are managed separately.
 
+The standalone installer and PoeDeploy use the same dashboard assets. PoeDeck
+ships its logo and JetBrains Mono font, and its dependency lists include the
+icon themes and emoji font used for fallback glyphs. It keeps application icons
+from the user's desktop theme when available. `poedeck doctor` checks that the
+bundled font can load. The font is registered in PoeDeck's process. Its license
+ships with the font in `fonts/OFL.txt`.
+
 `--dry-run` prints the installation plan without installing packages or writing
 settings. `--skip-deps` is for file-only updates after dependencies are installed.
 `bash bootstrap.sh --dry-run` only fetches and verifies the newest stable tag;

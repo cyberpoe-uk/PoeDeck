@@ -24,3 +24,8 @@ python-gobject
 python-cairo
 gtk-layer-shell
 gtk3
+fontconfig
+adwaita-icon-theme
+hicolor-icon-theme
+noto-fonts-emoji
+git

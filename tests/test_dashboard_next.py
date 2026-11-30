@@ -26,14 +26,74 @@ class Configuration(unittest.TestCase):
             self.assertEqual(store.path.stat().st_mode & 0o777,0o600)
             self.assertEqual(store.profile['refresh']['cpu'],2)
 
+    def test_decks_preserve_legacy_profiles_and_can_be_managed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = model.Settings(tmp)
+            data = store.data
+            data.pop('active_deck')
+            data.pop('inactive_decks')
+            data['active_profile'] = 'Minimal'
+            model.validate(data)
+            self.assertEqual(data['active_deck'], 'Day-to-day')
+            model.switch_deck(data, 'Dev')
+            self.assertIn('projects', data['profiles']['Default']['visible'])
+            model.change_deck(data, 'duplicate', 'Work')
+            data['profiles']['Default']['visible'].remove('projects')
+            model.change_deck(data, 'rename', 'Client work')
+            model.switch_deck(data, 'Day-to-day')
+            self.assertEqual(data['active_profile'], 'Minimal')
+            model.switch_deck(data, 'Dev')
+            self.assertIn('projects', data['profiles']['Default']['visible'])
+            model.change_deck(data, 'remove')
+            self.assertNotIn('Dev', model.deck_names(data))
+            model.change_deck(data, 'add', 'Custom', 'Blank')
+            self.assertEqual(data['profiles']['Default']['visible'], [])
+            store.save(data)
+            self.assertNotIn('Dev', model.deck_names(model.Settings(tmp).data))
+
+    def test_daily_defaults_use_the_saved_arrangement_and_fit_narrow_displays(self):
+        daily = model.defaults()['profiles']['Daily']
+        visible = daily['visible']
+        self.assertEqual(daily['layouts'], {})
+        self.assertEqual(daily['appearance']['spacing'], 4)
+        wide = model.default_layout(visible, 3286, 1244, 4)
+        self.assertEqual(wide, model.DAILY_CARD_LAYOUT)
+        self.assertEqual(wide['system'][:2], [0, 0])
+        self.assertEqual(wide['weather'][1], 0)
+        self.assertGreater(wide['weather'][0], wide['connectivity'][0])
+        for width, height in ((1288, 770), (700, 900)):
+            layout = model.default_layout(visible, width, height, 4)
+            self.assertEqual(set(layout), set(visible))
+            self.assertTrue(all(model.valid_rect(rect) for rect in layout.values()))
+
+    def test_legacy_arch_card_migrates_to_system_and_clock_defaults_are_added(self):
+        data = model.defaults()
+        daily = data['profiles']['Daily']
+        daily['visible'].insert(0, 'arch')
+        daily['card_colors'] = {'arch': '#28456a'}
+        daily['layouts'] = {'monitor': {'arch': [0, 0, .3, .4]}}
+        data['profiles']['Minimal']['visible'] = ['arch', 'power']
+        for key in (*model.CLOCK_DEFAULTS, 'font_family', 'clock_font_family'):
+            daily['appearance'].pop(key)
+
+        model.validate(data)
+
+        self.assertNotIn('arch', daily['visible'])
+        self.assertEqual(daily['visible'].count('system'), 1)
+        self.assertEqual(daily['card_colors'], {'system': '#28456a'})
+        self.assertEqual(daily['layouts'], {'monitor': {'system': [0, 0, .3, .4]}})
+        self.assertEqual(data['profiles']['Minimal']['visible'], ['system', 'power'])
+        self.assertEqual(daily['appearance']['clock_date_position'], 'below')
+        self.assertEqual(daily['appearance']['clock_font_family'], '')
+
     def test_card_colours_and_dashboard_size_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             store=model.Settings(tmp)
-            store.profile['card_colors']={'arch':'#28456a'}
+            store.profile['card_colors']={'system':'#28456a'}
             store.profile['appearance'].update(dashboard_width=80,dashboard_height=90)
             store.save()
             loaded=model.Settings(tmp)
-            self.assertEqual(loaded.profile['card_colors'],{'arch':'#28456a'})
+            self.assertEqual(loaded.profile['card_colors'],{'system':'#28456a'})
             self.assertEqual(loaded.profile['appearance']['dashboard_width'],80)
             self.assertNotIn('card_colors',loaded.data['profiles']['Minimal'])
         for colours in [{'arch':'red'},{'arch':'#123456; }'},{'unknown':'#123456'},[]]:
@@ -196,6 +256,19 @@ class Collectors(unittest.TestCase):
         issues=collect.health_issues(values)
         self.assertEqual(len(issues),4)
         self.assertEqual({i['card'] for i in issues},{'system','connectivity','power'})
+
+    def test_health_selection_filters_reports_and_collects_hidden_card_sources(self):
+        values = {'health': {'disks': [{'path': '/', 'percent': 95}]},
+                  'network': {'state': 'Offline'}, 'shares': [], 'vpn': {'proton': False}}
+        settings = model.defaults()
+        settings.update(health_checks=['shares', 'vpn'], expected_shares=['/mnt/test'],
+                        expected_vpns=['proton'])
+        self.assertEqual(collect.health_sources(settings), {'shares', 'vpn'})
+        issues = collect.health_issues(values, settings['expected_shares'],
+                                      settings['expected_vpns'], settings['health_checks'])
+        self.assertEqual([issue['text'] for issue in issues],
+                         ['Share disconnected: /mnt/test', 'Proton VPN is disconnected'])
+        self.assertEqual(collect.health_issues(values, checks=[]), [])
 
     def test_vpn_monitoring_is_opt_in(self):
         values={'vpn':{'tailscale':False,'proton':False}}

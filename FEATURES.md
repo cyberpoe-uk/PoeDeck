@@ -27,7 +27,45 @@ preserves the positions, sizes and gaps shown in the preview, including after
 reloading the dashboard. Extra available height leaves existing card spacing
 intact while layouts from older versions remain readable.
 
+## Decks
+
+Use the **Decks** and **Layouts** pickers in the header. Day-to-day starts with the general
+dashboard. Dev adds local Git projects, tasks, and containers. Homelab brings
+NAS and remote machine status, mounted shares, containers, and snapshots
+together. Each deck remembers the last layout you used.
+Existing saved layouts start in Day-to-day.
+
+Use **Edit → Decks** to add a blank deck, start from a template, duplicate,
+rename, or remove a deck. Changes apply on Save. Configure local project folders
+and NAS or server endpoints under **Edit → Add / hide cards**. Dev displays the
+Git branch and working-tree status of the folders you choose and can open them
+in a terminal or supported editor.
+
+For seekable media, click the Player waveform to jump to that position. With
+the waveform focused, the arrow keys seek by five percent, and Home and End
+jump to either end.
+
+A Spotify track also shows **Like** in the Player. Connect once from the
+Player's **Spotify connection** menu using a Spotify Developer app Client ID
+and the redirect URI shown in PoeDeck. Authorization opens in your browser.
+Spotify's Development Mode requires the app owner's Premium account and
+limits who can use the app. PoeDeck stores authorization locally with
+user-only access. Use **Disconnect Spotify** to remove the local authorization.
+
 ## Edit
+
+The header puts the PoeDeck logo on the left, date and time in the middle,
+and controls on the right. Kernel, uptime, package counts, and updates share
+the **System** card with the hostname and hardware details. New installations
+open on the Daily card arrangement, which reflows on narrower displays. On Wayland,
+PoeDeck uses monitor bounds, so an always-visible launcher cannot shrink it.
+
+The **Edit** menu shows a description when you hover over each option. Under
+**Appearance**, choose one installed font for the dashboard. Under **Clock & date**,
+choose the clock style, time and date formats, date position, and a separate font
+for the clock and date. Font pickers open inside the dashboard and preview changes
+as you make them. Button gradients follow the dashboard palette, including on
+hover and selection.
 
 The **Edit** button beside **Packages** provides:
 
@@ -77,6 +115,11 @@ upload/download history, and Power displays battery-consumption history.
 Performance and Connectivity readings and graph legends share their line colours.
 Choose 5, 15, 30 or 60 minutes in Appearance. History is stored locally and limited to
 one hour; collection gaps are not filled with invented samples.
+
+Open **Health** to choose which checks the health bar reports. Set expected
+mount paths and VPNs in that menu and select **Save** to apply the changes.
+Click the health summary to inspect warnings or run the enabled checks again.
+Health checks can run even when their cards are hidden.
 
 The health strip reports disks at least 90% full, failed system/user services,
 network disconnection, low battery, disconnected monitored shares and selected
@@ -236,8 +279,10 @@ configuration beside `/etc/timeshift/timeshift.json`. Concurrent configuration
 changes are rejected; close Timeshift and reopen Schedule before trying again.
 Lower retention limits take effect during subsequent Timeshift runs.
 
-Timeshift and a running cron scheduler must already be configured. PoeDeck does
-not install either or alter their services. Background status checks never
+Timeshift and a compatible cron service must be installed. **Apply schedule**
+asks Timeshift to refresh its cron jobs and enables and starts the installed
+cron service when a schedule is enabled. Clearing all schedules removes the
+Timeshift jobs and leaves cron available for other tasks. Background status checks never
 authenticate, mount snapshot devices or create snapshots. Loading or refreshing
 the snapshot list requires authentication, as do Create, Delete and Apply
 schedule. The list is cached with its check time; refresh it to include changes
@@ -248,7 +293,7 @@ installed. The normal dashboard continues to run as your user.
 
 Card titles are centred and emphasized. Use a card’s ⋯ menu to choose its background colour inside the dashboard; Selecting a colour previews it immediately; Save keeps it and Use theme default resets it. Save keeps changes and Cancel restores the previous appearance.
 
-Open **PoeDeck Settings** from your app launcher or **Edit → Dashboard size & appearance** for width, height, content size and opacity. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per profile.
+Open **PoeDeck Settings** from your app launcher or **Edit → Dashboard size & appearance** for width, height, content size and opacity. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per profile. Use **Card edge spacing** to set separate left, right, and bottom margins for the cards and Recent Apps rail. Use **Fit cards to screen** to extend an existing saved layout into newly available space.
 
 Use **Edit → Card background colours** to select All cards or a specific card. Applying a colour to All cards replaces every individual override, including hidden cards. Later individual edits affect only that card. Opening the editor does not change colours, and Cancel restores the previous settings.
 
@@ -264,8 +309,14 @@ user with `~/.local/bin/poedeck start` from a Wayland compositor that supports
 layer-shell.
 
 The preview installs the distribution's GTK bindings and uses APT metadata for
-package and cached update counts. Arch package search, Matugen package installation and
-power-profile integration are outside the bundled APT setup.
+package and cached update counts. **Packages** opens the same search interface
+using the enabled APT repositories and their cached metadata. APT installs or
+updates the selected package in an interactive terminal. It refuses transactions
+that remove packages. Arch keeps its Pacman and AUR choices. Ubuntu requires the
+Universe repository for Rofi.
+
+Matugen package installation and power-profile integration are outside the
+bundled APT setup.
 PoeDeck refresh on APT follows `main`. Installations from a local
 `feature/debian-support` checkout refresh from that checkout. Desktop rendering on
 Debian, Kali and Ubuntu still needs validation in real desktop sessions.
@@ -274,3 +325,16 @@ On laptops with an internal battery, **PoeDeck automatic battery power
 profiles** enables the policy separately from the dashboard. It reuses a
 supported power manager when present and can preflight and install
 `power-profiles-daemon` when no competing manager is detected.
+
+## Homelab ideas for later
+
+- **Prometheus Metrics** could render a native chart from a read-only PromQL
+  range query. Choose a server, metric query, time range, and refresh interval,
+  with an option to open the source in the browser.
+- **Web page card** could fill a card with an embedded browser view for a
+  Prometheus or Grafana dashboard. A Grafana panel image with an Open in
+  Grafana button is another option when rendering and viewer access are set up.
+- **Self-hosted Apps** could provide editable shortcuts to user-configured
+  services, with a name, URL, and optional icon.
+
+These are deferred ideas.

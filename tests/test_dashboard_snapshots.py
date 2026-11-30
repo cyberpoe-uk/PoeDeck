@@ -112,14 +112,54 @@ class Snapshots(unittest.TestCase):
 
     def test_schedule_write_is_atomic_preserves_other_settings_and_backs_up(self):
         original=self.config.read_bytes()
-        with patch.object(admin,'timeshift_running',return_value=False):
-            admin.save_schedule(self.schedule(),hashlib.sha256(original).hexdigest())
+        with patch.object(admin, 'timeshift_running', return_value=False), \
+             patch.object(admin, 'timeshift') as timeshift, \
+             patch.object(admin, 'start_snapshot_scheduler', return_value='cronie.service') as start:
+            result = admin.save_schedule(self.schedule(), hashlib.sha256(original).hexdigest())
+        timeshift.assert_called_once_with(['--list'], allow_empty=True)
+        start.assert_called_once_with()
+        self.assertIn('Scheduler running (cronie.service)', result['message'])
         data=json.loads(self.config.read_text())
         for key in self.data:self.assertEqual(data[key],self.data[key])
         self.assertEqual(data['schedule_daily'],'true');self.assertEqual(data['count_daily'],'5')
         backups=list(self.root.glob('timeshift.json.poedeck-*.bak'))
         self.assertEqual(len(backups),1);self.assertEqual(backups[0].read_bytes(),original)
         self.assertEqual(list(self.root.glob('.poedeck-*')),[])
+
+    def test_scheduler_uses_the_installed_unit_and_verifies_it_started(self):
+        for installed in admin.CRON_UNITS:
+            calls = []
+            def systemctl(*args):
+                calls.append(args)
+                if args[0] == 'show':
+                    return subprocess.CompletedProcess(args, 0, 'loaded\n' if args[-1] == installed else 'not-found\n')
+                enabled = ('enable', '--now', installed) in calls
+                return subprocess.CompletedProcess(args, 0 if enabled else 3)
+
+            with self.subTest(unit=installed), patch.object(admin, 'cron_systemctl', side_effect=systemctl):
+                self.assertEqual(admin.start_snapshot_scheduler(), installed)
+                self.assertIn(('enable', '--now', installed), calls)
+                self.assertEqual(calls[-1], ('is-active', '--quiet', installed))
+
+    def test_scheduler_failure_reports_that_schedule_was_saved(self):
+        with patch.object(admin, 'timeshift_running', return_value=False), \
+             patch.object(admin, 'timeshift'), \
+             patch.object(admin, 'start_snapshot_scheduler', side_effect=RuntimeError('No cron unit')):
+            fingerprint = hashlib.sha256(self.config.read_bytes()).hexdigest()
+            result = admin.save_schedule(self.schedule(), fingerprint)
+        self.assertEqual(json.loads(self.config.read_text())['schedule_daily'], 'true')
+        self.assertIn('schedule saved', result['message'])
+        self.assertEqual(result['refresh_error'], 'No cron unit')
+
+    def test_disabling_all_schedules_refreshes_jobs_without_starting_cron(self):
+        schedule = {level: {'enabled': False, 'keep': 5} for level in admin.LEVELS}
+        with patch.object(admin, 'timeshift_running', return_value=False), \
+             patch.object(admin, 'timeshift') as timeshift, \
+             patch.object(admin, 'start_snapshot_scheduler') as start:
+            fingerprint = hashlib.sha256(self.config.read_bytes()).hexdigest()
+            admin.save_schedule(schedule, fingerprint)
+        timeshift.assert_called_once_with(['--list'], allow_empty=True)
+        start.assert_not_called()
 
     def test_schedule_conflict_busy_and_bad_values_leave_config_untouched(self):
         original=self.config.read_bytes()

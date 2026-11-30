@@ -124,7 +124,7 @@ def doctor(root):
         run([sys.executable, root / 'scripts/dashboard_native.py', '--check'],
             capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
-        failures.append('GTK 3, python-gobject, python-cairo and gtk-layer-shell are required')
+        failures.append('Check GTK 3, PyGObject, Cairo, GTK Layer Shell and the bundled dashboard font')
     integrated = False
     manifest = root / 'install.json'
     if manifest.is_file():
@@ -133,7 +133,7 @@ def doctor(root):
     apt = apt_platform()
     if apt and not integrated:
         required = [command for command in REQUIRED
-                    if command not in {'hyprctl', 'checkupdates', 'matugen', 'rofi', 'btop', 'nvtop'}]
+                    if command not in {'hyprctl', 'checkupdates', 'matugen', 'btop', 'nvtop'}]
     for command in required:
         found = shutil.which(command)
         print(f'{"OK" if found else "MISSING"}: {command}')
@@ -262,7 +262,7 @@ def install(args, root):
         if state_source.is_dir():
             shutil.copytree(state_source, root / 'state', dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns('native.sock', 'surface-backend', 'eww-host', 'share-count.json', 'wave-size.json', '__pycache__'))
-    for directory in ('scripts', 'templates'):
+    for directory in ('scripts', 'templates', 'fonts'):
         shutil.copytree(assets / directory, root / directory, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     shutil.copy2(SOURCE / 'bootstrap.sh', root / 'scripts/release.sh')
     shutil.copy2(SOURCE / 'shared/workspace-state.py', root / 'scripts/workspace.py')
@@ -275,7 +275,7 @@ def install(args, root):
     atomic(root / 'dashboard-id', 'poedeck\n', 0o600)
     atomic(root / 'update-ref', 'stable\n', 0o600)
     (root / 'update-checkout').unlink(missing_ok=True)
-    for filename in ('colors.scss', 'settings.example.json'):
+    for filename in ('colors.scss', 'dashboard-logo.png', 'settings.example.json'):
         shutil.copy2(assets / filename, root / filename)
     if 'colors.scss' in preserved:
         (root / 'colors.scss').write_bytes(preserved['colors.scss'])

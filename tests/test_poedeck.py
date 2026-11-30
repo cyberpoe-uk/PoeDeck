@@ -41,6 +41,16 @@ class Installation(unittest.TestCase):
     def install(self):
         poedeck.install(self.args, self.root)
 
+    def test_both_backends_install_the_dashboard_visual_assets(self):
+        assets = ('dashboard-logo.png', 'fonts/JetBrainsMono.ttf', 'fonts/OFL.txt')
+        self.args.no_integrate = True
+        for is_apt in (False, True):
+            with self.subTest(apt=is_apt), patch.object(poedeck, 'apt_platform', return_value=is_apt):
+                self.install()
+                for asset in assets:
+                    self.assertEqual((self.root / asset).read_bytes(),
+                                     (poedeck.SOURCE / 'assets' / asset).read_bytes())
+
     def test_install_upgrade_uninstall_preserves_user_data(self):
         self.install()
         cfg = json.loads((self.root / 'settings.json').read_text())

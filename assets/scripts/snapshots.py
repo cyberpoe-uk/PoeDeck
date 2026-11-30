@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from dashboard_model import atomic_json, read_json
-from snapshots_admin import LEVELS, NAME, repository, validate_schedule
+from snapshots_admin import CRON_UNITS, LEVELS, NAME, repository, validate_schedule
 
 CONFIG = Path('/etc/timeshift/timeshift.json')
 
@@ -54,9 +54,15 @@ def status(root):
             value.update(items=cache['items'], checked=checked, list_loaded=True,
                          stale=time.time() - checked > 300 or bool(cache.get('stale')))
     try:
-        result = subprocess.run(['systemctl', 'is-active', 'cronie.service', 'cron.service'],
+        result = subprocess.run(['systemctl', 'is-active', *CRON_UNITS],
                                 capture_output=True, text=True, timeout=2)
-        value['scheduler'] = 'active' if 'active' in result.stdout.splitlines() else 'inactive'
+        states = result.stdout.splitlines()
+        if 'active' in states:
+            value['scheduler'] = 'active'
+        elif states and all(state in ('inactive', 'failed', 'unknown') for state in states):
+            value['scheduler'] = 'inactive'
+        else:
+            value['scheduler'] = 'unknown'
     except (OSError, subprocess.SubprocessError): value['scheduler'] = 'unknown'
     # Resolve the configured snapshot device instead of assuming it is root.
     try:

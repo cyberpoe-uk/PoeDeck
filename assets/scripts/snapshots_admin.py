@@ -16,6 +16,7 @@ import tempfile
 
 CONFIG = Path('/etc/timeshift/timeshift.json')
 LEVELS = ('monthly', 'weekly', 'daily', 'hourly', 'boot')
+CRON_UNITS = ('cronie.service', 'cron.service')
 NAME = r'\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}'
 ENV = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C', 'LC_ALL': 'C'}
 
@@ -95,6 +96,29 @@ def timeshift_running():
     return False
 
 
+def cron_systemctl(*arguments):
+    return subprocess.run(['/usr/bin/systemctl', *arguments], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, env=ENV, timeout=15)
+
+
+def start_snapshot_scheduler():
+    installed = []
+    for unit in CRON_UNITS:
+        result = cron_systemctl('show', '--property=LoadState', '--value', unit)
+        if result.returncode == 0 and result.stdout.strip() == 'loaded':
+            installed.append(unit)
+    if not installed:
+        raise RuntimeError('No supported cron service is available. Check whether Cronie or cron is installed and unmasked.')
+    active = next((unit for unit in installed if cron_systemctl('is-active', '--quiet', unit).returncode == 0), None)
+    unit = active or installed[0]
+    if active and cron_systemctl('is-enabled', '--quiet', unit).returncode == 0:
+        return unit
+    result = cron_systemctl('enable', '--now', unit)
+    if result.returncode or cron_systemctl('is-active', '--quiet', unit).returncode:
+        raise RuntimeError(f'Could not start {unit}. Check its status in systemd.')
+    return unit
+
+
 def save_schedule(value, expected):
     validate_schedule(value)
     if timeshift_running():
@@ -126,7 +150,21 @@ def save_schedule(value, expected):
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
-    return {'message': 'Snapshot schedule saved.'}
+    message = 'Snapshot schedule saved.'
+    try:
+        # Timeshift updates its own cron entries on exit. Listing does not take a snapshot.
+        timeshift(['--list'], allow_empty=True)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        return {'message': message + ' Timeshift could not refresh its cron jobs.',
+                'refresh_error': str(error)}
+    if any(item['enabled'] for item in value.values()):
+        try:
+            unit = start_snapshot_scheduler()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return {'message': message + ' The scheduler could not be started.',
+                    'refresh_error': str(error)}
+        message += f' Scheduler running ({unit}).'
+    return {'message': message}
 
 
 def execute(action, payload):

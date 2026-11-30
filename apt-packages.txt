@@ -14,3 +14,8 @@ playerctl
 pulseaudio-utils
 kitty
 git
+fontconfig
+adwaita-icon-theme
+hicolor-icon-theme
+fonts-noto-color-emoji
+rofi

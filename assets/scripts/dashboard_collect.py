@@ -16,7 +16,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
-from dashboard_model import REFRESH, SOURCES, read_json
+from dashboard_model import HEALTH_CHECKS, REFRESH, SOURCES, read_json
 from battery import reading as battery_reading
 from service_health import failed_units
 
@@ -91,32 +91,50 @@ def mounted_shares(payload):
     return rows
 
 
-def health_issues(values, expected=(), expected_vpns=()):
+def health_sources(settings):
+    checks = set(settings.get('health_checks', HEALTH_CHECKS))
+    sources = checks.intersection(('network',))
+    if checks.intersection(('disk', 'services')):
+        sources.add('health')
+    if 'shares' in checks and settings.get('expected_shares'):
+        sources.add('shares')
+    if 'vpn' in checks and settings.get('expected_vpns'):
+        sources.add('vpn')
+    if 'battery' in checks:
+        sources.add('power')
+    return sources
+
+
+def health_issues(values, expected=(), expected_vpns=(), checks=HEALTH_CHECKS):
     issues = []
     health = values.get('health', {})
-    for disk in health.get('disks', []):
-        if disk.get('percent', 0) >= 90:
-            issues.append({'card': 'system', 'text': f"{disk['path']} disk {disk['percent']}% full"})
-    for unit in failed_units(health.get('failed', [])):
-        issues.append({'card': 'system', 'text': f"Failed {unit['scope']} unit: {unit['unit']}", **unit})
-    targets = {s.get('target') for s in values.get('shares', []) if isinstance(s, dict)}
-    if 'shares' in values:
+    if 'disk' in checks:
+        for disk in health.get('disks', []):
+            if disk.get('percent', 0) >= 90:
+                issues.append({'card': 'system', 'text': f"{disk['path']} disk {disk['percent']}% full"})
+    if 'services' in checks:
+        for unit in failed_units(health.get('failed', [])):
+            issues.append({'card': 'system', 'text': f"Failed {unit['scope']} unit: {unit['unit']}", **unit})
+    if 'shares' in checks and 'shares' in values:
+        targets = {s.get('target') for s in values['shares'] if isinstance(s, dict)}
         for target in expected:
-            if target not in targets: issues.append({'card': 'shares', 'text': 'Share disconnected: ' + target})
+            if target not in targets:
+                issues.append({'card': 'shares', 'text': 'Share disconnected: ' + target})
     network = values.get('network', {})
-    if network and network.get('state') == 'Offline':
+    if 'network' in checks and network.get('state') == 'Offline':
         issues.append({'card': 'connectivity', 'text': 'Network disconnected'})
     vpn = values.get('vpn', {})
-    if vpn:
+    if 'vpn' in checks and vpn:
         for name in expected_vpns:
             if not vpn.get(name):
                 issues.append({'card': 'connectivity', 'text': ('Tailscale' if name == 'tailscale' else 'Proton VPN') + ' is disconnected'})
     power = values.get('power', {})
-    if power.get('on_battery'):
+    if 'battery' in checks and power.get('on_battery'):
         try:
             if float(str(power.get('battery', '')).rstrip('%')) < 15:
                 issues.append({'card': 'power', 'text': 'Battery below 15%'})
-        except ValueError: pass
+        except ValueError:
+            pass
     return issues
 
 
@@ -184,6 +202,26 @@ class Collectors:
             output = self.run(['docker', 'ps', '-a', '--format', '{{json .}}'])
             return [json.loads(line) for line in output.splitlines() if line][:50]
         cfg = settings.get('integrations', {}).get(source, {})
+        if source == 'projects':
+            projects = []
+            for folder in dict.fromkeys(line.strip() for line in cfg.get('paths', '').splitlines() if line.strip()):
+                if self.stopped or self.paused:
+                    break
+                path = Path(folder).expanduser()
+                project = {'path': str(path), 'name': path.name or str(path)}
+                if not path.is_dir():
+                    project['status'] = 'Folder unavailable'
+                else:
+                    try:
+                        report = self.run(['git', '--no-optional-locks', '-C', str(path), 'status',
+                                           '--porcelain=v1', '--branch'], timeout=2).splitlines()
+                        branch = next((line[3:] for line in report if line.startswith('## ')), 'Unknown branch')
+                        changes = sum(not line.startswith('## ') for line in report)
+                        project['status'] = f"{branch} · {changes} changed" if changes else f"{branch} · Clean"
+                    except (OSError, RuntimeError):
+                        project['status'] = 'Git status unavailable'
+                projects.append(project)
+            return projects
         if source == 'weather':
             if cfg.get('latitude', '') == '' or cfg.get('longitude', '') == '':
                 return {'configured': False}
@@ -316,7 +354,9 @@ class Engine:
                 if completed and not paused: self.publish(completed)
                 if not paused:
                     profile = self.settings['profiles'][self.settings['active_profile']]
-                    enabled = {'health'}
+                    enabled = health_sources(self.settings)
+                    if 'system' in profile['visible']:
+                        enabled.add('health')
                     for card in profile['visible']: enabled.update(SOURCES.get(card, ()))
                     # Source/profile information is also needed for battery awareness.
                     enabled.add('power')

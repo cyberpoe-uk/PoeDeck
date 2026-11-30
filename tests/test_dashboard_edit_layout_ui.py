@@ -20,13 +20,12 @@ class EditLayoutGeometry(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root=Path(self.temporary.name)
         settings=native.Settings(self.root)
-        settings.profile['visible']=['arch','system','connectivity','performance','calendar','player']
+        settings.profile['visible']=['power','system','connectivity','performance','calendar','player']
         settings.profile['appearance'].update(spacing=6,graphs=False)
         settings.save()
         with patch.object(native.Engine,'start'), patch.object(native.Dashboard,'spawn_listener'), \
                 patch.object(native.Dashboard,'start_ipc'), patch.object(native.Dashboard,'smoke_test',return_value=False):
             self.app=native.Dashboard(self.root,preview=True,smoke=True,size=(1920,1080))
-        self.app.clock.set_text('12:00\nThu 05 Nov')
         self.pump()
         width,height=self.app.canvas_size
         self.app.profile['layouts'][self.app.display_key]=self.uniform_layout(width,height)
@@ -35,7 +34,7 @@ class EditLayoutGeometry(unittest.TestCase):
 
     def uniform_layout(self,width,height):
         half=(width-6)/2
-        pixels={'arch':[0,0,half,150], 'system':[0,156,half,300],
+        pixels={'power':[0,0,half,150], 'system':[0,156,half,300],
                 'connectivity':[0,462,half,height-462],
                 'performance':[half+6,0,half,230], 'calendar':[half+6,236,half,170],
                 'player':[half+6,412,half,height-412]}
@@ -53,8 +52,8 @@ class EditLayoutGeometry(unittest.TestCase):
                      card.get_allocated_width(),card.get_allocated_height()) for key,card in self.app.cards.items()}
 
     def swap_cards(self):
-        app=self.app;card=app.cards['arch']
-        origin=app.layout['arch'];target=app.layout['performance']
+        app=self.app;card=app.cards['power']
+        origin=app.layout['power'];target=app.layout['performance']
         width,height=app.canvas_size
         card.press(card.cover,SimpleNamespace(button=1,x=card.get_allocated_width()/2,
                    y=card.get_allocated_height()/2,x_root=100,y_root=100))
@@ -62,12 +61,16 @@ class EditLayoutGeometry(unittest.TestCase):
         dy=((target[1]+target[3]/2)-(origin[1]+origin[3]/2))*height
         event=SimpleNamespace(x_root=100+dx,y_root=100+dy)
         card.motion(card.cover,event);card.release(card.cover,event);self.pump()
-        self.assertNotEqual(app.layout['arch'],origin)
+        self.assertNotEqual(app.layout['power'],origin)
 
     def test_edit_controls_do_not_move_or_resize_cards(self):
         before=self.geometry();canvas=self.app.canvas_size
         self.app.edit_layout();self.pump()
         self.assertTrue(self.app.toolbar.get_mapped())
+        toolbar_x, _ = self.app.toolbar.translate_coordinates(self.app.window, 0, 0)
+        edit_x, _ = self.app.edit_button.translate_coordinates(self.app.window, 0, 0)
+        self.assertEqual(toolbar_x + self.app.toolbar.get_allocated_width(),
+                         edit_x + self.app.edit_button.get_allocated_width())
         self.assertEqual(self.app.canvas_size,canvas)
         self.assertEqual(self.geometry(),before)
         self.app.cancel();self.pump()
@@ -103,11 +106,99 @@ class EditLayoutGeometry(unittest.TestCase):
         self.app.profile['layout_sizes'][self.app.display_key]=[width,oldheight]
         self.app.settings.save();self.app.reflow();self.pump()
         geometry=self.geometry()
-        for first,second in [('arch','system'),('system','connectivity'),
+        for first,second in [('power','system'),('system','connectivity'),
                              ('performance','calendar'),('calendar','player')]:
             self.assertEqual(geometry[second][1]-geometry[first][1]-geometry[first][3],6)
         self.app.edit_layout();self.pump();self.app.save();self.pump()
         self.assertEqual(self.geometry(),geometry)
+
+    def test_card_edge_spacing_expands_cards_and_rail_without_moving_the_top(self):
+        Gtk = self.native.Gtk
+        def descendants(widget):
+            yield widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from descendants(child)
+
+        app = self.app
+        before = app.canvas_size
+        rail_before = app.rail.translate_coordinates(app.window, 0, 0)
+        app.open_settings('Appearance')
+        controls = {widget.get_accessible().get_name(): widget for widget in descendants(app.drawer)
+                    if isinstance(widget, Gtk.SpinButton)}
+        for edge in ('Left', 'Right', 'Bottom'):
+            controls[edge + ' edge (px)'].set_value(0)
+        self.pump()
+        self.assertEqual(app.canvas_size, (before[0] + 24, before[1] + 8))
+        self.assertEqual(app.rail.translate_coordinates(app.window, 0, 0),
+                         (rail_before[0] - 12, rail_before[1]))
+        self.assertTrue(app.fit_cards_to_screen())
+        self.pump()
+        self.assert_fills_canvas()
+        app.cancel()
+        self.pump()
+        self.assertEqual(app.canvas_size, before)
+
+    def test_health_button_previews_settings_and_applies_only_on_save(self):
+        app, Gtk = self.app, self.native.Gtk
+        app.samples['network'] = {'value': {'state': 'Offline'}}
+        app.update_health()
+        self.assertIn('Network disconnected', app.health_label.get_text())
+
+        def descendants(widget):
+            yield widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from descendants(child)
+
+        def turn_off_network():
+            app.health_button.clicked()
+            check = next(widget for widget in descendants(app.drawer)
+                         if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'Network connectivity')
+            check.set_active(False)
+
+        turn_off_network()
+        app.update_health()
+        self.assertIn('Network disconnected', app.health_label.get_text())
+        app.cancel()
+        self.assertIn('network', app.settings.data['health_checks'])
+        turn_off_network()
+        app.save()
+        self.assertNotIn('network', app.settings.data['health_checks'])
+        self.assertNotIn('Network disconnected', app.health_label.get_text())
+
+    def test_edit_menu_groups_actions_in_compact_columns(self):
+        app = self.app
+        app.edit_button.clicked()
+        self.pump()
+        self.assertGreaterEqual(app.drawer.get_allocated_width(), 750)
+        self.assertLess(app.drawer.get_allocated_height(), 360)
+        actions = app.edit_actions
+        first = actions['Move & resize cards'].get_parent()
+        second = actions['Clock & date'].get_parent()
+        third = actions['Decks'].get_parent()
+        self.assertIs(actions['Fit cards to screen'].get_parent(), first)
+        self.assertIs(actions['Card background colours'].get_parent(), second)
+        self.assertIs(actions['Layouts'].get_parent(), third)
+        self.assertEqual(len({first, second, third}), 3)
+        self.assertTrue(all(button.get_tooltip_text() for button in actions.values()))
+        actions['Clock & date'].clicked()
+        self.pump()
+        self.assertEqual(app.drawer.get_valign(), self.native.Gtk.Align.FILL)
+        self.assertGreater(app.drawer.get_allocated_height(), 360)
+
+    def test_header_labels_and_status_leave_health_bar_full_width(self):
+        app = self.app
+        self.assertEqual(app.deck_combo.get_accessible().get_name(), 'Decks')
+        self.assertEqual(app.profile_combo.get_accessible().get_name(), 'Layouts')
+        app.message('Layout saved')
+        self.pump()
+        _, buttons_y = app.header_controls.translate_coordinates(app.window, 0, 0)
+        _, status_y = app.status.translate_coordinates(app.window, 0, 0)
+        _, health_y = app.healthbar.translate_coordinates(app.window, 0, 0)
+        self.assertLessEqual(buttons_y + app.header_controls.get_allocated_height(), status_y)
+        self.assertLessEqual(status_y + app.status.get_allocated_height(), health_y)
+        self.assertEqual(app.healthbar.get_allocated_width(), app.header.get_allocated_width())
 
     def test_status_messages_do_not_change_the_canvas(self):
         before=self.geometry();canvas=self.app.canvas_size

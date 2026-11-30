@@ -116,8 +116,8 @@ with tempfile.TemporaryDirectory(prefix='poedeck-header-wayland-') as temporary:
             editing = app.drawer.get_mapped()
             print('Edit opened:',editing,flush=True)
             if editing:
-                click(find(app.drawer,'Profiles'))
-                assert any(isinstance(w,native.Gtk.Label) and w.get_text()=='Profiles' for w in descendants(app.drawer))
+                click(find(app.drawer,'Layouts'))
+                assert any(isinstance(w,native.Gtk.Label) and w.get_text()=='Layouts' for w in descendants(app.drawer))
                 click(find(app.drawer,'Cancel'))
             before=app.profile['appearance']['scale']
             zoom = find(app.header_controls,'+')
