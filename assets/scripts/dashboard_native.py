@@ -1225,6 +1225,13 @@ class Dashboard:
         except OSError: pass
         colors={name:value for name,value in re.findall(r'\$(\w+):\s*(#[0-9a-fA-F]{6})',text)}
         colors={**{'accent':'#d3bbfc','background':'#0f0d13','card':'#1d1b20','foreground':'#e7e0e8','muted':'#948f99','border':'#49454e'},**colors}
+        # The ML4W palette can publish a matching pair for the active wallpaper.
+        gradient_keys = ('wallpaper_gradient_start', 'wallpaper_gradient_end')
+        ml4w_palette = read_json(self.root.parent / 'ml4w/colors/colors.json', {})
+        if isinstance(ml4w_palette, dict) and all(
+                isinstance(ml4w_palette.get(key), str) and re.fullmatch(r'#[0-9a-fA-F]{6}', ml4w_palette[key])
+                for key in gradient_keys):
+            colors = {**{key: ml4w_palette[key] for key in gradient_keys}, **colors}
         metric_css='\n'.join(
             f".metric-{metric} {{ color: rgb({','.join(str(round(c*255)) for c in color)}); }}\n"
             f"progressbar.metric-{metric} progress {{ background: rgb({','.join(str(round(c*255)) for c in color)}); }}"
@@ -1241,12 +1248,12 @@ class Dashboard:
                 for i in (0, 2, 4)
             )
 
-        secondary = 'button_secondary' if 'button_secondary' in colors else 'secondary' if 'secondary' in colors else 'accent'
-        tertiary = 'button_tertiary' if 'button_tertiary' in colors else 'accent'
-        button_normal = f"linear-gradient(145deg, {mix('card', 'accent', .28)}, {mix('background', tertiary, .22)})"
-        button_hover = f"linear-gradient(145deg, {mix('card', secondary, .46)}, {mix('card', 'accent', .34)})"
-        button_selected = f"linear-gradient(145deg, {mix('card', 'accent', .46)}, {mix('background', tertiary, .40)})"
-        calendar_day = f"linear-gradient(145deg, {rgba('accent', .13)}, {rgba(tertiary, .06)})"
+        start = next(key for key in ('wallpaper_gradient_start', 'button_primary', 'accent') if key in colors)
+        end = next(key for key in ('wallpaper_gradient_end', 'button_tertiary', 'secondary', 'accent') if key in colors)
+        button_normal = f"linear-gradient(145deg, {mix('card', start, .47)}, {mix('card', end, .22)})"
+        button_hover = f"linear-gradient(145deg, {mix('card', start, .63)}, {mix('card', end, .28)})"
+        button_selected = f"linear-gradient(145deg, {mix('card', start, .70)}, {mix('card', end, .34)})"
+        calendar_day = f"linear-gradient(145deg, {rgba(start, .16)}, {rgba(end, .08)})"
         css=f'''
         window {{ background: transparent; color: {colors['foreground']}; }}
         window.dashboard-tint {{ background: {rgba('background',appearance['opacity'])}; }}
@@ -2901,10 +2908,15 @@ class Dashboard:
                 card.update_freshness()
                 for widget in card.body.get_children():
                     if isinstance(widget,Graph): widget.queue_draw()
-            try:
-                stamp=(self.root/'colors.scss').stat().st_mtime_ns
-                if stamp!=self.theme_stamp: self.theme_stamp=stamp; self.apply_appearance()
-            except OSError: pass
+            theme_stamps = []
+            for path in (self.root / 'colors.scss', self.root.parent / 'ml4w/colors/colors.json'):
+                try:
+                    theme_stamps.append(path.stat().st_mtime_ns)
+                except OSError:
+                    theme_stamps.append(None)
+            if theme_stamps != self.theme_stamp:
+                self.theme_stamp = theme_stamps
+                self.apply_appearance()
         self.children=[child for child in self.children if child.poll() is None]
         return True
 

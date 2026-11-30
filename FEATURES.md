@@ -60,6 +60,12 @@ the **System** card with the hostname and hardware details. New installations
 open on the Daily card arrangement, which reflows on narrower displays. On Wayland,
 PoeDeck uses monitor bounds, so an always-visible launcher cannot shrink it.
 
+Buttons and calendar highlights use two palette colors by default. Matugen
+provides the accent surface and tertiary color when wallpaper theming is available.
+PoeDeck also reads explicit color pairs from the ML4W palette when present.
+A theme can set `$wallpaper_gradient_start` and `$wallpaper_gradient_end` in
+`colors.scss` to supply a specific pair.
+
 The **Edit** menu shows a description when you hover over each option. Under
 **Appearance**, choose one installed font for the dashboard. Under **Clock & date**,
 choose the clock style, time and date formats, date position, and a separate font
