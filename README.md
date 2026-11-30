@@ -1,87 +1,97 @@
 # PoeDeck
 
-PoeDeck is a local GTK 3 desktop dashboard for Hyprland, with optional ML4W
-QuickShell/Waybar integration. It includes editable layouts and profiles, system
-and GPU readings, media controls, Thunderbird calendar, package search, network
-shares, idle controls and power profiles. See [the feature guide](FEATURES.md).
+<p align="center">
+  <img src="assets/dashboard-logo.png" alt="PoeDeck" width="480">
+</p>
 
-## Clean install
+PoeDeck is a native Linux desktop dashboard for Hyprland. Organize your cards
+into decks for day-to-day work, development, or your homelab, and save a layout
+for each setup.
 
-Run as your normal desktop user, without sudo:
+[Start](#start-poedeck) · [Dashboard](#dashboard) · [Compatibility](#distribution-compatibility) ·
+[Updates](#update-poedeck) · [Feature guide](FEATURES.md)
+
+## Start PoeDeck
+
+Install on an existing Linux desktop as your normal user. The launcher needs
+Bash, curl, and Git. The installer asks for sudo when it needs to install packages.
 
 ```bash
-git clone --branch v0.1.2 https://github.com/cyberpoe-uk/PoeDeck.git
+bash <(curl -fsSL https://cyberpoe.uk/poedeck-latest)
+```
+
+The launcher selects and verifies the highest stable version tag. To see what
+it would download before running the installer:
+
+```bash
+bash <(curl -fsSL https://cyberpoe.uk/poedeck-latest) --dry-run
+```
+
+### Install from a checkout
+
+Clone the repo if you prefer to inspect the code or test changes on `main`.
+
+```bash
+git clone https://github.com/cyberpoe-uk/PoeDeck.git
 cd PoeDeck
-bash install.sh --dry-run --no-integrate
 bash install.sh
-poedeck doctor
-poedeck start
 ```
 
-The default install requires an existing Hyprland 0.55+ Lua configuration at
-`~/.config/hypr/hyprland.lua`. Use `--hyprland-config PATH` for another location.
-ML4W is optional; existing supported QuickShell/Waybar configuration is integrated
-when present. The installer does not install ML4W or change your display manager.
-For a compositor without that configuration, use `--no-integrate --no-start`,
-then start the dashboard manually in a compatible Wayland session. Review
-`poedeck doctor` output for missing runtime or optional desktop tools.
+For the same stable code as the website installer, check out a
+[release tag](https://github.com/cyberpoe-uk/PoeDeck/tags) before running `install.sh`.
 
-Arch dependencies are listed in `pacman-packages.txt`. Debian and derivatives
-identified through `ID`/`ID_LIKE` use `apt-packages.txt` and the shared transaction
-helpers in `installer/`. They check the configured repositories and reject APT
-removals and boot-package changes. They never add distro-specific repositories.
-Optional applications, proprietary drivers and ML4W are managed separately.
+## Dashboard
 
-The standalone installer and PoeDeploy use the same dashboard assets. PoeDeck
-ships its logo and JetBrains Mono font, and its dependency lists include the
-icon themes and emoji font used for fallback glyphs. It keeps application icons
-from the user's desktop theme when available. `poedeck doctor` checks that the
-bundled font can load. The font is registered in PoeDeck's process. Its license
-ships with the font in `fonts/OFL.txt`.
+[![Live PoeDeck dashboard on Arch Linux showing system metrics, snapshots, media and calendar](assets/screenshots/dashboard.png)](assets/screenshots/dashboard.png)
 
-`--dry-run` prints the installation plan without installing packages or writing
-settings. `--skip-deps` is for file-only updates after dependencies are installed.
-`bash bootstrap.sh --dry-run` only fetches and verifies the newest stable tag;
-it never runs its installer. `POEDECK_REPOSITORY=file:///path/to/repo` supports
-local release tests; normal installs use the public PoeDeck repository.
+- **Decks and layouts** — Start with Day-to-day, Dev, or Homelab. Add, duplicate,
+  rename, and remove decks, and choose which cards appear in each layout.
+- **System and homelab** — View performance, health, connected shares, Git
+  projects, containers, and Timeshift snapshots.
+- **Desktop tools** — Control playback from the waveform, check Thunderbird
+  calendar events, or search packages for your distribution.
+- **Appearance** — Customize fonts, date and time, card colours, and edge spacing.
 
-## Manual migration from PoeDash
+<p align="center">
+  <img src="assets/screenshots/edit-menu.png" alt="PoeDeck Edit menu with Cards, Appearance, and Decks and layouts sections" width="774">
+</p>
 
-PoeDeck does not automatically migrate or remove PoeDash or other dashboards.
+The screenshots are live captures from Arch Linux with Hyprland. Local network
+and location details are redacted.
 
-1. Back up `~/.config/poedash`, `~/.local/state/poedash`, and any compositor,
-   Matugen, QuickShell or Waybar configuration you customised.
-2. Run `poedash stop` and `poedash uninstall` using the old installed command.
-   Review and remove any remaining PoeDash autostart or bar entries. Log out and
-   back in before enabling PoeDeck's workspace rules.
-3. Install PoeDeck with the steps above. Its command is `poedeck`; settings are
-   in `~/.config/poedeck`, cache in `~/.cache/poedeck`, and backups/state in
-   `~/.local/state/poedeck` (or the corresponding XDG directories).
-4. With both dashboards stopped, optionally copy your `dashboard.json`,
-   `settings.json`, `colors.scss` and personal `state/` data into the new
-   settings directory. Do not copy generated scripts, sockets, `install.json`,
-   `hyprland.lua` or old launchers. Review saved filesystem paths and custom
-   commands; replace old `poedash` commands with `poedeck` where appropriate.
-5. Run `poedeck reload`, `poedeck doctor`, then `poedeck start`. Keep your backup
-   until layouts, media, calendar and integrations have been checked.
+## Distribution compatibility
 
-Updates use the newest stable `vX.Y.Z` tag in this repository and preserve saved
-settings and personal data. Use `poedeck update`; it does not install packages.
-Use `poedeck uninstall` to remove managed startup integration and the command;
-settings and backups remain available.
+PoeDeck uses Pacman on Arch and APT on Debian, Kali, and Ubuntu. See the
+[Arch](pacman-packages.txt) and [APT](apt-packages.txt) dependency lists.
+The APT installer uses your enabled repositories and checks its package
+transaction before applying it.
 
-## Validation and provenance
+Automatic startup integration requires Hyprland 0.55+ and a user-owned Lua
+configuration at `~/.config/hypr/hyprland.lua`. Use `--hyprland-config PATH` to
+select another Lua configuration. ML4W is optional. PoeDeck can integrate with
+supported QuickShell or Waybar setups already on the system.
+
+For manual startup on a compatible Wayland compositor with layer-shell support:
 
 ```bash
-python3 -m unittest discover -s tests -v
-find . -path ./.git -prune -o -name '*.sh' -exec bash -n {} \;
+bash <(curl -fsSL https://cyberpoe.uk/poedeck-latest) --no-integrate --no-start
+~/.local/bin/poedeck start
 ```
 
-GUI tests in `tests/gui/` require GTK/Wayland development tools and a compositor;
-the feature guide documents how to run them. Headless unit tests do not establish
-physical GPU, battery, audio or desktop-session compatibility.
+## Update PoeDeck
 
-[Source and history](SOURCE.md) describes the extraction and retained attribution.
-The MIT licence and vendored calendar dependency licences are included.
-Custom boards and infrastructure shortcuts are future work, separate from this
-repository split and initial release.
+```bash
+poedeck update
+poedeck doctor
+```
+
+Updates use stable tags and preserve your saved layouts and settings. The
+dashboard updater refreshes its files. Run the installer when a release needs
+new system packages.
+
+## Development
+
+Run the unit tests with `python3 -m unittest discover -s tests -v`. See the
+[feature guide](FEATURES.md) for GTK and Wayland checks and [source
+provenance](SOURCE.md) for project history and attribution. PoeDeck is available
+under the [MIT licence](LICENSE).
