@@ -30,7 +30,7 @@ from gi.repository import Gtk, Gdk, Gio, GLib, GLibUnix, GdkPixbuf, Pango, Pango
 
 from dashboard_model import (CARDS, REFRESH, SOURCES, SOURCE_TITLES,
     DEFAULT_APPEARANCE, HEALTH_CHECKS, CLOCK_OPTIONS, CLOCK_TIME_FORMATS, CLOCK_DATE_FORMATS,
-    DECK_TEMPLATES, deck_names, switch_deck, change_deck,
+    DECK_TEMPLATES, deck_names, switch_deck, change_deck, FAVORITE_SORTS, favorite_order,
     Settings, Transaction, History, atomic_json, read_json,
     default_layout, valid_move, resolve_layout, insert_card, fit_layout_height, fill_layout, spaced, central_drop_target, measure_gaps, transform, validate)
 from dashboard_collect import Engine, health_issues, health_sources, search_weather_locations
@@ -43,6 +43,7 @@ from snapshots_admin import LEVELS as SNAPSHOT_LEVELS
 ROOT = Path(__file__).resolve().parent.parent
 GRAPH_COLORS = ((.80,.69,.98),(.45,.82,.74),(.95,.69,.45))
 METRIC_COLORS = dict(zip(('cpu','ram','temperature'),GRAPH_COLORS))
+FAVORITE_DRAG_TARGET = Gtk.TargetEntry.new('application/x-poedeck-favorite', Gtk.TargetFlags.SAME_APP, 0)
 METRIC_COLORS.update(rx_bps=GRAPH_COLORS[0],tx_bps=GRAPH_COLORS[1],watts=GRAPH_COLORS[0])
 
 
@@ -161,6 +162,23 @@ class Artwork(Gtk.DrawingArea):
         Gdk.cairo_set_source_pixbuf(cr,self.pixbuf,0,0)
         cr.paint(); cr.restore()
         return False
+
+
+def application_icon(icon, size):
+    fallback = 'application-x-executable'
+    icon = icon or fallback
+    image = Gtk.Image()
+    if os.path.isabs(icon):
+        try:
+            image.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(icon, size, size, True))
+        except GLib.Error:
+            image.set_from_icon_name(fallback, Gtk.IconSize.DND)
+    else:
+        if not Gtk.IconTheme.get_default().has_icon(icon):
+            icon = fallback
+        image.set_from_icon_name(icon, Gtk.IconSize.DND)
+    image.set_pixel_size(size)
+    return image
 
 
 class Waveform(Gtk.DrawingArea):
@@ -316,6 +334,13 @@ class Card(Gtk.EventBox):
         self.body = box(True, round((4 if key in ('system','connectivity','power') else 7)*app.profile['appearance'].get('scale',1)))
         self.body_scroll = scroll(self.body)
         self.content.pack_start(self.body_scroll, True, True, 0)
+        if key == 'favorites':
+            controls = box(False, 6)
+            controls.pack_start(button('All apps', app.open_app_launcher, 'Search installed apps in Rofi or Walker'),
+                                True, True, 0)
+            controls.pack_start(button('Manage', lambda: app.open_settings('Favorite Apps'),
+                                       'Add apps, choose a sort order, or group apps into rows'), False, False, 0)
+            self.content.pack_end(controls, False, False, 0)
         if key=='player':
             self.player_controls=box(True,round(7*app.profile['appearance'].get('scale',1)))
             self.content.pack_end(self.player_controls,False,False,0)
@@ -680,6 +705,8 @@ class Card(Gtk.EventBox):
                 controls.pack_start(like, True, True, 0)
             self.player_controls.pack_start(controls,False,False,0)
             self.player_controls.show_all()
+        elif key == 'favorites':
+            self.render_favorites()
         elif key == 'projects':
             paths = self.app.data['integrations'].get('projects', {}).get('paths', '').strip()
             if not paths:
@@ -847,6 +874,77 @@ class Card(Gtk.EventBox):
             action.get_child().set_xalign(0); action.get_child().set_ellipsize(Pango.EllipsizeMode.END)
             self.process_list.pack_start(action,False,False,0)
         self.process_list.show_all()
+
+    def render_favorites(self):
+        profile = self.app.profile
+        catalog = getattr(self.app, 'app_catalog', {})
+        favorites = favorite_order(profile, catalog, getattr(self.app, 'app_usage', {}))
+        groups = profile['favorite_rows']
+        assignments = profile['favorite_row_assignments']
+        manual = profile['favorite_sort'] == 'manual'
+        if not favorites and not groups:
+            self.text('Use Manage to add apps to this layout.', 'muted')
+            return
+        for group in [*groups, None]:
+            members = [identifier for identifier in favorites if assignments.get(identifier) == group]
+            if group is None and not members and not (manual and groups):
+                continue
+            if groups:
+                heading = Gtk.EventBox()
+                heading.set_visible_window(False)
+                heading.add(label(group or 'Ungrouped', 'heading', wrap=True))
+                self.body.pack_start(heading, False, False, 0)
+                if manual:
+                    self.favorite_drop_target(heading, group)
+            if members:
+                self.favorite_grid(members, catalog, group, manual)
+
+    def favorite_grid(self, favorites, catalog, group, manual):
+        grid = Gtk.FlowBox()
+        grid.set_selection_mode(Gtk.SelectionMode.NONE)
+        grid.set_activate_on_single_click(False)
+        grid.set_max_children_per_line(100)
+        grid.set_column_spacing(6)
+        grid.set_row_spacing(6)
+        grid.set_valign(Gtk.Align.START)
+        for identifier in favorites:
+            app = catalog.get(identifier)
+            title = app['name'] if app else identifier.removesuffix('.desktop')
+            tile = Gtk.Button()
+            tile.set_size_request(94, 70)
+            tile.set_halign(Gtk.Align.CENTER)
+            tile.set_valign(Gtk.Align.CENTER)
+            tile.get_accessible().set_name(title)
+            tile.set_tooltip_text(title if app else title + ' · application unavailable')
+            if app:
+                tile.connect('clicked', lambda _button, target=identifier: self.app.run('desktop.py', 'launch', target))
+            elif not manual:
+                tile.set_sensitive(False)
+            if manual:
+                tile.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [FAVORITE_DRAG_TARGET], Gdk.DragAction.MOVE)
+                tile.connect('drag-data-get', lambda _tile, _context, data, _info, _time, target=identifier:
+                             data.set(data.get_target(), 8, target.encode('utf-8')))
+                self.favorite_drop_target(tile, group, identifier)
+            appearance = box(True, 3)
+            appearance.pack_start(application_icon(app.get('icon') if app else None, 34), False, False, 0)
+            name = label(title, 'favorite-name')
+            name.set_xalign(.5)
+            name.set_max_width_chars(9)
+            appearance.pack_start(name, False, False, 0)
+            tile.add(appearance)
+            grid.add(tile)
+        self.body.pack_start(grid, False, False, 0)
+
+    def favorite_drop_target(self, widget, group, target=None):
+        widget.drag_dest_set(Gtk.DestDefaults.ALL, [FAVORITE_DRAG_TARGET], Gdk.DragAction.MOVE)
+
+        def drop(_widget, context, _x, _y, data, _info, timestamp):
+            raw = data.get_data()
+            source = raw.decode('utf-8', errors='replace') if raw else None
+            moved = self.app.move_favorite(source, group, target)
+            Gtk.drag_finish(context, moved, False, timestamp)
+
+        widget.connect('drag-data-received', drop)
 
     def update_wave(self):
         if not hasattr(self,'wave_image'): return
@@ -1047,6 +1145,7 @@ class Dashboard:
         self.rail_body=box(True,7)
         self.rail=scroll(self.rail_body); self.rail.set_size_request(94,-1)
         self.rail.get_style_context().add_class('rail')
+        self.rail.set_no_show_all(True)
         self.main.pack_start(self.rail,False,False,0)
         self.board=Gtk.Overlay()
         self.fixed=Gtk.Fixed(); self.fixed.set_hexpand(True); self.fixed.set_vexpand(True)
@@ -1275,6 +1374,7 @@ class Dashboard:
         .media-title {{ font-size: {round((appearance['font_size']+5)*zoom)}px; font-weight: bold; }}
         .muted, .freshness {{ color: {colors['muted']}; }}
         .freshness {{ font-size: {max(8,round((appearance['font_size']-3)*zoom))}px; }}
+        .favorite-name {{ font-size: 12px; }}
         .rail .app-name {{ font-size: {round(recent_text*zoom)}px; }}
         .rail .freshness {{ font-size: {max(8,round((recent_text-3)*zoom))}px; }}
         .calendar-day {{ min-height: {round(24*zoom)}px; padding: {max(1,round(2*zoom))}px 0; }}
@@ -1352,6 +1452,7 @@ class Dashboard:
         self.main.set_margin_end(appearance['card_margin_right'])
         self.main.set_margin_bottom(appearance['card_margin_bottom'])
         if hasattr(self,'rail'):
+            self.rail.set_visible(appearance['show_recent_apps'])
             self.rail.set_size_request(round(max(94,recent_icon+36,recent_text*4.4+28)*zoom),-1)
         if hasattr(self,'zoom_label'): self.zoom_label.set_text(f'{round(zoom*100)}%')
         self.theme=colors
@@ -1431,8 +1532,11 @@ class Dashboard:
         zoom=self.profile['appearance'].get('scale',1)
         logical_width,logical_height=width/zoom,height/zoom
         saved=self.profile['layouts'].get(self.display_key,{})
+        starter=self.profile.get('starter_layout',{})
         # Existing user geometry always wins; add/hide does not reset other cards.
         if set(self.cards).issubset(saved): layout={key:deepcopy(saved[key]) for key in self.cards}
+        elif logical_width >= 1100 and self.cards.keys() == starter.keys():
+            layout=deepcopy(starter)
         else:
             layout=default_layout(list(self.cards),logical_width,logical_height,self.profile['appearance']['spacing'],self.data['active_profile'])
             if logical_width>=850 and all(key in layout for key in ('performance','processes','shares')):
@@ -1555,13 +1659,11 @@ class Dashboard:
             )),
             ('Appearance', (
                 ('Appearance', lambda: self.open_settings('Appearance'),
-                 'Change the dashboard font, opacity, spacing, graphs, and display options.'),
-                ('Card background colours', lambda: self.open_settings('Card colours'),
-                 'Choose individual card backgrounds or apply one colour to all cards.'),
+                 'Change fonts, dashboard size, card edge spacing, and graphs.'),
+                ('Colours & transparency', lambda: self.open_settings('Colours & transparency'),
+                 'Adjust dashboard background opacity and choose backgrounds for one or all cards.'),
                 ('Clock & date', lambda: self.open_settings('Clock & date'),
                  'Change the clock font and style, formats, and date position.'),
-                ('Dashboard size & appearance', lambda: self.open_settings('Appearance'),
-                 'Adjust screen coverage, content size, and card edge spacing.'),
             )),
             ('Decks & layouts', (
                 ('Decks', lambda: self.open_settings('Decks'),
@@ -1707,13 +1809,14 @@ class Dashboard:
         for card in self.cards.values(): card.set_editing(False)
         content=self.drawer_page(section)
         if section=='Refresh intervals': self.refresh_settings(content)
-        elif section=='Card colours': self.card_colour_settings(content)
+        elif section=='Colours & transparency': self.card_colour_settings(content)
         elif section=='Appearance': self.appearance_settings(content)
         elif section=='Clock & date': self.clock_settings(content)
         elif section=='Cards': self.card_settings(content)
         elif section=='Layouts': self.profile_settings(content)
         elif section=='Decks': self.deck_settings(content)
         elif section=='Health monitoring': self.health_settings(content)
+        elif section=='Favorite Apps': self.favorite_apps_settings(content)
         reveal(self.drawer)
         self.status.show(); self.status.set_text('Changes remain a preview until you Save · Cancel restores previous settings')
 
@@ -1903,15 +2006,15 @@ class Dashboard:
             spin.connect('value-changed', move_edge)
             line.pack_end(spin, False, False, 0)
             parent.pack_start(line, False, False, 0)
-        for title,key,low,high,step in [('Background opacity','opacity',.15,1,.05),('Font size','font_size',9,24,1),
+        for title,key,low,high,step in [('Font size','font_size',9,24,1),
                                        ('Recent Apps text size','recent_text_size',9,24,1),
                                        ('Recent Apps icon size','recent_icon_size',16,80,1),
                                        ('Card spacing','spacing',4,24,1),('Snap sensitivity','grid_size',4,40,1)]:
             line=box(False,8); line.pack_start(label(title),True,True,0)
-            spin=Gtk.SpinButton.new_with_range(low,high,step); spin.set_digits(2 if key=='opacity' else 0); spin.set_value(appearance[key])
+            spin=Gtk.SpinButton.new_with_range(low,high,step); spin.set_value(appearance[key])
             spin.get_accessible().set_name(title)
             def changed(widget,k=key):
-                appearance[k]=widget.get_value() if k=='opacity' else widget.get_value_as_int()
+                appearance[k]=widget.get_value_as_int()
                 self.apply_appearance()
                 if k=='spacing' and self.display_key not in self.profile['layouts']: self.reflow()
             spin.connect('value-changed',changed); line.pack_end(spin,False,False,0); parent.pack_start(line,False,False,0)
@@ -1981,8 +2084,191 @@ class Dashboard:
             status.set_text('Location cleared. Save to apply.')
         parent.pack_start(button('Clear weather location',remove),False,False,0)
 
+    def open_app_launcher(self):
+        if shutil.which('rofi') or shutil.which('walker'):
+            self.run('desktop.py', 'launcher')
+        else:
+            self.message('Install Rofi or Walker to open the app launcher.')
+
+    def move_favorite(self, source, group, target):
+        profile = self.profile
+        favorites = profile['favorite_apps']
+        if (profile['favorite_sort'] != 'manual' or source not in favorites or source == target
+                or (target is not None and target not in favorites)
+                or (group is not None and group not in profile['favorite_rows'])):
+            return False
+        data = self.data if self.transaction else deepcopy(self.data)
+        profile = data['profiles'][data['active_profile']]
+        order = favorite_order(profile, {}, {})
+        position = order.index(target) if target is not None else len(order)
+        if self.transaction:
+            self.transaction.checkpoint()
+        order.remove(source)
+        order.insert(position, source)
+        profile['favorite_manual_order'] = order
+        assignments = profile['favorite_row_assignments']
+        if group is None:
+            assignments.pop(source, None)
+        else:
+            assignments[source] = group
+        if not self.transaction:
+            try:
+                self.settings.save(data)
+            except (ValueError, OSError) as exc:
+                self.message('Could not save Favorite Apps: ' + str(exc))
+                return False
+        GLib.idle_add(self.refresh_favorite_order)
+        return True
+
+    def refresh_favorite_order(self):
+        if 'favorites' in self.cards:
+            self.cards['favorites'].render()
+        if self.drawer.get_visible() and getattr(self, 'favorite_settings_generation', None) == self.drawer_generation:
+            self.open_settings('Favorite Apps')
+        return False
+
+    def favorite_apps_settings(self, parent):
+        self.favorite_settings_generation = self.drawer_generation
+        favorites = self.profile['favorite_apps']
+        groups = self.profile['favorite_rows']
+        assignments = self.profile['favorite_row_assignments']
+        catalog = getattr(self, 'app_catalog', {})
+
+        def preview():
+            if 'favorites' in self.cards:
+                self.cards['favorites'].render()
+
+        sorting = Gtk.ComboBoxText()
+        for key, title in FAVORITE_SORTS.items():
+            sorting.append(key, title)
+        sorting.set_active_id(self.profile['favorite_sort'])
+        sorting.get_accessible().set_name('Sort favorite apps')
+        sorting.set_tooltip_text('Sort apps within each row.')
+        parent.pack_start(label('Sort apps'), False, False, 0)
+        parent.pack_start(sorting, False, False, 0)
+        parent.pack_start(label('Manual mode lets you drag tiles onto other tiles or row headings.',
+                                'muted', wrap=True), False, False, 0)
+
+        def change_sort(widget):
+            self.transaction.checkpoint()
+            self.profile['favorite_sort'] = widget.get_active_id()
+            preview()
+
+        sorting.connect('changed', change_sort)
+        parent.pack_start(label('Rows · optional'), False, False, 0)
+        for group in groups:
+            row = box(False, 6)
+            row.pack_start(label(group, wrap=True), True, True, 0)
+
+            def remove_row(name=group):
+                self.transaction.checkpoint()
+                groups.remove(name)
+                for identifier, assigned in list(assignments.items()):
+                    if assigned == name:
+                        del assignments[identifier]
+                preview()
+                self.open_settings('Favorite Apps')
+
+            row.pack_end(button('Remove', remove_row, 'Keep its apps in Ungrouped'), False, False, 0)
+            parent.pack_start(row, False, False, 0)
+        new_row = box(False, 6)
+        description = Gtk.Entry(placeholder_text='Row description', max_length=50)
+        new_row.pack_start(description, True, True, 0)
+
+        def add_row():
+            name = description.get_text().strip()
+            if not name or not name.isprintable() or name in groups or len(groups) >= 20:
+                self.message('Enter a unique row description. A layout can have up to 20 rows.')
+                return
+            self.transaction.checkpoint()
+            groups.append(name)
+            preview()
+            self.open_settings('Favorite Apps')
+
+        description.connect('activate', lambda _entry: add_row())
+        new_row.pack_end(button('Add row', add_row), False, False, 0)
+        parent.pack_start(new_row, False, False, 0)
+        if not catalog:
+            self.waiting_for_favorite_catalog = self.drawer_generation
+        search = Gtk.SearchEntry(placeholder_text='Find an installed app')
+        parent.pack_start(search, False, False, 0)
+        parent.pack_start(label('Tick apps to add them to this layout. Untick them to remove them.',
+                                wrap=True), False, False, 0)
+        entries = Gtk.ListBox()
+        entries.set_selection_mode(Gtk.SelectionMode.NONE)
+        parent.pack_start(entries, False, False, 0)
+        for identifier in dict.fromkeys([*favorites, *catalog]):
+            title = catalog.get(identifier, {}).get('name', identifier.removesuffix('.desktop'))
+            check = Gtk.CheckButton.new_with_label(title)
+            check.set_active(identifier in favorites)
+            item = Gtk.ListBoxRow()
+            item.search_text = (title + ' ' + identifier).casefold()
+            line = box(False, 6)
+            line.pack_start(check, True, True, 0)
+            row_choice = Gtk.ComboBoxText()
+            row_choice.get_accessible().set_name('Row for ' + title)
+            row_choice.append('0', 'Ungrouped')
+            for index, group in enumerate(groups, 1):
+                row_choice.append(str(index), group)
+            assigned = assignments.get(identifier)
+            row_choice.set_active(groups.index(assigned) + 1 if assigned in groups else 0)
+            row_choice.set_no_show_all(True)
+            row_choice.set_visible(bool(groups) and identifier in favorites)
+            line.pack_end(row_choice, False, False, 0)
+            item.add(line)
+            entries.add(item)
+
+            def assign_row(widget, target=identifier):
+                self.transaction.checkpoint()
+                position = widget.get_active()
+                if position > 0:
+                    assignments[target] = groups[position - 1]
+                else:
+                    assignments.pop(target, None)
+                preview()
+
+            handler = row_choice.connect('changed', assign_row)
+
+            def toggle(widget, target=identifier, choice=row_choice, assignment_handler=handler):
+                enabled = widget.get_active()
+                if enabled == (target in favorites):
+                    return
+                if enabled and len(favorites) >= 100:
+                    widget.set_active(False)
+                    self.message('Keep at most 100 favorite apps per layout.')
+                    return
+                self.transaction.checkpoint()
+                if enabled:
+                    favorites.append(target)
+                else:
+                    favorites.remove(target)
+                    assignments.pop(target, None)
+                    manual = self.profile['favorite_manual_order']
+                    if target in manual:
+                        manual.remove(target)
+                    with choice.handler_block(assignment_handler):
+                        choice.set_active(0)
+                choice.set_visible(bool(groups) and enabled)
+                preview()
+
+            check.connect('toggled', toggle)
+        if not catalog and not favorites:
+            parent.pack_start(label('Reading installed applications…', 'muted'), False, False, 0)
+        entries.set_filter_func(lambda item: search.get_text().strip().casefold() in item.search_text)
+        search.connect('search-changed', lambda _entry: entries.invalidate_filter())
+
     def card_settings(self,parent):
         parent.pack_start(label('Choose cards for this profile. New cards use free space first. If the dashboard is full, the cards in a column share the space. Hidden cards remember their slot.',wrap=True),False,False,0)
+        recent = Gtk.CheckButton.new_with_label('Show Recent Apps rail')
+        recent.set_active(self.profile['appearance']['show_recent_apps'])
+        recent.set_tooltip_text('Hide the rail to give the card canvas more room.')
+        def show_recent(widget):
+            self.transaction.checkpoint()
+            self.profile['appearance']['show_recent_apps'] = widget.get_active()
+            self.apply_appearance()
+            self.schedule_allocate()
+        recent.connect('toggled', show_recent)
+        parent.pack_start(recent, False, False, 0)
         for key,(title,description) in CARDS.items():
             check=Gtk.CheckButton.new_with_label(title); check.set_active(key in self.profile['visible'])
             check.set_tooltip_text(description)
@@ -2243,6 +2529,21 @@ class Dashboard:
         self.status.show();self.status.set_text('Changes remain a preview until you Save · Cancel restores previous settings')
 
     def card_colour_settings(self,parent):
+        opacity_row = box(False, 8)
+        opacity_row.pack_start(label('Background opacity'), True, True, 0)
+        opacity = Gtk.SpinButton.new_with_range(.15, 1, .05)
+        opacity.set_digits(2)
+        opacity.set_value(self.profile['appearance']['opacity'])
+        opacity.get_accessible().set_name('Background opacity')
+        opacity_row.pack_end(opacity, False, False, 0)
+        parent.pack_start(opacity_row, False, False, 0)
+
+        def change_opacity(widget):
+            self.transaction.checkpoint()
+            self.profile['appearance']['opacity'] = widget.get_value()
+            self.apply_appearance()
+
+        opacity.connect('value-changed', change_opacity)
         parent.pack_start(label('Choose All cards to replace every individual background colour, including hidden cards. You can customise individual cards again afterwards. Save keeps the preview; Cancel restores your previous colours.',wrap=True),False,False,0)
         target=Gtk.ComboBoxText()
         target.append('all','All cards')
@@ -2848,6 +3149,18 @@ class Dashboard:
 
     def receive_apps(self,payload):
         if self.closing: return False
+        catalog = {app['id']: app for app in payload.get('catalog', [])}
+        catalog_changed = catalog != getattr(self, 'app_catalog', {})
+        usage = payload.get('usage', {})
+        usage_changed = usage != getattr(self, 'app_usage', {})
+        self.app_catalog = catalog
+        self.app_usage = usage
+        if 'favorites' in self.cards and (catalog_changed or (usage_changed and self.profile['favorite_sort'] == 'usage')):
+            self.cards['favorites'].render()
+        if catalog_changed:
+            waiting = getattr(self, 'waiting_for_favorite_catalog', None)
+            if waiting is not None and waiting == self.drawer_generation and self.drawer.get_visible():
+                self.open_settings('Favorite Apps')
         self.app_lists=payload
         clear(self.rail_body)
         for category,title in [('pinned','PINNED'),('recent','RECENT')]:
@@ -2858,20 +3171,8 @@ class Dashboard:
             if not items: self.rail_body.pack_start(label('Open an app\nto start','muted',True),False,False,0)
             for app in items:
                 content=box(True,4)
-                fallback_icon = 'application-x-executable'
-                icon = app.get('icon') or fallback_icon
                 icon_size = round(self.profile['appearance']['recent_icon_size'] * self.profile['appearance'].get('scale', 1))
-                image = Gtk.Image()
-                if os.path.isabs(icon):
-                    try:
-                        image.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(icon, icon_size, icon_size, True))
-                    except GLib.Error:
-                        image.set_from_icon_name(fallback_icon, Gtk.IconSize.DND)
-                else:
-                    if not Gtk.IconTheme.get_default().has_icon(icon):
-                        icon = fallback_icon
-                    image.set_from_icon_name(icon, Gtk.IconSize.DND)
-                image.set_pixel_size(icon_size)
+                image = application_icon(app.get('icon'), icon_size)
                 content.pack_start(image,False,False,0)
                 text=label(app.get('name','App'),'app-name'); text.set_max_width_chars(9); text.set_xalign(.5)
                 content.pack_start(text,False,False,0)

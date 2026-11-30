@@ -32,6 +32,7 @@ CARDS = {
     'remote': ('Remote Machine', 'Metrics from a configured JSON endpoint'),
     'snapshots': ('Snapshots', 'Timeshift snapshots, storage and schedules'),
     'projects': ('Projects', 'Pinned folders and local Git status'),
+    'favorites': ('Favorite Apps', 'Launch your chosen apps from a grid'),
 }
 BASE_CARDS = list(CARDS)[:9]
 
@@ -105,7 +106,7 @@ HEALTH_CHECKS = {
 CARD_EDGE_DEFAULTS = {'card_margin_left': 12, 'card_margin_right': 12, 'card_margin_bottom': 8}
 DEFAULT_APPEARANCE = {'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
                       'history_minutes': 15, 'snap': True, 'grid_size': 12,
-                      'recent_text_size': 14, 'recent_icon_size': 40,
+                      'recent_text_size': 14, 'recent_icon_size': 40, 'show_recent_apps': True,
                       'font_family': 'JetBrains Mono', 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
 
 
@@ -141,12 +142,30 @@ DECK_TEMPLATES = {
 }
 
 
+FAVORITE_SORTS = {'added': 'Order added', 'alphabetical': 'Alphabetical',
+                  'usage': 'Most used', 'manual': 'Manual drag and drop'}
+
+
+def favorite_order(profile, catalog, usage):
+    favorites = profile['favorite_apps']
+    mode = profile.get('favorite_sort', 'added')
+    if mode == 'manual':
+        manual = profile.get('favorite_manual_order', [])
+        return list(dict.fromkeys([*manual, *favorites]))
+    if mode == 'usage':
+        return sorted(favorites, key=lambda identifier: -usage.get(identifier, 0))
+    if mode == 'alphabetical':
+        return sorted(favorites, key=lambda identifier: catalog.get(identifier, {}).get('name', identifier).casefold())
+    return list(favorites)
+
+
 def new_profile(visible, spacing=None):
     appearance = deepcopy(DEFAULT_APPEARANCE)
     if spacing is not None:
         appearance['spacing'] = spacing
     return {'visible': list(visible), 'layouts': {}, 'refresh': deepcopy(REFRESH),
-            'appearance': appearance}
+            'appearance': appearance, 'favorite_apps': [], 'favorite_sort': 'added',
+            'favorite_manual_order': [], 'favorite_rows': [], 'favorite_row_assignments': {}}
 
 
 def deck_template(template):
@@ -251,6 +270,10 @@ def validate_profiles(data):
                     layout.setdefault('system', layout.pop('arch'))
         if not isinstance(visible, list) or len(visible) != len(set(visible)) or any(c not in CARDS for c in visible):
             raise ValueError('Unknown or repeated card')
+        starter = profile.get('starter_layout', {})
+        if not isinstance(starter, dict) or any(key not in CARDS or not valid_rect(rect)
+                                               for key, rect in starter.items()):
+            raise ValueError('Invalid starter layout')
         for source, seconds in profile.get('refresh', {}).items():
             if source not in REFRESH or type(seconds) is not int or not 1 <= seconds <= 86400:
                 raise ValueError('Refresh intervals must be whole seconds from 1 to 86400')
@@ -260,6 +283,27 @@ def validate_profiles(data):
                 not re.fullmatch(r'#[0-9a-fA-F]{6}',value)
                 for key,value in card_colors.items()):
             raise ValueError('Card backgrounds must use six-digit hex colours for known cards')
+        favorites = profile.setdefault('favorite_apps', [])
+        if (not isinstance(favorites, list) or len(favorites) > 100
+                or not all(isinstance(app, str) and re.fullmatch(r'[A-Za-z0-9_.+-]+\.desktop', app)
+                           for app in favorites)
+                or len(favorites) != len(set(favorites))):
+            raise ValueError('Favorite Apps must contain up to 100 unique desktop applications')
+        mode = profile.setdefault('favorite_sort', 'added')
+        manual = profile.setdefault('favorite_manual_order', [])
+        groups = profile.setdefault('favorite_rows', [])
+        assignments = profile.setdefault('favorite_row_assignments', {})
+        if (not isinstance(mode, str) or mode not in FAVORITE_SORTS
+                or not isinstance(manual, list) or not all(item in favorites for item in manual)
+                or len(manual) != len(set(manual))):
+            raise ValueError('Invalid Favorite Apps order')
+        if (not isinstance(groups, list) or len(groups) > 20
+                or not all(isinstance(name, str) and 1 <= len(name) <= 50 and name.isprintable()
+                           and name.strip() == name for name in groups)
+                or len(groups) != len(set(groups))
+                or not isinstance(assignments, dict)
+                or any(app not in favorites or name not in groups for app, name in assignments.items())):
+            raise ValueError('Invalid Favorite Apps rows')
         appearance = profile.get('appearance', {})
         for dimension in ('dashboard_width','dashboard_height'):
             if not number(appearance.get(dimension,100),40,100):
@@ -269,6 +313,7 @@ def validate_profiles(data):
             if type(margin) is not int or not 0 <= margin <= 96:
                 raise ValueError('Card edge spacing must be a whole number from 0 to 96 pixels')
         appearance.setdefault('scale', 1.0)
+        appearance.setdefault('show_recent_apps', True)
         for key, options in CLOCK_OPTIONS.items():
             choice = appearance.setdefault(key, CLOCK_DEFAULTS[key])
             if not isinstance(choice, str) or choice not in options:
@@ -287,8 +332,8 @@ def validate_profiles(data):
                 raise ValueError('Invalid appearance setting: ' + key)
         if appearance.get('history_minutes') not in (5, 15, 30, 60):
             raise ValueError('History range must be 5, 15, 30 or 60 minutes')
-        if any(type(appearance.get(key)) is not bool for key in ('graphs', 'snap')):
-            raise ValueError('Graph and snap settings must be enabled or disabled')
+        if any(type(appearance.get(key)) is not bool for key in ('graphs', 'snap', 'show_recent_apps')):
+            raise ValueError('Display toggles must be enabled or disabled')
         layouts = profile.get('layouts', {})
         if not isinstance(layouts, dict):
             raise ValueError('Invalid saved monitor layouts')

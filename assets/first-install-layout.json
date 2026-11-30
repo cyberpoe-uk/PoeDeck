@@ -1,0 +1,111 @@
+{
+  "visible": [
+    "system",
+    "performance",
+    "processes",
+    "connectivity",
+    "player",
+    "shares",
+    "session",
+    "power",
+    "calendar",
+    "snapshots",
+    "weather",
+    "feeds"
+  ],
+  "appearance": {
+    "scale": 1.0,
+    "opacity": 0.7,
+    "font_size": 13,
+    "spacing": 4,
+    "graphs": true,
+    "history_minutes": 15,
+    "snap": true,
+    "grid_size": 10,
+    "recent_text_size": 13,
+    "recent_icon_size": 36,
+    "clock_time_format": "24h_seconds",
+    "clock_date_format": "long",
+    "clock_date_position": "below",
+    "clock_style": "balanced",
+    "card_margin_left": 12,
+    "card_margin_right": 12,
+    "card_margin_bottom": 8,
+    "font_family": "JetBrains Mono",
+    "clock_font_family": ""
+  },
+  "starter_layout": {
+    "system": [
+      0.0,
+      0.0,
+      0.2994,
+      0.249419
+    ],
+    "performance": [
+      0.0,
+      0.25254,
+      0.2994,
+      0.260986
+    ],
+    "processes": [
+      0.0,
+      0.516646,
+      0.2994,
+      0.483354
+    ],
+    "connectivity": [
+      0.300605,
+      0.0,
+      0.443912,
+      0.249398
+    ],
+    "player": [
+      0.54633,
+      0.252519,
+      0.198187,
+      0.502977
+    ],
+    "shares": [
+      0.300605,
+      0.758616,
+      0.244519,
+      0.241384
+    ],
+    "session": [
+      0.745722,
+      0.758616,
+      0.254278,
+      0.241384
+    ],
+    "power": [
+      0.54633,
+      0.758616,
+      0.198187,
+      0.241384
+    ],
+    "calendar": [
+      0.745722,
+      0.318736,
+      0.254278,
+      0.43676
+    ],
+    "snapshots": [
+      0.300605,
+      0.252519,
+      0.244519,
+      0.261028
+    ],
+    "weather": [
+      0.745722,
+      0.0,
+      0.254278,
+      0.315615
+    ],
+    "feeds": [
+      0.300605,
+      0.516667,
+      0.244519,
+      0.238829
+    ]
+  }
+}

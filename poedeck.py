@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -248,6 +249,7 @@ def install(args, root):
         matugen_text = matugen.read_text() if matugen.exists() else ''
         parsed = tomllib.loads(matugen_text)
     preserved = {}
+    existing_install = any((root / marker).is_file() for marker in ('dashboard-id', 'install.json'))
     legacy_backup = backup / 'retired-legacy-eww'
     for preserved_name in ('settings.json', 'colors.scss', 'disabled', 'layout.json', 'dashboard.json'):
         path = root / preserved_name
@@ -304,6 +306,16 @@ def install(args, root):
         (root / 'disabled').write_bytes(preserved['disabled'])
     if 'dashboard.json' in preserved:
         atomic(root / 'dashboard.json', preserved['dashboard.json'].decode(), 0o600)
+    elif not existing_install and not preserved:
+        model = runpy.run_path(os.fspath(root / 'scripts/dashboard_model.py'))
+        starter = json.loads((assets / 'first-install-layout.json').read_text())
+        data = model['defaults']()
+        daily = data['profiles'][data['active_profile']]
+        daily['appearance'].update(starter['appearance'])
+        daily['visible'] = starter['visible']
+        daily['starter_layout'] = starter['starter_layout']
+        model['validate'](data)
+        model['atomic_json'](root / 'dashboard.json', data)
     shutil.copy2(SOURCE / 'poedeck.py', root / 'poedeck.py')
     shutil.copy2(SOURCE / 'pacman-packages.txt', root / 'pacman-packages.txt')
     render(root)

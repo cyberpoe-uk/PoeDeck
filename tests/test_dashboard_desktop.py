@@ -26,6 +26,18 @@ def window(name, order=0, address='0x123'):
 
 
 class DesktopEntries(unittest.TestCase):
+    def test_launcher_uses_rofi_and_falls_back_to_walker(self):
+        for available, expected in (
+            ({'rofi': '/usr/bin/rofi', 'walker': '/usr/bin/walker'}, ['/usr/bin/rofi', '-show', 'drun']),
+            ({'walker': '/usr/bin/walker'}, ['/usr/bin/walker']),
+        ):
+            with self.subTest(program=expected[0]), patch.object(desktop.shutil, 'which', side_effect=available.get), \
+                 patch.object(sys, 'argv', ['desktop.py', 'launcher']), \
+                 patch.object(desktop.os, 'execv', side_effect=SystemExit) as launch:
+                with self.assertRaises(SystemExit):
+                    desktop.main()
+                launch.assert_called_once_with(expected[0], expected)
+
     def test_user_entries_override_system_and_hidden_entries_mask_them(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -51,6 +63,15 @@ class DesktopEntries(unittest.TestCase):
 
 
 class RecentApplications(unittest.TestCase):
+    def test_focus_counts_are_local_and_persist(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(desktop, 'STATE', Path(tmp) / 'recent.json'):
+            self.assertEqual(desktop.record_focus_usage(None), {})
+            desktop.record_focus_usage('code.desktop')
+            desktop.record_focus_usage('firefox.desktop')
+            desktop.record_focus_usage('code.desktop')
+            self.assertEqual(desktop.record_focus_usage(None), {'code.desktop': 2, 'firefox.desktop': 1})
+            self.assertEqual(desktop.STATE.with_name('app-usage.json').stat().st_mode & 0o777, 0o600)
+
     def test_pins_persist_above_recents_and_right_click_unpins_them(self):
         apps = {name + '.desktop': app(name) for name in ('firefox', 'code')}
         with tempfile.TemporaryDirectory() as tmp, patch.object(desktop, 'STATE', Path(tmp) / 'recent.json'), \

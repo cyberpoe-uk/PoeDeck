@@ -178,7 +178,7 @@ class EditLayoutGeometry(unittest.TestCase):
         second = actions['Clock & date'].get_parent()
         third = actions['Decks'].get_parent()
         self.assertIs(actions['Fit cards to screen'].get_parent(), first)
-        self.assertIs(actions['Card background colours'].get_parent(), second)
+        self.assertIs(actions['Colours & transparency'].get_parent(), second)
         self.assertIs(actions['Layouts'].get_parent(), third)
         self.assertEqual(len({first, second, third}), 3)
         self.assertTrue(all(button.get_tooltip_text() for button in actions.values()))
@@ -186,6 +186,113 @@ class EditLayoutGeometry(unittest.TestCase):
         self.pump()
         self.assertEqual(app.drawer.get_valign(), self.native.Gtk.Align.FILL)
         self.assertGreater(app.drawer.get_allocated_height(), 360)
+
+    def test_favorites_grid_uses_fixed_tiles_and_has_a_launcher(self):
+        app, Gtk = self.app, self.native.Gtk
+        catalog = [{'id': f'app-{i}.desktop', 'name': f'App {i}', 'icon': ''} for i in range(6)]
+        app.receive_apps({'catalog': catalog})
+        app.profile['visible'] = ['favorites']
+        app.profile['favorite_apps'] = [item['id'] for item in catalog]
+        app.profile['layouts'] = {}
+        app.build_cards()
+        card = app.cards['favorites']
+        grid = card.body.get_children()[0]
+        tiles = [child.get_child() for child in grid.get_children()]
+        self.assertTrue(all(tile.get_size_request() == (94, 70) for tile in tiles))
+
+        def rows_for_width(fraction):
+            app.place_card('favorites', [0, 0, fraction, .8])
+            self.pump()
+            return len({child.get_allocation().y for child in grid.get_children()})
+
+        self.assertGreater(rows_for_width(.19), rows_for_width(.75))
+        launcher = next(child for child in card.content.get_children()[-1].get_children()
+                        if child.get_label() == 'All apps')
+        with patch.object(app, 'run') as run, patch.object(self.native.shutil, 'which', return_value='/usr/bin/rofi'):
+            launcher.clicked()
+            run.assert_called_once_with('desktop.py', 'launcher')
+        manage = next(child for child in launcher.get_parent().get_children() if child.get_label() == 'Manage')
+        manage.clicked()
+
+        def descendants(widget):
+            yield widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from descendants(child)
+
+        favorite = next(widget for widget in descendants(app.drawer)
+                        if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'App 0')
+        favorite.set_active(False)
+        self.assertNotIn('app-0.desktop', app.profile['favorite_apps'])
+        app.cancel()
+        self.assertIn('app-0.desktop', app.profile['favorite_apps'])
+
+    def test_favorites_order_and_named_rows_survive_reload(self):
+        app, Gtk = self.app, self.native.Gtk
+        chrome, editor, terminal = ('chrome.desktop', 'editor.desktop', 'terminal.desktop')
+        app.receive_apps({'catalog': [
+            {'id': chrome, 'name': 'Browser', 'icon': ''}, {'id': editor, 'name': 'Editor', 'icon': ''},
+            {'id': terminal, 'name': 'Terminal', 'icon': ''}], 'usage': {editor: 5}})
+        app.profile.update(visible=['favorites'], favorite_apps=[terminal, chrome, editor], layouts={})
+        app.build_cards()
+        app.open_settings('Favorite Apps')
+
+        def descendants(widget):
+            yield widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from descendants(child)
+
+        def widgets(kind):
+            return (widget for widget in descendants(app.drawer) if isinstance(widget, kind))
+
+        description = next(entry for entry in widgets(Gtk.Entry) if entry.get_placeholder_text() == 'Row description')
+        description.set_text('Development')
+        next(button for button in widgets(Gtk.Button) if button.get_label() == 'Add row').clicked()
+        row_choice = next(combo for combo in widgets(Gtk.ComboBoxText)
+                          if combo.get_accessible().get_name() == 'Row for Terminal')
+        row_choice.set_active(1)
+        sort = next(combo for combo in widgets(Gtk.ComboBoxText)
+                    if combo.get_accessible().get_name() == 'Sort favorite apps')
+
+        def tile_names():
+            return [[child.get_child().get_accessible().get_name() for child in grid.get_children()]
+                    for grid in app.cards['favorites'].body.get_children() if isinstance(grid, Gtk.FlowBox)]
+
+        self.assertEqual(tile_names(), [['Terminal'], ['Browser', 'Editor']])
+        sort.set_active_id('usage')
+        self.assertEqual(tile_names(), [['Terminal'], ['Editor', 'Browser']])
+        sort.set_active_id('alphabetical')
+        self.assertEqual(tile_names(), [['Terminal'], ['Browser', 'Editor']])
+        sort.set_active_id('manual')
+        app.save()
+        self.assertTrue(app.move_favorite(editor, 'Development', terminal))
+        self.pump()
+        self.assertEqual(tile_names(), [['Editor', 'Terminal'], ['Browser']])
+        app.reload()
+        self.pump()
+        self.assertEqual(tile_names(), [['Editor', 'Terminal'], ['Browser']])
+        self.assertEqual(app.profile['favorite_apps'], [terminal, chrome, editor])
+
+    def test_recent_apps_rail_can_be_hidden_and_restored(self):
+        app, Gtk = self.app, self.native.Gtk
+        previous = app.canvas_size
+        app.open_settings('Cards')
+        def descendants(widget):
+            yield widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from descendants(child)
+        rail_toggle = next(widget for widget in descendants(app.drawer)
+                           if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'Show Recent Apps rail')
+        rail_toggle.set_active(False)
+        self.pump()
+        self.assertFalse(app.rail.get_visible())
+        self.assertGreater(app.canvas_size[0], previous[0])
+        app.cancel()
+        self.pump()
+        self.assertTrue(app.rail.get_visible())
+        self.assertEqual(app.canvas_size, previous)
 
     def test_header_labels_and_status_leave_health_bar_full_width(self):
         app = self.app

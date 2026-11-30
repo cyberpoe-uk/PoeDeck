@@ -51,6 +51,27 @@ class Installation(unittest.TestCase):
                     self.assertEqual((self.root / asset).read_bytes(),
                                      (poedeck.SOURCE / 'assets' / asset).read_bytes())
 
+    def test_first_install_seeds_portable_daily_layout_once(self):
+        self.args.no_integrate = True
+        self.install()
+        path = self.root / 'dashboard.json'
+        data = json.loads(path.read_text())
+        daily = data['profiles'][data['active_profile']]
+        self.assertEqual(set(daily['visible']), daily['starter_layout'].keys())
+        self.assertEqual(daily['layouts'], {})
+        self.assertEqual(daily['appearance']['font_family'], 'JetBrains Mono')
+        self.assertEqual(daily['appearance']['opacity'], .7)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        daily['appearance']['opacity'] = .85
+        daily['layouts']['TEST-1:1920x1080@1'] = daily['starter_layout']
+        path.write_text(json.dumps(data))
+        customized = path.read_bytes()
+        self.install()
+        self.assertEqual(path.read_bytes(), customized)
+        path.unlink()
+        self.install()
+        self.assertFalse(path.exists())
+
     def test_install_upgrade_uninstall_preserves_user_data(self):
         self.install()
         cfg = json.loads((self.root / 'settings.json').read_text())

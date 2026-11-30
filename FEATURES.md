@@ -52,12 +52,22 @@ Spotify's Development Mode requires the app owner's Premium account and
 limits who can use the app. PoeDeck stores authorization locally with
 user-only access. Use **Disconnect Spotify** to remove the local authorization.
 
+Add **Favorite Apps** under **Edit → Add / hide cards**. In the card, use
+**Manage** to select apps, create named rows, and choose a sort order for the
+current layout. Sort by order added, alphabetically, by local focus frequency,
+or manually. In Manual mode, drag tiles onto other tiles to reorder or onto row
+headings to move them. Each row wraps as needed. Resize the
+card to fit more tiles at the same icon size. **All apps** opens Rofi's app
+search, or Walker when Rofi is unavailable. Hide the separate **Recent Apps**
+rail from **Add / hide cards** to give the card canvas more space.
+
 ## Edit
 
 The header puts the PoeDeck logo on the left, date and time in the middle,
 and controls on the right. Kernel, uptime, package counts, and updates share
 the **System** card with the hostname and hardware details. New installations
-open on the Daily card arrangement, which reflows on narrower displays. On Wayland,
+start with the bundled Daily card arrangement, which reflows on narrower displays.
+Reload and updates preserve saved layouts and appearance. On Wayland,
 PoeDeck uses monitor bounds, so an always-visible launcher cannot shrink it.
 
 Buttons and calendar highlights use two palette colors by default. Matugen
@@ -299,9 +309,9 @@ installed. The normal dashboard continues to run as your user.
 
 Card titles are centred and emphasized. Use a card’s ⋯ menu to choose its background colour inside the dashboard; Selecting a colour previews it immediately; Save keeps it and Use theme default resets it. Save keeps changes and Cancel restores the previous appearance.
 
-Open **PoeDeck Settings** from your app launcher or **Edit → Dashboard size & appearance** for width, height, content size and opacity. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per profile. Use **Card edge spacing** to set separate left, right, and bottom margins for the cards and Recent Apps rail. Use **Fit cards to screen** to extend an existing saved layout into newly available space.
+Open **PoeDeck Settings** from your app launcher or **Edit → Appearance** for width, height and content size. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per profile. Use **Card edge spacing** to set separate left, right, and bottom margins for the cards and Recent Apps rail. Use **Fit cards to screen** to extend an existing saved layout into newly available space.
 
-Use **Edit → Card background colours** to select All cards or a specific card. Applying a colour to All cards replaces every individual override, including hidden cards. Later individual edits affect only that card. Opening the editor does not change colours, and Cancel restores the previous settings.
+Use **Edit → Colours & transparency** to adjust background opacity and choose a colour for one card or all cards. Applying a colour to All cards replaces every individual override, including hidden cards. Later individual edits affect only that card. Opening the editor does not change colours, and Cancel restores the previous settings.
 
 
 ## APT development preview

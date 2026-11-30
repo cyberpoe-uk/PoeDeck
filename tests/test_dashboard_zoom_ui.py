@@ -92,6 +92,26 @@ class ProfileZoom(unittest.TestCase):
         self.assertEqual(app.profile['appearance'].get('dashboard_width',100),100)
         self.assertEqual(app.profile['appearance']['scale'],1)
 
+    def test_colours_and_transparency_share_one_edit_preview(self):
+        app, Gtk = self.app, self.native.Gtk
+        initial = app.profile['appearance']['opacity']
+        app.open_settings('Colours & transparency')
+
+        def descendants(widget):
+            yield widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from descendants(child)
+
+        controls = list(descendants(app.drawer))
+        self.assertTrue(any(isinstance(widget, Gtk.ColorChooserWidget) for widget in controls))
+        opacity = next(widget for widget in controls if isinstance(widget, Gtk.SpinButton)
+                       and widget.get_accessible().get_name() == 'Background opacity')
+        opacity.set_value(.45)
+        self.assertEqual(app.profile['appearance']['opacity'], .45)
+        app.cancel()
+        self.assertEqual(app.profile['appearance']['opacity'], initial)
+
     def test_colour_picker_saves_without_an_extra_preview_click(self):
         app=self.app
         app.card_menu(app.cards['processes'])
@@ -112,7 +132,7 @@ class ProfileZoom(unittest.TestCase):
         self.assertAlmostEqual(background.green,120/255,places=2)
         self.assertAlmostEqual(background.blue,0,places=2)
         # Opening or changing targets must not replace saved individual colours.
-        app.edit_menu();app.edit_actions['Card background colours'].clicked();self.pump()
+        app.edit_menu();app.edit_actions['Colours & transparency'].clicked();self.pump()
         self.assertEqual(app.profile['card_colors'],{'processes':'#ff7800'})
         target=find(app.drawer,self.native.Gtk.ComboBoxText)
         target.set_active_id('power');self.pump()
@@ -121,12 +141,12 @@ class ProfileZoom(unittest.TestCase):
         app.save();self.pump()
         self.assertEqual(app.profile['card_colors'],{'processes':'#ff7800','power':'#9141ac'})
         before=deepcopy(app.profile['card_colors'])
-        app.open_settings('Card colours')
+        app.open_settings('Colours & transparency')
         find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(orange)
         self.assertEqual(app.profile['card_colors'],{key:'#ff7800' for key in self.native.CARDS})
         app.cancel();self.pump()
         self.assertEqual(app.profile['card_colors'],before)
-        app.open_settings('Card colours')
+        app.open_settings('Colours & transparency')
         find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(orange)
         app.save();self.pump()
         self.assertEqual(self.native.Settings(app.root).profile['card_colors'],{key:'#ff7800' for key in self.native.CARDS})

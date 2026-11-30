@@ -143,9 +143,9 @@ def remember(identifiers):
         return updated
 
 
-def recent(apps):
+def recent(apps, windows=None):
     # Hyprland reports the most recently focused client with focusHistoryID 0.
-    windows = sorted(clients(), key=lambda window: window.get('focusHistoryID', 100000))
+    windows = sorted(clients() if windows is None else windows, key=lambda window: window.get('focusHistoryID', 100000))
     identifiers = []
     for window in windows:
         app = match_app(apps, window.get('initialClass', ''), window.get('class', ''))
@@ -159,10 +159,10 @@ def recent(apps):
             for item in ordered if item in apps]
 
 
-def app_lists(apps):
+def app_lists(apps, windows=None):
     pins = [item for item in pinned() if item in apps]
     return {'pinned': [{key: apps[item][key] for key in ('id', 'name', 'icon')} for item in pins],
-            'recent': [item for item in recent(apps) if item['id'] not in pins][:12]}
+            'recent': [item for item in recent(apps, windows) if item['id'] not in pins][:12]}
 
 
 def hypr_eval(code):
@@ -303,16 +303,49 @@ def ui_paused(root):
     except OSError:
         return False
 
+def record_focus_usage(identifier):
+    """Count focus switches by desktop ID and keep the counts local."""
+    path = STATE.with_name('app-usage.json')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix('.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        stored = read_json(path, {})
+        counts = {key: value for key, value in stored.items()
+                  if SAFE_ID.fullmatch(key) and type(value) is int and value > 0} if isinstance(stored, dict) else {}
+        if identifier:
+            counts[identifier] = counts.get(identifier, 0) + 1
+            fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.app-usage-')
+            try:
+                with os.fdopen(fd, 'w') as stream:
+                    json.dump(counts, stream)
+                os.replace(temporary, path)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+        return counts
+
+
 def listen():
     previous, indexed = None, 0
-    apps = {}
+    apps, catalog = {}, []
+    focused = None
+    usage = record_focus_usage(None)
     def emit():
-        nonlocal previous, indexed, apps
+        nonlocal previous, indexed, apps, catalog, focused, usage
         if ui_paused(ROOT):
             return
         if time.monotonic() - indexed > 30 or not apps:
             apps, indexed = applications(), time.monotonic()
-        data = json.dumps(app_lists(apps))
+            catalog = [{key: app[key] for key in ('id', 'name', 'icon')}
+                       for app in sorted(apps.values(), key=lambda item: item['name'].casefold())]
+        windows = clients()
+        active = next((window for window in windows if window.get('focusHistoryID') == 0), {})
+        app = match_app(apps, active.get('initialClass', ''), active.get('class', ''))
+        identifier = app['id'] if app else None
+        if identifier != focused:
+            focused = identifier
+            if focused:
+                usage = record_focus_usage(focused)
+        data = json.dumps({**app_lists(apps, windows), 'catalog': catalog, 'usage': usage})
         if data != previous:
             print(data, flush=True)
             previous = data
@@ -343,13 +376,21 @@ def listen():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('listen', 'recent', 'launch', 'pin', 'media', 'calendar'))
+    parser.add_argument('action', choices=('listen', 'recent', 'launch', 'pin', 'media', 'calendar', 'launcher'))
     parser.add_argument('identifier', nargs='?')
     parser.add_argument('--root', type=Path, default=ROOT)
     args = parser.parse_args()
     if args.action == 'listen':
         listen()
         return
+    if args.action == 'launcher':
+        launcher = shutil.which('rofi')
+        if launcher:
+            os.execv(launcher, [launcher, '-show', 'drun'])
+        launcher = shutil.which('walker')
+        if launcher:
+            os.execv(launcher, [launcher])
+        raise RuntimeError('Install Rofi or Walker to open the application launcher.')
     apps = applications()
     if args.action == 'recent':
         print(json.dumps(recent(apps)))
