@@ -30,6 +30,9 @@ class Installation(unittest.TestCase):
         self.hypr.write_text('-- keep my compositor config\n')
         self.monitor = patch.object(poedeck, 'monitor_info', return_value={'name': 'TEST-1', 'width': 1920, 'height': 1080, 'scale': 1})
         self.monitor.start()
+        icons = patch.object(poedeck, 'ensure_kora_icons')
+        self.ensure_icons = icons.start()
+        self.addCleanup(icons.stop)
         self.args = argparse.Namespace(skip_deps=True, dry_run=False, no_integrate=False,
                                        hyprland_config=None, name=None, non_interactive=True,
                                        no_start=True)
@@ -41,6 +44,17 @@ class Installation(unittest.TestCase):
 
     def install(self):
         poedeck.install(self.args, self.root)
+
+    def test_install_and_reload_check_for_kora_icons(self):
+        self.install()
+        self.ensure_icons.assert_called_once()
+        self.ensure_icons.reset_mock()
+        with patch.object(poedeck, 'native_control') as native, \
+             patch.object(poedeck.subprocess, 'Popen'), patch.object(poedeck, 'restore_ml4w_palette'), \
+             patch.object(sys, 'argv', ['poedeck', '--root', str(self.root), 'reload']):
+            self.assertEqual(poedeck.main(), 0)
+        self.ensure_icons.assert_called_once()
+        native.assert_called_once_with(self.root, 'reload')
 
     def test_ml4w_palette_restores_a_replaced_file_and_preserves_preferences(self):
         config = self.root.parent

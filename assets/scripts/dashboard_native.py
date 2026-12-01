@@ -7,6 +7,7 @@ from copy import deepcopy
 import ctypes
 import datetime
 import fcntl
+from functools import lru_cache
 import json
 import math
 import os
@@ -194,6 +195,17 @@ class Artwork(Gtk.DrawingArea):
         return False
 
 
+@lru_cache(maxsize=1)
+def kora_icon_theme():
+    paths = Gtk.IconTheme.get_default().get_search_path()
+    if not any((Path(path) / 'kora/index.theme').is_file() for path in paths):
+        return None
+    theme = Gtk.IconTheme()
+    theme.set_search_path(paths)
+    theme.set_custom_theme('kora')
+    return theme
+
+
 def application_icon(icon, size):
     fallback = 'application-x-executable'
     icon = icon or fallback
@@ -204,9 +216,17 @@ def application_icon(icon, size):
         except GLib.Error:
             image.set_from_icon_name(fallback, Gtk.IconSize.DND)
     else:
-        if not Gtk.IconTheme.get_default().has_icon(icon):
-            icon = fallback
-        image.set_from_icon_name(icon, Gtk.IconSize.DND)
+        kora = kora_icon_theme()
+        match = kora.lookup_icon(icon, size, Gtk.IconLookupFlags.FORCE_SIZE) if kora is not None else None
+        if match is not None:
+            try:
+                image.set_from_pixbuf(match.load_icon())
+            except GLib.Error:
+                pass
+        if image.get_storage_type() == Gtk.ImageType.EMPTY:
+            if not Gtk.IconTheme.get_default().has_icon(icon):
+                icon = fallback
+            image.set_from_icon_name(icon, Gtk.IconSize.DND)
     image.set_pixel_size(size)
     return image
 
@@ -4326,6 +4346,8 @@ class Dashboard:
         if self.closing: return False
         if self.transaction:
             self.message('Finish your current edits before reloading settings'); return False
+        kora_icon_theme.cache_clear()
+        self.rail_signature = None
         self.settings=Settings(self.root); self.populate_profiles(); self.apply_appearance(); self.build_cards()
         self.engine.configure(self.data)
         return self.sync_dashboard_visibility()

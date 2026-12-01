@@ -40,6 +40,42 @@ def refresh(root):
     subprocess.Popen([str(root / 'scripts/start.sh')], start_new_session=True)
 
 
+def ensure_kora_icons():
+    data_home = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    icon_dir = data_home / 'icons'
+    system_dirs = (os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share').split(':')
+    search_paths = [icon_dir, Path.home() / '.icons', *(Path(path) / 'icons' for path in system_dirs if path)]
+    if any((path / 'kora/index.theme').is_file() for path in search_paths):
+        return
+
+    target = icon_dir / 'kora'
+    try:
+        icon_dir.mkdir(parents=True, exist_ok=True)
+        if target.exists() or target.is_symlink():
+            raise OSError(f'{target} exists without a valid icon theme')
+        with tempfile.TemporaryDirectory(prefix='.poedeck-kora-', dir=icon_dir) as staging:
+            source = Path(staging) / 'source'
+            git_options = {'env': {**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
+                           'capture_output': True, 'text': True}
+            run(['git', 'clone', '--quiet', '--depth', '1', '--branch', 'v2.0.6',
+                 'https://github.com/bikass/kora.git', source], timeout=45, **git_options)
+            revision = run(['git', '-C', source, 'rev-parse', 'HEAD'], timeout=5, **git_options).stdout.strip()
+            if revision != '58ed0dd8bfda26fbff0b424c46c9bd2c43fa1527':
+                raise ValueError('The Kora release did not match the expected commit')
+            theme = source / 'kora'
+            if not (theme / 'index.theme').is_file():
+                raise ValueError('The Kora release did not contain an icon theme')
+            try:
+                theme.rename(target)
+            except OSError:
+                if not (target / 'index.theme').is_file():
+                    raise
+        print('Kora icons are available for PoeDeck.')
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f'WARNING: Could not install Kora icons. PoeDeck can use the desktop icon theme. {exc}',
+              file=sys.stderr)
+
+
 def restore_ml4w_palette(root, *, activate=True):
     script = root / 'scripts/ml4w-palette.py'
     if not script.is_file():
@@ -386,6 +422,7 @@ def install(args, root):
         atomic(matugen, clean_theme.rstrip() + '\n\n' + block)
         manifest['matugen_config'] = str(matugen)
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
+    ensure_kora_icons()
     if palette_enabled:
         restore_ml4w_palette(root, activate=not args.no_start or args.no_integrate)
     atomic(config_home / 'poedeploy/dashboard', 'poedeck\n', 0o600)
@@ -478,6 +515,7 @@ def main():
             subprocess.Popen([sys.executable, str(calendar), '--check-offline-cache'],
                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if args.action == 'reload':
+            ensure_kora_icons()
             manifest_path = root / 'install.json'
             if manifest_path.is_file():
                 manifest = json.loads(manifest_path.read_text())

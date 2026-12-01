@@ -66,6 +66,11 @@ PoeDeck uses Pacman on Arch and APT on Debian, Kali, and Ubuntu. See the
 The APT installer uses your enabled repositories and checks its package
 transaction before applying it.
 
+PoeDeck checks for the [Kora icon theme](https://github.com/bikass/kora) during
+install and reload. If needed, it installs Kora under your user icon directory.
+The dashboard uses it for app icons and falls back to your desktop theme when an
+icon is missing.
+
 Automatic startup integration requires Hyprland 0.55+ and a user-owned Lua
 configuration at `~/.config/hypr/hyprland.lua`. Use `--hyprland-config PATH` to
 select another Lua configuration. ML4W is optional. PoeDeck can integrate with
