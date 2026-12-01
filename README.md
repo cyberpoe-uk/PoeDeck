@@ -4,12 +4,12 @@
   <img src="assets/dashboard-logo.png" alt="PoeDeck" width="480">
 </p>
 
-PoeDeck is a native Linux desktop dashboard for Hyprland. Organize your cards
-into decks for day-to-day work, development, or your homelab, and save a layout
-for each setup.
+PoeDeck is a native GTK dashboard for Hyprland. Create decks for day-to-day
+work, development, or homelab monitoring, with separate card layouts and app
+shortcuts.
 
-[Start](#start-poedeck) · [Dashboard](#dashboard) · [Compatibility](#distribution-compatibility) ·
-[Updates](#update-poedeck) · [Feature guide](FEATURES.md)
+[Install](#start-poedeck) · [Dashboard](#dashboard) · [Apps rail](#apps-rail) ·
+[Compatibility](#distribution-compatibility) · [Updates](#update-poedeck)
 
 ## Start PoeDeck
 
@@ -44,20 +44,42 @@ For the same stable code as the website installer, check out a
 
 [![Live PoeDeck dashboard on Arch Linux showing system metrics, snapshots, media and calendar](assets/screenshots/dashboard.png)](assets/screenshots/dashboard.png)
 
-- **Decks and layouts** — Start with Day-to-day, Dev, or Homelab. Add, duplicate,
-  rename, and remove decks, and choose which cards appear in each layout.
-- **System and homelab** — View performance, health, connected shares, Git
-  projects, containers, and Timeshift snapshots.
-- **Desktop tools** — Control playback from the waveform, check Thunderbird
-  calendar events, or search packages for your distribution.
-- **Appearance** — Customize fonts, date and time, card colours, and edge spacing.
+- **Decks and layouts** — Start with Day-to-day, Dev, or Homelab. Add, rename, or
+  remove decks and save different card layouts within them.
+- **System tools** — Track CPU, memory, networking, and system health. Open a
+  process for details or terminate it with confirmation. Check updates and search
+  packages through APT, Pacman, or yay as available.
+- **Homelab and recovery** — Monitor configured shares and containers, open Git
+  projects, and manage Timeshift snapshots on supported setups.
+- **Daily tools** — Seek directly on the player waveform, view Thunderbird events,
+  and keep favourite apps in a card or the Apps rail.
+- **Appearance** — Set card colours, transparency, corner radius, fonts, spacing,
+  and clock layout. The PoeDeck card shows the installed version and source and
+  lets supported ML4W setups choose a classic or two-colour wallpaper palette.
 
 <p align="center">
-  <img src="assets/screenshots/edit-menu.png" alt="PoeDeck Edit menu with Cards, Appearance, and Decks and layouts sections" width="774">
+  <img src="assets/screenshots/edit-menu.png" alt="PoeDeck Edit menu grouped by Cards, Appearance, and Decks and layouts" width="774">
 </p>
 
-The screenshots are live captures from Arch Linux with Hyprland. Local network
-and location details are redacted.
+## Apps rail
+
+Switch between **Recent** and **Favourites** in **Edit → App rail**. Right-click
+the rail to open its settings, add installed apps to Favourites, or clear closed
+apps from Recent. Drag a favourite onto another to swap them, or drop it outside
+the rail to remove it.
+
+Place the rail on the left, right, or bottom. Each position remembers its own
+dimensions and icon size. Choose icons-only or labels, alignment, animation, and
+opacity. **Show rail on all workspaces** lets the rail reserve space outside the
+dashboard so tiled windows keep their Hyprland gaps. It can stay available
+when the dashboard is switched off through QuickLauncher.
+
+<p align="center">
+  <img src="assets/screenshots/app-rail-settings.png" alt="PoeDeck App rail settings for visibility, placement, sizing, and icon appearance" width="656">
+</p>
+
+Screenshots were captured on Arch Linux with Hyprland. Private details in the
+dashboard overview are redacted.
 
 ## Distribution compatibility
 
@@ -90,9 +112,13 @@ poedeck update
 poedeck doctor
 ```
 
-Updates use stable tags and preserve your saved layouts and settings. The
-dashboard updater refreshes its files. Run the installer when a release needs
-new system packages.
+**Update** in the dashboard and `poedeck update` fetch the latest stable tag
+and preserve your decks, layouts, and settings. Run `poedeck reload` to
+refresh the installed dashboard locally and rerun its integration checks.
+Run the installer when a release needs new system packages.
+
+See the [feature guide](FEATURES.md) for card controls, setup details, and
+supported integrations.
 
 ## Development
 
