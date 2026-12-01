@@ -1,0 +1,460 @@
+diff --git a/dotfiles/.config/hypr/conf/windows/default.lua b/dotfiles/.config/hypr/conf/windows/default.lua
+index e0b2b82..696667f 100644
+--- a/dotfiles/.config/hypr/conf/windows/default.lua
++++ b/dotfiles/.config/hypr/conf/windows/default.lua
+@@ -1,10 +1,14 @@
++local gradient_file = os.getenv("HOME") .. "/.cache/ml4w/hyprland-dotfiles/wallpaper-gradient.lua"
++local ok, gradient = pcall(dofile, gradient_file)
++local active_colors = (ok and gradient) or {primary, on_primary}
++
+ hl.config({
+     general = {
+         gaps_in  = 10,
+         gaps_out = 16,
+         border_size = 2,
+         col = {
+-            active_border   = { colors = {primary, on_primary}, angle = 90 },
++            active_border   = { colors = active_colors, angle = 90 },
+             inactive_border = on_primary,
+         },
+         resize_on_border = true,
+diff --git a/dotfiles/.config/hypr/conf/windows/glass.lua b/dotfiles/.config/hypr/conf/windows/glass.lua
+index 7188792..f2a3341 100644
+--- a/dotfiles/.config/hypr/conf/windows/glass.lua
++++ b/dotfiles/.config/hypr/conf/windows/glass.lua
+@@ -1,10 +1,14 @@
++local gradient_file = os.getenv("HOME") .. "/.cache/ml4w/hyprland-dotfiles/wallpaper-gradient.lua"
++local ok, gradient = pcall(dofile, gradient_file)
++local active_colors = (ok and gradient) or {primary, on_primary}
++
+ hl.config({
+     general = {
+         gaps_in  = 10,
+         gaps_out = 16,
+         border_size = 1,
+         col = {
+-            active_border   = { colors = {primary, on_primary}, angle = 90 },
++            active_border   = { colors = active_colors, angle = 90 },
+             inactive_border = on_primary,
+         },
+         resize_on_border = true,
+diff --git a/dotfiles/.config/ml4w/listeners/gtk-theme-switcher.sh b/dotfiles/.config/ml4w/listeners/gtk-theme-switcher.sh
+index 0328495..3556081 100755
+--- a/dotfiles/.config/ml4w/listeners/gtk-theme-switcher.sh
++++ b/dotfiles/.config/ml4w/listeners/gtk-theme-switcher.sh
+@@ -28,14 +28,8 @@ apply_theme() {
+         return 1
+     fi
+ 
+-    # Determine matugen binary path
+-    if [ -f $HOME/.cargo/bin/matugen ]; then
+-        MATUGEN_BIN="$HOME/.cargo/bin/matugen"
+-    elif [ -f $HOME/.local/bin/matugen ]; then
+-        MATUGEN_BIN="$HOME/.local/bin/matugen"
+-    else
+-        MATUGEN_BIN="matugen"
+-    fi
++    local wallpaper
++    wallpaper=$(cat "$HOME/.cache/ml4w/hyprland-dotfiles/current_wallpaper") || return 1
+ 
+     # Extract the value of gtk-application-prefer-dark-theme
+     # We use grep to find the line and awk to get the value after the '='
+@@ -48,7 +42,7 @@ apply_theme() {
+ 
+     if [[ "$THEME_PREF" == "1" || "$THEME_PREF" == "true" ]]; then
+         echo "Detected dark theme preference (gtk-application-prefer-dark-theme=1/true). Applying dark matugen theme..."
+-        $MATUGEN_BIN image $(cat ~/.cache/ml4w/hyprland-dotfiles/current_wallpaper) --source-color-index 0 -m "dark"
++        "$HOME/.config/ml4w/scripts/ml4w-wallpaper-theme" "$wallpaper" "dark" || return 1
+ 
+         # Update Quickshell theme
+         qs ipc call theme-manager reload
+@@ -67,7 +61,7 @@ apply_theme() {
+         swaync-client -rs
+     elif [[ "$THEME_PREF" == "0" || "$THEME_PREF" == "false" ]]; then
+         echo "Detected light theme preference (gtk-application-prefer-dark-theme=0/false). Applying light matugen theme..."
+-        $MATUGEN_BIN image $(cat ~/.cache/ml4w/hyprland-dotfiles/current_wallpaper) --source-color-index 0 -m "light"
++        "$HOME/.config/ml4w/scripts/ml4w-wallpaper-theme" "$wallpaper" "light" || return 1
+ 
+         # Update Quickshell theme
+         qs ipc call theme-manager reload
+diff --git a/dotfiles/.config/ml4w/scripts/ml4w-wallpaper b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper
+index bff8bb6..b5d0b43 100755
+--- a/dotfiles/.config/ml4w/scripts/ml4w-wallpaper
++++ b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper
+@@ -4,6 +4,7 @@
+ # Variables
+ # ============================================================
+ IMAGE_PATH=""
++PALETTE_STYLE=""
+ EFFECT=""
+ NOTIFICATIONS=false
+ SKIP_WALLPAPER=false
+@@ -54,6 +55,7 @@ show_help() {
+     echo "  --monitor              Specify which input to apply wallpaper change (default applies to all outputs)"
+     echo "  --crop-gravity         Specify where to anchor wallpaper image in case cropping is needed (values from 'awww img --crop-gravity; default is center)"
+     echo "  --transition TYPE      Override the transition effect setting for this call (values from 'awww img --transition-type', e.g. none)"
++    echo "  --palette-style STYLE      Apply classic or faithful colors to the current wallpaper."
+     echo "  --help                 Show this help message and exit."
+ }
+ 
+@@ -119,12 +121,17 @@ run_matugen() {
+             ;;
+     esac
+ 
+-    local bin="matugen"
+-    [ -f "$HOME/.cargo/bin/matugen" ] && bin="$HOME/.cargo/bin/matugen"
+-    [ -f "$HOME/.local/bin/matugen" ] && bin="$HOME/.local/bin/matugen"
+-
+     info "Running matugen in $mode mode"
+-    "$bin" image "$IMAGE_PATH" --source-color-index 0 -m "$mode"
++    "$HOME/.config/ml4w/scripts/ml4w-wallpaper-theme" "$IMAGE_PATH" "$mode" "$PALETTE_STYLE" || return
++    if [[ -n "$PALETTE_STYLE" ]]; then
++        local setting="$HOME/.config/ml4w/settings/wallpaper-palette-style"
++        local temporary
++        temporary=$(mktemp "${setting}.XXXXXX") || return
++        if ! { printf '%s\n' "$PALETTE_STYLE" > "$temporary" && mv -fT -- "$temporary" "$setting"; }; then
++            rm -f -- "$temporary"
++            return 1
++        fi
++    fi
+     info "Matugen updated"
+ }
+ 
+@@ -182,6 +189,11 @@ generate_image_variants() {
+ 
+ while [[ $# -gt 0 ]]; do
+     case "$1" in
++        --palette-style)
++            case "${2:-}" in
++                classic|faithful) PALETTE_STYLE="$2"; shift 2 ;;
++                *) error "Palette style must be classic or faithful"; exit 1 ;;
++            esac ;;
+         --skip|--skip-wallpaper)
+             SKIP_WALLPAPER=true; shift ;;
+         --skip-theming)
+@@ -229,6 +241,10 @@ done
+ # ============================================================
+ # Validation
+ # ============================================================
++if [[ -z "$IMAGE_PATH" && -n "$PALETTE_STYLE" ]]; then
++    IMAGE_PATH=$(cat "$CACHE_FILE" 2>/dev/null)
++    SKIP_WALLPAPER=true
++fi
+ if [[ -z "$IMAGE_PATH" ]]; then
+     info "Using default wallpaper -> $DEFAULT_WALLPAPER"
+     IMAGE_PATH="$DEFAULT_WALLPAPER"
+@@ -241,9 +257,11 @@ fi
+ # ============================================================
+ # Main
+ # ============================================================
+-apply_effect
+-wait_for_awww
+-set_wallpaper
++if [[ "$SKIP_WALLPAPER" != true ]]; then
++    apply_effect
++    wait_for_awww
++fi
++set_wallpaper || exit 1
+ if "$SKIP_THEMING"; then
+     info "Updating theming skipped"
+ else
+@@ -252,7 +270,7 @@ else
+     echo "$IMAGE_PATH" > "$CACHE_FILE"
+     info "Cache updated: $IMAGE_PATH"
+ 
+-    run_matugen
++    run_matugen || exit 1
+     reload_waybar
+     reload_quickshell
+     reload_pywalfox
+diff --git a/dotfiles/.config/ml4w/scripts/ml4w-wallpaper-colors.py b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper-colors.py
+new file mode 100644
+index 0000000..ab4e382
+--- /dev/null
++++ b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper-colors.py
+@@ -0,0 +1,78 @@
++"""Choose supported wallpaper accents from Matugen's candidates and image samples."""
++import colorsys
++import re
++import subprocess
++import sys
++
++
++def color_properties(rgb):
++    red, green, blue = (value / 255 for value in rgb)
++    hue, lightness, _ = colorsys.rgb_to_hls(red, green, blue)
++    return hue, lightness, max(red, green, blue) - min(red, green, blue)
++
++
++def hue_distance(first, second):
++    distance = abs(first - second)
++    return min(distance, 1 - distance)
++
++
++def choose_colors(image, candidates, preferred):
++    """Keep a strong dominant accent. Promote a stronger hue when the default is muted."""
++    data = subprocess.check_output(
++        ['magick', image, '-auto-orient', '-thumbnail', '96x96!',
++         '-colorspace', 'sRGB', '-depth', '8', 'rgb:-'], timeout=8)
++    pixels = [color_properties(pixel) for pixel in zip(data[::3], data[1::3], data[2::3])]
++    if not pixels or not candidates:
++        return 0, []
++
++    properties = [color_properties(bytes.fromhex(color[1:])) for color in candidates]
++    strength = [
++        sum(chroma for hue, _, chroma in pixels if chroma >= .18 and hue_distance(target, hue) < .055)
++        / len(pixels)
++        for target, _, _ in properties
++    ]
++    index = preferred if preferred is not None and preferred < len(candidates) else 0
++    promoted = False
++    if preferred is None and properties[0][2] < .18:
++        alternatives = [i for i, (_, _, chroma) in enumerate(properties) if chroma >= .22
++                        and strength[i] >= max(.004, 1.25 * strength[0])]
++        if alternatives:
++            index = max(alternatives, key=strength.__getitem__)
++            promoted = True
++
++    hue, _, chroma = properties[index]
++    if chroma < .18 or strength[index] < .004:
++        return index, []
++
++    primary = candidates[index]
++    # A soft dominant hue can support a more vivid accent after promotion.
++    if promoted and properties[0][2] >= .10 and strength[0] >= .009:
++        return index, [primary, candidates[0]]
++
++    highlights = [(lightness, chroma) for _, lightness, chroma in pixels
++                  if lightness >= .72 and chroma <= .20]
++    if len(highlights) >= .06 * len(pixels):
++        return index, [primary, '#f0f5ff']
++
++    secondary = [i for i, (other_hue, _, saturation) in enumerate(properties)
++                 if i != index and saturation >= .22 and strength[i] >= .005
++                 and hue_distance(hue, other_hue) >= .055]
++    if secondary:
++        supporting = max(secondary, key=lambda i: strength[i] * hue_distance(hue, properties[i][0]))
++        return index, [primary, candidates[supporting]]
++    if promoted:
++        return index, [primary, '#f0f2f5']
++    return index, []
++
++
++if __name__ == '__main__':
++    candidates = [line for line in sys.stdin.read().splitlines()
++                  if re.fullmatch(r'#[0-9a-fA-F]{6}', line)]
++    preferred = int(sys.argv[2]) if sys.argv[2].isdigit() else None
++    if not candidates:
++        sys.exit(1)
++    try:
++        index, gradient = choose_colors(sys.argv[1], candidates, preferred)
++    except (OSError, subprocess.SubprocessError):
++        sys.exit(1)
++    print(index, *gradient)
+diff --git a/dotfiles/.config/ml4w/scripts/ml4w-wallpaper-theme b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper-theme
+new file mode 100755
+index 0000000..dbb5e7b
+--- /dev/null
++++ b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper-theme
+@@ -0,0 +1,73 @@
++#!/usr/bin/env bash
++# Render Matugen's palette, with optional source and gradient overrides.
++set -euo pipefail
++style_file="$HOME/.config/ml4w/settings/wallpaper-palette-style"
++settings="$HOME/.config/ml4w/settings/wallpaper-palettes.json"
++style=classic
++if [[ -r "$style_file" ]] && read -r saved < "$style_file" && [[ "$saved" == faithful ]]; then
++    style=faithful
++fi
++if [[ "$1" == --style ]]; then
++    printf '%s\n' "$style"
++    exit
++fi
++image=$1
++mode=$2
++style=${3:-$style}
++cache="$HOME/.cache/ml4w/hyprland-dotfiles"
++colors="$HOME/.config/ml4w/colors/colors.json"
++
++bin=matugen
++[[ ! -x "$HOME/.cargo/bin/matugen" ]] || bin="$HOME/.cargo/bin/matugen"
++[[ ! -x "$HOME/.local/bin/matugen" ]] || bin="$HOME/.local/bin/matugen"
++index=auto
++start=
++end=
++if [[ "$style" == faithful && -f "$settings" ]]; then
++    if selection=$(jq -er --arg name "${image##*/}" '
++        .[$name] // {} |
++        ([.source_index | select(type == "number" and . >= 0 and . <= 4 and floor == .)][0] // "auto") as $index |
++        def valid_color: type == "string" and test("^#[0-9a-fA-F]{6}$");
++        if (.gradient | type) == "array" and (.gradient | length) == 2 and all(.gradient[]; valid_color)
++        then [$index, .gradient[]]
++        else [$index]
++        end | join(" ")
++    ' "$settings"); then
++        read -r index start end <<< "$selection"
++    else
++        printf 'Could not read wallpaper palette overrides in %s. Using automatic colors.\n' "$settings" >&2
++    fi
++fi
++
++scheme=scheme-tonal-spot
++if [[ "$style" == faithful ]]; then
++    scheme=scheme-fidelity
++    if sources=$("$bin" image "$image" --dry-run --show-source-colors) &&
++       computed=$(python3 "$HOME/.config/ml4w/scripts/ml4w-wallpaper-colors.py" "$image" "$index" <<< "$sources"); then
++        read -r index automatic_start automatic_end <<< "$computed"
++        if [[ -z "$start" ]]; then
++            start=$automatic_start
++            end=$automatic_end
++        fi
++    fi
++fi
++[[ "$index" != auto ]] || index=0
++
++mkdir -p "$cache"
++border=$(mktemp "$cache/.wallpaper-gradient.XXXXXX")
++temporary=
++trap 'rm -f -- "$border" ${temporary:+"$temporary"}' EXIT
++if [[ -n "$start" && -n "$end" ]]; then
++    printf 'return { "rgb(%s)", "rgb(%s)" }\n' "${start#\#}" "${end#\#}" > "$border"
++else
++    printf 'return nil\n' > "$border"
++fi
++mv -fT -- "$border" "$cache/wallpaper-gradient.lua"
++
++"$bin" image "$image" --source-color-index "$index" -m "$mode" -t "$scheme"
++if [[ -n "$start" && -n "$end" && -f "$colors" ]]; then
++    temporary=$(mktemp "${colors}.XXXXXX")
++    jq --arg start "$start" --arg end "$end" \
++        '.wallpaper_gradient_start = $start | .wallpaper_gradient_end = $end' "$colors" > "$temporary"
++    mv -fT -- "$temporary" "$colors"
++fi
+diff --git a/dotfiles/.config/quickshell/CustomTheme/PanelBackground.qml b/dotfiles/.config/quickshell/CustomTheme/PanelBackground.qml
+index 401de7e..20a3df5 100644
+--- a/dotfiles/.config/quickshell/CustomTheme/PanelBackground.qml
++++ b/dotfiles/.config/quickshell/CustomTheme/PanelBackground.qml
+@@ -13,8 +13,8 @@ Item {
+ 
+     property real radius: 10
+     property real borderWidth: 2
+-    property color colorTop: Theme.primary
+-    property color colorBottom: Theme.on_primary
++    property color colorTop: Theme.wallpaper_gradient_start || Theme.primary
++    property color colorBottom: Theme.wallpaper_gradient_end || Theme.on_primary
+     property color fillColor: Theme.background
+     property real fillOpacity: 1.0
+     property real borderOpacity: Theme.borderOpacity(fillOpacity)
+diff --git a/dotfiles/.config/quickshell/CustomTheme/Theme.qml b/dotfiles/.config/quickshell/CustomTheme/Theme.qml
+index 13b30e4..36904f7 100644
+--- a/dotfiles/.config/quickshell/CustomTheme/Theme.qml
++++ b/dotfiles/.config/quickshell/CustomTheme/Theme.qml
+@@ -14,6 +14,9 @@ QtObject {
+     // with reloadTheme() and stays correct for any hand-written colors.json.
+     readonly property bool isLight: background.hslLightness > 0.5
+ 
++    property string wallpaper_gradient_start: ""
++    property string wallpaper_gradient_end: ""
++
+     // Dynamic color properties
+     property color background: "#0e1514"
+     property color error: "#ffb4ab"
+@@ -79,6 +82,8 @@ QtObject {
+                 if (output !== "") {
+                     try {
+                         var newColors = JSON.parse(output);
++                        root.wallpaper_gradient_start = ""
++                        root.wallpaper_gradient_end = ""
+                         for (var key in newColors) {
+                             if (root.hasOwnProperty(key) && key !== "objectName") {
+                                 root[key] = newColors[key];
+diff --git a/dotfiles/.config/quickshell/SidebarApp/SidebarWindow.qml b/dotfiles/.config/quickshell/SidebarApp/SidebarWindow.qml
+index 51ed005..76d9eab 100644
+--- a/dotfiles/.config/quickshell/SidebarApp/SidebarWindow.qml
++++ b/dotfiles/.config/quickshell/SidebarApp/SidebarWindow.qml
+@@ -1278,6 +1278,68 @@ PanelWindow {
+                             }
+                             Item { implicitWidth: 28 }
+                         }
++
++                        RowLayout {
++                            Layout.fillWidth: true
++                            Text {
++                                text: "Wallpaper Palette"
++                                color: Theme.primary
++                                font.family: Theme.fontFamily
++                                font.pixelSize: 16
++                            }
++                            Item { Layout.fillWidth: true }
++                            Text {
++                                text: paletteChange.running ? "Applying…" : paletteSwitch.statusText ||
++                                      (paletteSwitch.checked ? "Two-color" : "Classic")
++                                color: Theme.primary
++                                font.family: Theme.fontFamily
++                                font.pixelSize: 14
++                                Layout.rightMargin: 8
++                            }
++                            ML4WSwitch {
++                                id: paletteSwitch
++                                property bool ready: false
++                                property string statusText: ""
++                                enabled: ready && !paletteChange.running
++                                Accessible.name: "Two-color wallpaper palette"
++                                ToolTip.visible: hovered
++                                ToolTip.text: "Use two wallpaper colors when they complement each other"
++                                onClicked: {
++                                    statusText = ""
++                                    paletteChange.command = [
++                                        Quickshell.env("HOME") + "/.config/ml4w/scripts/ml4w-wallpaper",
++                                        "--palette-style", checked ? "faithful" : "classic"
++                                    ]
++                                    paletteChange.running = true
++                                }
++
++                                Process {
++                                    id: paletteStatus
++                                    command: [Quickshell.env("HOME") + "/.config/ml4w/scripts/ml4w-wallpaper-theme", "--style"]
++                                    stdout: StdioCollector {
++                                        onStreamFinished: {
++                                            paletteSwitch.checked = this.text.trim() === "faithful"
++                                            paletteSwitch.ready = true
++                                        }
++                                    }
++                                }
++                                Process {
++                                    id: paletteChange
++                                    onExited: function(exitCode) {
++                                        if (exitCode !== 0)
++                                            paletteSwitch.statusText = "Could not apply"
++                                        paletteStatus.running = true
++                                    }
++                                }
++                                Connections {
++                                    target: root
++                                    function onIsOpenChanged() {
++                                        if (root.isOpen) paletteStatus.running = true
++                                    }
++                                }
++                            }
++                            Item { implicitWidth: 28 }
++                        }
+                     }
+                 }
+             }
+diff --git a/dotfiles/.config/quickshell/StatusbarApp/StatusbarWindow.qml b/dotfiles/.config/quickshell/StatusbarApp/StatusbarWindow.qml
+index c4d7cfc..8beb5fb 100644
+--- a/dotfiles/.config/quickshell/StatusbarApp/StatusbarWindow.qml
++++ b/dotfiles/.config/quickshell/StatusbarApp/StatusbarWindow.qml
+@@ -931,10 +931,10 @@ PanelWindow {
+             // back to the dynamic wallpaper theme.
+             colorTop: root.settings.border.colorTop !== ""
+                 ? root.settings.border.colorTop
+-                : Theme.primary
++                : (Theme.wallpaper_gradient_start || Theme.primary)
+             colorBottom: root.settings.border.colorBottom !== ""
+                 ? root.settings.border.colorBottom
+-                : Theme.on_primary
++                : (Theme.wallpaper_gradient_end || Theme.on_primary)
+         }
+ 
+         // ==========================================

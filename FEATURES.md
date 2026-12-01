@@ -76,6 +76,14 @@ PoeDeck also reads explicit color pairs from the ML4W palette when present.
 A theme can set `$wallpaper_gradient_start` and `$wallpaper_gradient_end` in
 `colors.scss` to supply a specific pair.
 
+On compatible ML4W versions, a normal PoeDeck install adds **Wallpaper Palette**
+under **Fastfetch** in the ML4W sidebar. Choose **Classic** or **Two-color**.
+If an ML4W update replaces the integration, run `poedeck reload` to restore it.
+Reload keeps your palette preference, per-wallpaper overrides, and dashboard
+layout. If ML4W's files are incompatible with the bundled patch, PoeDeck reports
+the mismatch before editing them. The installer option `--no-integrate` skips
+this integration.
+
 The **Edit** menu shows a description when you hover over each option. Under
 **Appearance**, choose one installed font for the dashboard. Under **Clock & date**,
 choose the clock style, time and date formats, date position, and a separate font

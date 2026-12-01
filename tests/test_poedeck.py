@@ -41,6 +41,45 @@ class Installation(unittest.TestCase):
     def install(self):
         poedeck.install(self.args, self.root)
 
+    def test_ml4w_palette_restores_a_replaced_file_and_preserves_preferences(self):
+        config = self.root.parent
+        sidebar = config / 'quickshell/SidebarApp/SidebarWindow.qml'
+        wallpaper = config / 'ml4w/scripts/ml4w-wallpaper'
+        style = config / 'ml4w/settings/wallpaper-palette-style'
+        for path, contents in ((sidebar, 'Fastfetch\n'), (wallpaper, 'Matugen\n'), (style, 'faithful\n')):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
+        bundle = self.root / 'templates/ml4w-wallpaper-palette'
+        bundle.mkdir(parents=True)
+        (bundle / 'integration.patch').write_text(
+            'diff --git a/dotfiles/.config/quickshell/SidebarApp/SidebarWindow.qml '
+            'b/dotfiles/.config/quickshell/SidebarApp/SidebarWindow.qml\n'
+            '--- a/dotfiles/.config/quickshell/SidebarApp/SidebarWindow.qml\n'
+            '+++ b/dotfiles/.config/quickshell/SidebarApp/SidebarWindow.qml\n'
+            '@@ -1 +1,2 @@\n Fastfetch\n+Wallpaper Palette\n'
+            'diff --git a/dotfiles/.config/ml4w/scripts/ml4w-wallpaper '
+            'b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper\n'
+            '--- a/dotfiles/.config/ml4w/scripts/ml4w-wallpaper\n'
+            '+++ b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper\n'
+            '@@ -1 +1,2 @@\n Matugen\n+Use palette style\n'
+        )
+        spec = importlib.util.spec_from_file_location('ml4w_palette', REPO / 'assets/scripts/ml4w-palette.py')
+        palette = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(palette)
+        self.assertTrue(palette.restore(self.root, config))
+        self.assertFalse(palette.restore(self.root, config))
+        sidebar.write_text('Fastfetch\n')
+        self.assertTrue(palette.restore(self.root, config))
+        self.assertEqual(sidebar.read_text(), 'Fastfetch\nWallpaper Palette\n')
+        self.assertEqual(style.read_text(), 'faithful\n')
+
+        sidebar.write_text('Different sidebar format\n')
+        wallpaper.write_text('Matugen\n')
+        with self.assertRaises(RuntimeError):
+            palette.restore(self.root, config)
+        self.assertEqual(sidebar.read_text(), 'Different sidebar format\n')
+        self.assertEqual(wallpaper.read_text(), 'Matugen\n')
+
     def test_both_backends_install_the_dashboard_visual_assets(self):
         assets = ('dashboard-logo.png', 'fonts/JetBrainsMono.ttf', 'fonts/OFL.txt')
         self.args.no_integrate = True

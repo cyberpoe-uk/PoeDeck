@@ -40,6 +40,22 @@ def refresh(root):
     subprocess.Popen([str(root / 'scripts/start.sh')], start_new_session=True)
 
 
+def restore_ml4w_palette(root, *, activate=True):
+    script = root / 'scripts/ml4w-palette.py'
+    if not script.is_file():
+        return
+    config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
+    command = [sys.executable, script, '--root', root, '--config', config]
+    if activate and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') and os.environ.get('WAYLAND_DISPLAY'):
+        command.append('--activate')
+    try:
+        result = subprocess.run(command, check=False)
+        if result.returncode:
+            print('WARNING: PoeDeck is available. The ML4W palette needs attention.', file=sys.stderr)
+    except OSError as exc:
+        print(f'WARNING: Could not check the ML4W palette integration: {exc}', file=sys.stderr)
+
+
 def atomic(path, text, mode=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name)
@@ -332,7 +348,8 @@ def install(args, root):
            'Comment=Change dashboard size and appearance\nExec=' + launcher_command +
            '\nIcon=preferences-desktop-display\nTerminal=false\nCategories=Settings;DesktopSettings;\n')
     manifest.update({'bin': str(binpath), 'backup': str(backup), 'settings_launcher': str(launcher),
-                     'package_backend': 'apt' if apt_platform() else 'pacman'})
+                     'package_backend': 'apt' if apt_platform() else 'pacman',
+                     'ml4w_palette_integration': not args.no_integrate})
     if not args.no_integrate:
         previous = hypr.read_text()
         atomic(hypr, without_hook(previous).rstrip() + '\n\n' + hook_text(root) + '\n', hypr.stat().st_mode & 0o777)
@@ -346,6 +363,8 @@ def install(args, root):
         atomic(matugen, clean_theme.rstrip() + '\n\n' + block)
         manifest['matugen_config'] = str(matugen)
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
+    if not args.no_integrate:
+        restore_ml4w_palette(root, activate=not args.no_start)
     atomic(config_home / 'poedeploy/dashboard', 'poedeck\n', 0o600)
     if not args.no_start:
         try:
@@ -434,7 +453,13 @@ def main():
             # polls remain read-only and never open a permission dialog.
             subprocess.Popen([sys.executable, str(calendar), '--check-offline-cache'],
                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if args.action == 'reload': native_control(root, 'reload')
+        if args.action == 'reload':
+            manifest_path = root / 'install.json'
+            if manifest_path.is_file():
+                manifest = json.loads(manifest_path.read_text())
+                if manifest.get('ml4w_palette_integration', bool(manifest.get('hyprland_config'))):
+                    restore_ml4w_palette(root)
+            native_control(root, 'reload')
     elif args.action == 'start':
         run([root / 'scripts/start.sh'])
     elif args.action == 'stop':
