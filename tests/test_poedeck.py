@@ -80,6 +80,22 @@ class Installation(unittest.TestCase):
         self.assertEqual(sidebar.read_text(), 'Different sidebar format\n')
         self.assertEqual(wallpaper.read_text(), 'Matugen\n')
 
+    def test_apt_update_keeps_previous_ml4w_palette_integration(self):
+        with patch.object(poedeck, 'apt_platform', return_value=True), \
+                patch.object(poedeck, 'restore_ml4w_palette') as restore:
+            self.install()
+            restore.assert_called_once_with(self.root, activate=False)
+            manifest_path = self.root / 'install.json'
+            manifest = json.loads(manifest_path.read_text())
+            # Earlier button updates could write false even for an integrated install.
+            manifest['ml4w_palette_integration'] = False
+            manifest_path.write_text(json.dumps(manifest))
+            self.args.no_integrate = True
+            restore.reset_mock()
+            self.install()
+            restore.assert_called_once_with(self.root, activate=True)
+            self.assertTrue(json.loads(manifest_path.read_text())['ml4w_palette_integration'])
+
     def test_both_backends_install_the_dashboard_visual_assets(self):
         assets = ('dashboard-logo.png', 'fonts/JetBrainsMono.ttf', 'fonts/OFL.txt')
         self.args.no_integrate = True

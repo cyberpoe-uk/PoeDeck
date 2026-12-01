@@ -81,8 +81,8 @@ under **Fastfetch** in the ML4W sidebar. Choose **Classic** or **Two-color**.
 If an ML4W update replaces the integration, run `poedeck reload` to restore it.
 Reload keeps your palette preference, per-wallpaper overrides, and dashboard
 layout. If ML4W's files are incompatible with the bundled patch, PoeDeck reports
-the mismatch before editing them. The installer option `--no-integrate` skips
-this integration.
+the mismatch before editing them. A first install with `--no-integrate` skips
+palette integration. PoeDeck updates preserve and repair existing integration.
 
 The **Edit** menu shows a description when you hover over each option. Under
 **Appearance**, choose one installed font for the dashboard. Under **Clock & date**,

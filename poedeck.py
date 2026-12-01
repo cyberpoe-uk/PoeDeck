@@ -347,9 +347,13 @@ def install(args, root):
     atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDeck Settings\n'
            'Comment=Change dashboard size and appearance\nExec=' + launcher_command +
            '\nIcon=preferences-desktop-display\nTerminal=false\nCategories=Settings;DesktopSettings;\n')
+    # The in-app updater skips rewriting compositor integration. Maintain the
+    # palette hook if this installation already opted into integration.
+    palette_enabled = (not args.no_integrate or manifest.get('ml4w_palette_integration', False)
+                       or bool(manifest.get('hyprland_config')))
     manifest.update({'bin': str(binpath), 'backup': str(backup), 'settings_launcher': str(launcher),
                      'package_backend': 'apt' if apt_platform() else 'pacman',
-                     'ml4w_palette_integration': not args.no_integrate})
+                     'ml4w_palette_integration': palette_enabled})
     if not args.no_integrate:
         previous = hypr.read_text()
         atomic(hypr, without_hook(previous).rstrip() + '\n\n' + hook_text(root) + '\n', hypr.stat().st_mode & 0o777)
@@ -363,8 +367,8 @@ def install(args, root):
         atomic(matugen, clean_theme.rstrip() + '\n\n' + block)
         manifest['matugen_config'] = str(matugen)
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
-    if not args.no_integrate:
-        restore_ml4w_palette(root, activate=not args.no_start)
+    if palette_enabled:
+        restore_ml4w_palette(root, activate=not args.no_start or args.no_integrate)
     atomic(config_home / 'poedeploy/dashboard', 'poedeck\n', 0o600)
     if not args.no_start:
         try:
