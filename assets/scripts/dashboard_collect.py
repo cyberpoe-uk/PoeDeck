@@ -323,7 +323,7 @@ class Engine:
                     if self.visibility_override is not None: self.visible = self.visibility_override
                     next_gate = now+2
                     self.publish({'_gate': {'visible': self.visible, 'on_battery': self.on_battery}})
-                paused = self.on_battery and not self.visible
+                paused = (self.root / 'disabled').exists() or (self.on_battery and not self.visible)
                 if paused != self.paused:
                     self.paused = paused
                     self.collectors.paused = paused

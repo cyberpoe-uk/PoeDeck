@@ -149,9 +149,9 @@ class ButtonRefresh(unittest.TestCase):
 
     def test_recent_app_sizes_preview_save_and_remain_separate_from_zoom(self):
         self.populate_recent_apps()
-        self.app.open_settings('Appearance')
-        self.appearance_control('Recent Apps text size').set_value(20)
-        self.appearance_control('Recent Apps icon size').set_value(64)
+        self.app.open_settings('App rail')
+        self.appearance_control('App text size').set_value(20)
+        self.appearance_control('App icon size').set_value(64)
         self.assert_app_sizes(20, 64)
         self.assertEqual(self.app.profile['appearance']['font_size'], 14)
         self.assertEqual(self.app.profile['appearance']['scale'], 1)
@@ -163,9 +163,9 @@ class ButtonRefresh(unittest.TestCase):
     def test_recent_app_sizes_can_be_reduced_and_cancel_restores_them(self):
         self.populate_recent_apps()
         self.app.settings.save()
-        self.app.open_settings('Appearance')
-        self.appearance_control('Recent Apps text size').set_value(11)
-        self.appearance_control('Recent Apps icon size').set_value(24)
+        self.app.open_settings('App rail')
+        self.appearance_control('App text size').set_value(11)
+        self.appearance_control('App icon size').set_value(24)
         self.assert_app_sizes(11, 24)
         self.app.cancel()
         self.assert_app_sizes(14, 40)
@@ -173,8 +173,8 @@ class ButtonRefresh(unittest.TestCase):
 
     def test_recent_app_sizes_are_independent_between_profiles(self):
         self.populate_recent_apps()
-        self.app.open_settings('Appearance')
-        self.appearance_control('Recent Apps icon size').set_value(64)
+        self.app.open_settings('App rail')
+        self.appearance_control('App icon size').set_value(64)
         self.app.save()
         self.app.profile_combo.set_active(1)
         self.assert_app_sizes(14, 40)

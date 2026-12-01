@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / 'assets/scripts'))
 import poedeck
 
 
@@ -63,22 +64,28 @@ class Installation(unittest.TestCase):
             '+++ b/dotfiles/.config/ml4w/scripts/ml4w-wallpaper\n'
             '@@ -1 +1,2 @@\n Matugen\n+Use palette style\n'
         )
+        profile = self.home / '.mydotfiles' / 'managed' / '.config'
+        profile.mkdir(parents=True)
+        (config / 'ml4w').rename(profile / 'ml4w')
+        (config / 'ml4w').symlink_to(profile / 'ml4w', target_is_directory=True)
         spec = importlib.util.spec_from_file_location('ml4w_palette', REPO / 'assets/scripts/ml4w-palette.py')
         palette = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(palette)
         self.assertTrue(palette.restore(self.root, config))
         self.assertFalse(palette.restore(self.root, config))
-        sidebar.write_text('Fastfetch\n')
+        wallpaper.write_text('Matugen\n')
         self.assertTrue(palette.restore(self.root, config))
-        self.assertEqual(sidebar.read_text(), 'Fastfetch\nWallpaper Palette\n')
+        self.assertEqual(sidebar.read_text(), 'Fastfetch\n')
+        self.assertEqual(wallpaper.read_text(), 'Matugen\nUse palette style\n')
+        self.assertTrue((config / 'ml4w').is_symlink())
         self.assertEqual(style.read_text(), 'faithful\n')
 
         sidebar.write_text('Different sidebar format\n')
-        wallpaper.write_text('Matugen\n')
+        wallpaper.write_text('Different wallpaper script\n')
         with self.assertRaises(RuntimeError):
             palette.restore(self.root, config)
         self.assertEqual(sidebar.read_text(), 'Different sidebar format\n')
-        self.assertEqual(wallpaper.read_text(), 'Matugen\n')
+        self.assertEqual(wallpaper.read_text(), 'Different wallpaper script\n')
 
     def test_apt_update_keeps_previous_ml4w_palette_integration(self):
         with patch.object(poedeck, 'apt_platform', return_value=True), \
@@ -95,6 +102,29 @@ class Installation(unittest.TestCase):
             self.install()
             restore.assert_called_once_with(self.root, activate=True)
             self.assertTrue(json.loads(manifest_path.read_text())['ml4w_palette_integration'])
+
+    def test_recovers_legacy_provenance_from_successful_update_log(self):
+        from dashboard_install import installation_details
+        cache = self.home / '.cache'
+        log = cache / 'poedeck/update.log'
+        log.parent.mkdir(parents=True)
+        backup = self.home / 'backup'
+        log.write_text(f'Installing PoeDeck v1.0.2 ({"a" * 40})\nInstalled. Backup: {backup}\n')
+        self.assertEqual(installation_details(self.root, {'backup': str(backup)}, cache)['version'], 'v1.0.2')
+        self.assertEqual(installation_details(self.root, {'backup': 'different'}, cache)['version'], '')
+
+    def test_install_records_release_provenance_without_credentials(self):
+        release = {'POEDECK_INSTALL_TAG': 'v1.0.3', 'POEDECK_INSTALL_COMMIT': 'a' * 40,
+                   'POEDECK_INSTALL_REPOSITORY': 'https://user:secret@example.test/owner/PoeDeck.git?secret=x'}
+        self.args.no_integrate = True
+        with patch.dict(os.environ, release), patch.object(poedeck, 'apt_platform', return_value=True):
+            self.install()
+        manifest = json.loads((self.root / 'install.json').read_text())
+        self.assertEqual(manifest['package_backend'], 'apt')
+        self.assertEqual(manifest['installation'], {
+            'version': 'v1.0.3', 'source': 'GitHub release', 'repository': 'example.test/owner/PoeDeck',
+            'commit': 'a' * 40,
+        })
 
     def test_both_backends_install_the_dashboard_visual_assets(self):
         assets = ('dashboard-logo.png', 'fonts/JetBrainsMono.ttf', 'fonts/OFL.txt')

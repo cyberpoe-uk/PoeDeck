@@ -3,12 +3,12 @@ local function dashboard_disabled()
     if f then f:close() return true end
     return false
 end
-if not dashboard_disabled() then
 -- PoeDeck startup and reserved home workspace (Hyprland Lua).
 hl.on("hyprland.start", function()
     hl.exec_cmd(@@START@@)
 end)
 
+if not dashboard_disabled() then
 -- Workspace 1 belongs to the GTK layer surface, not application windows.
 hl.unbind("SUPER + SHIFT + 1")
 hl.unbind("SUPER + SHIFT + ampersand") -- French keyboard equivalent

@@ -102,16 +102,23 @@ def pinned():
     return list(dict.fromkeys(item for item in value if isinstance(item, str) and SAFE_ID.fullmatch(item))) if isinstance(value, list) else []
 
 
-def toggle_pin(identifier):
+def change_pin(identifier, operation, target=None):
     path = STATE.with_name('pinned-apps.json')
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix('.lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         values = pinned()
-        if identifier in values:
+        if operation == 'swap':
+            if identifier == target or identifier not in values or target not in values:
+                return values
+            first, second = values.index(identifier), values.index(target)
+            values[first], values[second] = values[second], values[first]
+        elif identifier in values and operation in ('remove', 'toggle'):
             values.remove(identifier)
-        else:
+        elif identifier not in values and operation in ('add', 'toggle'):
             values.append(identifier)
+        else:
+            return values
         fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.pinned-apps-')
         try:
             with os.fdopen(fd, 'w') as stream:
@@ -120,17 +127,23 @@ def toggle_pin(identifier):
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
+        return values
 
 
-def remember(identifiers):
+def toggle_pin(identifier):
+    change_pin(identifier, 'toggle')
+
+
+def remember(identifiers, *, replace=False):
     """Store only desktop IDs, never window titles, documents or command arguments."""
-    if not identifiers:
+    if not identifiers and not replace:
         return history()
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with STATE.with_suffix('.lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = history()
-        updated = list(dict.fromkeys([*identifiers, *old]))[:20]
+        ordered = identifiers if replace else [*identifiers[:1], *old, *identifiers[1:]]
+        updated = list(dict.fromkeys(ordered))[:20]
         if updated != old:
             fd, temporary = tempfile.mkstemp(dir=STATE.parent, prefix='.recent-apps-')
             try:
@@ -143,7 +156,7 @@ def remember(identifiers):
         return updated
 
 
-def recent(apps, windows=None):
+def open_app_ids(apps, windows=None):
     # Hyprland reports the most recently focused client with focusHistoryID 0.
     windows = sorted(clients() if windows is None else windows, key=lambda window: window.get('focusHistoryID', 100000))
     identifiers = []
@@ -151,18 +164,22 @@ def recent(apps, windows=None):
         app = match_app(apps, window.get('initialClass', ''), window.get('class', ''))
         if app and app['id'] not in identifiers:
             identifiers.append(app['id'])
-    # Previously closed applications keep their place unless another app is used.
-    saved = history()
-    active = identifiers[:1]
-    ordered = remember([*active, *saved, *identifiers])
+    return identifiers
+
+
+def recent(apps, windows=None, *, clean=False):
+    identifiers = open_app_ids(apps, windows)
+    ordered = remember(identifiers, replace=clean)
     return [{key: apps[item][key] for key in ('id', 'name', 'icon')}
             for item in ordered if item in apps]
 
 
 def app_lists(apps, windows=None):
     pins = [item for item in pinned() if item in apps]
+    history_items = recent(apps, windows)
     return {'pinned': [{key: apps[item][key] for key in ('id', 'name', 'icon')} for item in pins],
-            'recent': [item for item in recent(apps, windows) if item['id'] not in pins][:12]}
+            'recent': [item for item in history_items if item['id'] not in pins][:12],
+            'history': history_items[:12]}
 
 
 def hypr_eval(code):
@@ -345,7 +362,9 @@ def listen():
             focused = identifier
             if focused:
                 usage = record_focus_usage(focused)
-        data = json.dumps({**app_lists(apps, windows), 'catalog': catalog, 'usage': usage})
+        running = sorted({app['id'] for window in windows if
+                          (app := match_app(apps, window.get('initialClass', ''), window.get('class', '')))})
+        data = json.dumps({**app_lists(apps, windows), 'catalog': catalog, 'usage': usage, 'running': running})
         if data != previous:
             print(data, flush=True)
             previous = data
@@ -376,8 +395,9 @@ def listen():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('listen', 'recent', 'launch', 'pin', 'media', 'calendar', 'launcher'))
+    parser.add_argument('action', choices=('listen', 'recent', 'recent-clean', 'launch', 'pin', 'pin-add', 'pin-remove', 'pin-swap', 'media', 'calendar', 'launcher'))
     parser.add_argument('identifier', nargs='?')
+    parser.add_argument('target', nargs='?')
     parser.add_argument('--root', type=Path, default=ROOT)
     args = parser.parse_args()
     if args.action == 'listen':
@@ -392,8 +412,9 @@ def main():
             os.execv(launcher, [launcher])
         raise RuntimeError('Install Rofi or Walker to open the application launcher.')
     apps = applications()
-    if args.action == 'recent':
-        print(json.dumps(recent(apps)))
+    if args.action in ('recent', 'recent-clean'):
+        items = recent(apps, clean=args.action == 'recent-clean')
+        print(json.dumps(items[:12] if args.action == 'recent-clean' else items))
     elif args.action == 'launch':
         if not args.identifier or args.identifier not in apps:
             raise RuntimeError('This application is no longer installed.')
@@ -402,6 +423,14 @@ def main():
         if not args.identifier or args.identifier not in apps:
             raise RuntimeError('This application is no longer installed.')
         toggle_pin(args.identifier)
+    elif args.action in ('pin-add', 'pin-remove', 'pin-swap'):
+        if not args.identifier or not SAFE_ID.fullmatch(args.identifier):
+            raise RuntimeError('Invalid application identifier.')
+        if args.action == 'pin-add' and args.identifier not in apps:
+            raise RuntimeError('This application is no longer installed.')
+        values = change_pin(args.identifier, args.action.removeprefix('pin-'), args.target)
+        print(json.dumps([{key: apps[item][key] for key in ('id', 'name', 'icon')}
+                          for item in values if item in apps]))
     elif args.action == 'media':
         open_player(apps)
     else:

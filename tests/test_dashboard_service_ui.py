@@ -19,6 +19,12 @@ class ServiceNavigation(unittest.TestCase):
         self.native = native
         self.app = native.Dashboard.__new__(native.Dashboard)
         self.app.drawer = native.Gtk.Box(orientation=native.Gtk.Orientation.VERTICAL)
+        self.app.drawer_route = None
+        self.app.drawer_history = []
+        self.app.cards = {}
+        self.app.window = Mock()
+        self.app.window.get_allocated_width.return_value = 1280
+        self.app.window.get_allocated_height.return_value = 800
         self.app.closing = False
         self.app.transaction = None
         self.app.settings = Mock(data={})
@@ -57,7 +63,7 @@ class ServiceNavigation(unittest.TestCase):
         self.assertEqual([v.get_buffer().get_text(v.get_buffer().get_start_iter(), v.get_buffer().get_end_iter(), True)
                           for v in views], ['Active: failed', 'Concrete failure reason'])
         self.app.focus_card.assert_not_called()
-        self.button('Back to system health').clicked()
+        self.button('Back').clicked()
         self.assertIsNotNone(self.button('Failed system unit: example.service'))
 
     def test_late_response_cannot_replace_another_drawer_page(self):

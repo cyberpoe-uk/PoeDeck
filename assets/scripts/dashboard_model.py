@@ -33,6 +33,7 @@ CARDS = {
     'snapshots': ('Snapshots', 'Timeshift snapshots, storage and schedules'),
     'projects': ('Projects', 'Pinned folders and local Git status'),
     'favorites': ('Favorite Apps', 'Launch your chosen apps from a grid'),
+    'poedeck': ('PoeDeck', 'Installed version, update source and wallpaper palette'),
 }
 BASE_CARDS = list(CARDS)[:9]
 
@@ -104,9 +105,26 @@ HEALTH_CHECKS = {
     'battery': 'Battery below 15%',
 }
 CARD_EDGE_DEFAULTS = {'card_margin_left': 12, 'card_margin_right': 12, 'card_margin_bottom': 8}
-DEFAULT_APPEARANCE = {'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
+CARD_RADIUS_LIMIT = 48
+APP_RAIL_MIN_WIDTH = 64
+APP_RAIL_MAX_WIDTH = 280
+APP_RAIL_BOTTOM_WIDTH = (20, 100)
+APP_RAIL_BOTTOM_HEIGHT = (32, 260)
+APP_RAIL_COMPACT_HEIGHT = 64
+APP_RAIL_ALIGNMENTS = ('start', 'center', 'end')
+APP_RAIL_MODES = {'recent': 'Recent', 'favorites': 'Favourites'}
+APP_RAIL_POSITION_SIZES = {
+    'left': ('app_rail_width', 'recent_icon_size'),
+    'right': ('app_rail_width', 'recent_icon_size'),
+    'bottom': ('app_rail_bottom_width', 'app_rail_bottom_height', 'recent_icon_size'),
+}
+DEFAULT_APPEARANCE = {'card_radius': 10, 'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
                       'history_minutes': 15, 'snap': True, 'grid_size': 12,
-                      'recent_text_size': 14, 'recent_icon_size': 40, 'show_recent_apps': True,
+                      'recent_text_size': 14, 'recent_icon_size': 40, 'show_recent_apps': True, 'app_rail_mode': 'recent',
+                      'app_rail_position': 'left', 'app_rail_width': 116, 'app_rail_position_sizes': {},
+                      'app_rail_bottom_width': 100, 'app_rail_bottom_height': 104, 'app_rail_alignment': 'start',
+                      'app_rail_show_names': True, 'app_rail_standalone': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'none',
+                      'app_rail_heading_radius': 11, 'app_tile_radius': 6, 'favorite_icon_effect': 'none', 'app_rail_opacity': None,
                       'font_family': 'JetBrains Mono', 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
 
 
@@ -283,6 +301,21 @@ def validate_profiles(data):
                 not re.fullmatch(r'#[0-9a-fA-F]{6}',value)
                 for key,value in card_colors.items()):
             raise ValueError('Card backgrounds must use six-digit hex colours for known cards')
+        if 'card_background' not in profile and set(CARDS) - {'poedeck'} <= card_colors.keys():
+            # Older All cards settings stored one override for every existing card.
+            values = list(card_colors.values())
+            common = max(set(values), key=values.count)
+            if values.count(common) > len(values) / 2:
+                profile['card_background'] = common
+                profile['card_colors'] = {key: value for key, value in card_colors.items() if value != common}
+        background = profile.setdefault('card_background', None)
+        if background is not None and (not isinstance(background, str) or
+                                       not re.fullmatch(r'#[0-9a-fA-F]{6}', background)):
+            raise ValueError('Layout backgrounds must use a six-digit hex colour')
+        opacity = profile.get('card_opacity', {})
+        if not isinstance(opacity, dict) or any(
+                key not in CARDS or not number(value, .15, 1) for key, value in opacity.items()):
+            raise ValueError('Card opacity must be between 0.15 and 1')
         favorites = profile.setdefault('favorite_apps', [])
         if (not isinstance(favorites, list) or len(favorites) > 100
                 or not all(isinstance(app, str) and re.fullmatch(r'[A-Za-z0-9_.+-]+\.desktop', app)
@@ -314,6 +347,52 @@ def validate_profiles(data):
                 raise ValueError('Card edge spacing must be a whole number from 0 to 96 pixels')
         appearance.setdefault('scale', 1.0)
         appearance.setdefault('show_recent_apps', True)
+        rail_mode = appearance.setdefault('app_rail_mode', 'recent')
+        if rail_mode == 'pinned':
+            rail_mode = appearance['app_rail_mode'] = 'favorites'
+        if not isinstance(rail_mode, str) or rail_mode not in APP_RAIL_MODES:
+            raise ValueError('Unknown app rail mode')
+        if appearance.setdefault('app_rail_position', 'left') not in tuple(APP_RAIL_POSITION_SIZES):
+            raise ValueError('Unknown app rail position')
+        width = appearance.setdefault('app_rail_width', 116)
+        if type(width) is not int or not APP_RAIL_MIN_WIDTH <= width <= APP_RAIL_MAX_WIDTH:
+            raise ValueError(f'App rail width must be a whole number from {APP_RAIL_MIN_WIDTH} to {APP_RAIL_MAX_WIDTH} pixels')
+        for key, limits in (('app_rail_bottom_width', APP_RAIL_BOTTOM_WIDTH),
+                            ('app_rail_bottom_height', APP_RAIL_BOTTOM_HEIGHT)):
+            value = appearance.setdefault(key, DEFAULT_APPEARANCE[key])
+            if type(value) is not int or not limits[0] <= value <= limits[1]:
+                raise ValueError('Invalid bottom app rail size')
+        position_sizes = appearance.setdefault('app_rail_position_sizes', {})
+        if not isinstance(position_sizes, dict):
+            raise ValueError('Invalid saved app rail sizes')
+        for position, sizes in position_sizes.items():
+            keys = APP_RAIL_POSITION_SIZES.get(position)
+            if keys is None or not isinstance(sizes, dict) or sizes.keys() != set(keys):
+                raise ValueError('Invalid saved app rail position')
+            if not number(sizes['recent_icon_size'], 16, 80):
+                raise ValueError('Invalid saved app rail icon size')
+            for key, limits in (('app_rail_width', (APP_RAIL_MIN_WIDTH, APP_RAIL_MAX_WIDTH)),
+                                ('app_rail_bottom_width', APP_RAIL_BOTTOM_WIDTH),
+                                ('app_rail_bottom_height', APP_RAIL_BOTTOM_HEIGHT)):
+                if key in sizes and (type(sizes[key]) is not int or not limits[0] <= sizes[key] <= limits[1]):
+                    raise ValueError('Invalid saved app rail dimension')
+        if appearance.setdefault('app_rail_alignment', 'start') not in APP_RAIL_ALIGNMENTS:
+            raise ValueError('Unknown app rail alignment')
+        for key in ('app_rail_heading_radius', 'app_tile_radius'):
+            radius = appearance.setdefault(key, DEFAULT_APPEARANCE[key])
+            if type(radius) is not int or not 0 <= radius <= CARD_RADIUS_LIMIT:
+                raise ValueError(f'App rail rounding must be from 0 to {CARD_RADIUS_LIMIT} pixels')
+        for key in ('app_rail_effect', 'favorite_icon_effect'):
+            if appearance.setdefault(key, 'none') not in ('none', 'bounce', 'wiggle'):
+                raise ValueError('Unknown app icon animation')
+        if not number(appearance.setdefault('app_tile_opacity', 1.0), 0, 1):
+            raise ValueError('App tile opacity must be between 0 and 1')
+        rail_opacity = appearance.setdefault('app_rail_opacity', None)
+        if rail_opacity is not None and not number(rail_opacity, 0, 1):
+            raise ValueError('App rail opacity must be between 0 and 1')
+        radius = appearance.setdefault('card_radius', DEFAULT_APPEARANCE['card_radius'])
+        if type(radius) is not int or not 0 <= radius <= CARD_RADIUS_LIMIT:
+            raise ValueError(f'Card corner radius must be a whole number from 0 to {CARD_RADIUS_LIMIT} pixels')
         for key, options in CLOCK_OPTIONS.items():
             choice = appearance.setdefault(key, CLOCK_DEFAULTS[key])
             if not isinstance(choice, str) or choice not in options:
@@ -332,7 +411,9 @@ def validate_profiles(data):
                 raise ValueError('Invalid appearance setting: ' + key)
         if appearance.get('history_minutes') not in (5, 15, 30, 60):
             raise ValueError('History range must be 5, 15, 30 or 60 minutes')
-        if any(type(appearance.get(key)) is not bool for key in ('graphs', 'snap', 'show_recent_apps')):
+        appearance.setdefault('app_rail_show_names', True)
+        appearance.setdefault('app_rail_standalone', False)
+        if any(type(appearance.get(key)) is not bool for key in ('graphs', 'snap', 'show_recent_apps', 'app_rail_show_names', 'app_rail_standalone')):
             raise ValueError('Display toggles must be enabled or disabled')
         layouts = profile.get('layouts', {})
         if not isinstance(layouts, dict):

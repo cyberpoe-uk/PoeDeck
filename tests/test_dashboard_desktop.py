@@ -86,6 +86,18 @@ class RecentApplications(unittest.TestCase):
             self.assertEqual(data['pinned'], [])
             self.assertEqual([item['id'] for item in data['recent']], ['code.desktop', 'firefox.desktop'])
 
+    def test_rail_favourites_add_remove_and_swap_existing_pins(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(desktop, 'STATE', Path(tmp) / 'recent.json'):
+            one, two, three = ('one.desktop', 'two.desktop', 'three.desktop')
+            desktop.toggle_pin(one)
+            self.assertEqual(desktop.change_pin(two, 'add'), [one, two])
+            self.assertEqual(desktop.change_pin(three, 'add'), [one, two, three])
+            self.assertEqual(desktop.change_pin(two, 'add'), [one, two, three])
+            self.assertEqual(desktop.change_pin(one, 'swap', three), [three, two, one])
+            self.assertEqual(desktop.change_pin(three, 'swap', 'missing.desktop'), [three, two, one])
+            self.assertEqual(desktop.change_pin(two, 'remove'), [three, one])
+            self.assertEqual(desktop.pinned(), [three, one])
+
     def test_history_remembers_closed_apps_deduplicates_and_stores_only_ids(self):
         apps = {name + '.desktop': app(name) for name in ('firefox', 'code', 'spotify')}
         with tempfile.TemporaryDirectory() as tmp, patch.object(desktop, 'STATE', Path(tmp) / 'recent.json'):
@@ -102,6 +114,16 @@ class RecentApplications(unittest.TestCase):
                 self.assertEqual(desktop.recent(apps)[0]['id'], 'spotify.desktop')
                 del apps['spotify.desktop']
                 self.assertNotIn('spotify.desktop', [item['id'] for item in desktop.recent(apps)])
+
+    def test_clean_recent_apps_keeps_open_apps_and_favourites(self):
+        apps = {name + '.desktop': app(name) for name in ('firefox', 'code')}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(desktop, 'STATE', Path(tmp) / 'recent.json'):
+            desktop.remember(['firefox.desktop', 'removed.desktop'])
+            desktop.change_pin('firefox.desktop', 'add')
+            self.assertEqual([item['id'] for item in desktop.recent(apps, [window('code')], clean=True)],
+                             ['code.desktop'])
+            self.assertEqual(desktop.history(), ['code.desktop'])
+            self.assertEqual(desktop.pinned(), ['firefox.desktop'])
 
     def test_broken_history_and_unavailable_compositor_are_tolerated(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(desktop, 'STATE', Path(tmp) / 'recent.json'):

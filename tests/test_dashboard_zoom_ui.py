@@ -115,11 +115,12 @@ class ProfileZoom(unittest.TestCase):
     def test_colour_picker_saves_without_an_extra_preview_click(self):
         app=self.app
         app.card_menu(app.cards['processes'])
-        def find(widget,kind):
-            if isinstance(widget,kind):return widget
+        def find(widget, kind, name=None):
+            if isinstance(widget, kind) and (name is None or widget.get_accessible().get_name() == name):
+                return widget
             if isinstance(widget,self.native.Gtk.Container):
                 for child in widget.get_children():
-                    result=find(child,kind)
+                    result=find(child,kind,name)
                     if result is not None:return result
         chooser=find(app.drawer,self.native.Gtk.ColorChooserWidget)
         orange=self.native.Gdk.RGBA();orange.parse('#ff7800')
@@ -132,9 +133,10 @@ class ProfileZoom(unittest.TestCase):
         self.assertAlmostEqual(background.green,120/255,places=2)
         self.assertAlmostEqual(background.blue,0,places=2)
         # Opening or changing targets must not replace saved individual colours.
-        app.edit_menu();app.edit_actions['Colours & transparency'].clicked();self.pump()
+        app.edit_menu();app.edit_actions['Appearance'].clicked();self.pump()
+        find(app.drawer, self.native.Gtk.Stack).set_visible_child_name('colours')
         self.assertEqual(app.profile['card_colors'],{'processes':'#ff7800'})
-        target=find(app.drawer,self.native.Gtk.ComboBoxText)
+        target=find(app.drawer,self.native.Gtk.ComboBoxText,'Card colour target')
         target.set_active_id('power');self.pump()
         purple=self.native.Gdk.RGBA();purple.parse('#9141ac')
         find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(purple)
@@ -143,19 +145,29 @@ class ProfileZoom(unittest.TestCase):
         before=deepcopy(app.profile['card_colors'])
         app.open_settings('Colours & transparency')
         find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(orange)
-        self.assertEqual(app.profile['card_colors'],{key:'#ff7800' for key in self.native.CARDS})
+        self.assertEqual(app.profile['card_background'], '#ff7800')
+        self.assertEqual(app.profile['card_colors'], {})
         app.cancel();self.pump()
         self.assertEqual(app.profile['card_colors'],before)
         app.open_settings('Colours & transparency')
         find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(orange)
         app.save();self.pump()
-        self.assertEqual(self.native.Settings(app.root).profile['card_colors'],{key:'#ff7800' for key in self.native.CARDS})
+        self.assertEqual(self.native.Settings(app.root).profile['card_background'], '#ff7800')
+        app.profile['visible'].append('poedeck')
+        app.build_cards()
+        self.pump()
+        state = self.native.Gtk.StateFlags.NORMAL
+        for widget in (app.rail, app.cards['poedeck']):
+            color = widget.get_style_context().get_background_color(state)
+            self.assertAlmostEqual(color.red, 1)
+            self.assertAlmostEqual(color.green, 120 / 255)
+            self.assertAlmostEqual(color.blue, 0)
         # A later individual choice affects that card alone.
         app.card_menu(app.cards['power'])
         find(app.drawer,self.native.Gtk.ColorChooserWidget).set_rgba(purple)
         app.save();self.pump()
         self.assertEqual(app.profile['card_colors']['power'],'#9141ac')
-        self.assertEqual(app.profile['card_colors']['processes'],'#ff7800')
+        self.assertEqual(app.profile['card_background'], '#ff7800')
         app.card_menu(app.cards['power'])
         app.set_card_color('power',None);app.save();self.pump()
         self.assertNotIn('power',app.profile['card_colors'])

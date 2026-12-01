@@ -167,25 +167,150 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertNotIn('network', app.settings.data['health_checks'])
         self.assertNotIn('Network disconnected', app.health_label.get_text())
 
-    def test_edit_menu_groups_actions_in_compact_columns(self):
-        app = self.app
+    def test_edit_menu_centers_three_rows_and_back_keeps_draft(self):
+        app, Gtk, Gdk = self.app, self.native.Gtk, self.native.Gdk
         app.edit_button.clicked()
         self.pump()
-        self.assertGreaterEqual(app.drawer.get_allocated_width(), 750)
-        self.assertLess(app.drawer.get_allocated_height(), 360)
+        self.assertEqual(app.drawer.get_halign(), Gtk.Align.CENTER)
+        self.assertEqual(app.drawer.get_valign(), Gtk.Align.CENTER)
+        x, y = app.drawer.translate_coordinates(app.window, 0, 0)
+        self.assertAlmostEqual(x + app.drawer.get_allocated_width() / 2,
+                               app.window.get_allocated_width() / 2, delta=2)
+        self.assertAlmostEqual(y + app.drawer.get_allocated_height() / 2,
+                               app.window.get_allocated_height() / 2, delta=2)
+
         actions = app.edit_actions
-        first = actions['Move & resize cards'].get_parent()
-        second = actions['Clock & date'].get_parent()
-        third = actions['Decks'].get_parent()
-        self.assertIs(actions['Fit cards to screen'].get_parent(), first)
-        self.assertIs(actions['Colours & transparency'].get_parent(), second)
-        self.assertIs(actions['Layouts'].get_parent(), third)
-        self.assertEqual(len({first, second, third}), 3)
+        menu_row = lambda name: actions[name].get_parent().get_parent()
+        self.assertIs(menu_row('Move & resize cards'), menu_row('Card refresh intervals'))
+        self.assertIs(menu_row('Appearance'), menu_row('Clock & date'))
+        self.assertIs(menu_row('Decks'), menu_row('Layouts'))
+        self.assertEqual(len({menu_row('Appearance'), menu_row('Decks'), menu_row('Add / hide cards')}), 3)
         self.assertTrue(all(button.get_tooltip_text() for button in actions.values()))
-        actions['Clock & date'].clicked()
-        self.pump()
-        self.assertEqual(app.drawer.get_valign(), self.native.Gtk.Align.FILL)
-        self.assertGreater(app.drawer.get_allocated_height(), 360)
+        self.assertNotIn('Colours & transparency', actions)
+
+        actions['Appearance'].clicked()
+        self.assertEqual(app.drawer_route[0], 'Appearance')
+        app.profile['appearance']['opacity'] = .49
+        self.assertTrue(app.key_press(None, SimpleNamespace(keyval=Gdk.KEY_Escape)))
+        self.assertTrue(app.drawer.get_visible())
+        self.assertEqual(app.drawer_route[0], 'Edit dashboard')
+        self.assertEqual(app.profile['appearance']['opacity'], .49)
+        app.edit_actions['Clock & date'].clicked()
+        header = app.drawer.get_children()[0]
+        close = next(control for control in header.get_children() if isinstance(control, Gtk.Button))
+        close.clicked()
+        self.assertEqual(app.drawer_route[0], 'Edit dashboard')
+        self.assertEqual(app.profile['appearance']['opacity'], .49)
+        app.cancel()
+        self.assertNotEqual(app.profile['appearance']['opacity'], .49)
+
+    def test_weather_configuration_lives_in_the_centered_card_settings(self):
+        app, Gtk = self.app, self.native.Gtk
+        app.profile.update(visible=['weather'], layouts={})
+        app.build_cards()
+        card = app.cards['weather']
+        configure = next(child for child in card.body.get_children() if isinstance(child, Gtk.Button))
+        configure.clicked()
+        self.assertEqual(app.drawer_route[0], 'Weather - Settings')
+        self.assertEqual(app.drawer.get_valign(), Gtk.Align.CENTER)
+        pane = app.drawer.get_children()[1]
+        self.assertGreaterEqual(pane.get_margin_bottom(), 12)
+        page = pane.get_child().get_child()
+        titles = [child.get_text() for child in page.get_children() if isinstance(child, Gtk.Label)]
+        self.assertNotIn('Settings', titles)
+        self.assertIn('WEATHER LOCATION', titles)
+        self.assertNotIn('Details', titles)
+        self.assertLess(titles.index('WEATHER LOCATION'), titles.index('Refresh intervals'))
+        self.assertLess(titles.index('Refresh intervals'), titles.index('BACKGROUND COLOUR'))
+
+    def test_system_specs_align_with_system_rows(self):
+        app, Gtk = self.app, self.native.Gtk
+        app.profile.update(visible=['system'], layouts={})
+        app.samples['system_info'] = {'value': {'cpu': 'Fixture processor', 'gpu': 'Fixture graphics'}}
+        app.build_cards()
+        rows = [widget for widget in app.cards['system'].body.get_children() if isinstance(widget, Gtk.Box)]
+        values = {items[0].get_text(): items[1] for row in rows
+                  if len(items := row.get_children()) == 2 and all(isinstance(item, Gtk.Label) for item in items)}
+        for name in ('Hostname', 'CPU', 'GPU', 'Memory', 'Home disk'):
+            self.assertEqual(values[name].get_xalign(), 1)
+
+    def test_card_corner_radius_is_previewed_and_saved_per_layout(self):
+        app, Gtk = self.app, self.native.Gtk
+
+        def controls(widget):
+            yield widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from controls(child)
+
+        def edit_radius(value):
+            app.open_settings('Appearance')
+            radius = next(widget for widget in controls(app.drawer)
+                          if isinstance(widget, Gtk.SpinButton)
+                          and widget.get_accessible().get_name() == 'Card corner radius')
+            radius.set_value(value)
+            self.assertEqual(app.profile['appearance']['card_radius'], value)
+
+        edit_radius(0)
+        app.cancel()
+        self.assertEqual(app.profile['appearance']['card_radius'], 10)
+        edit_radius(26)
+        app.save()
+        app.reload()
+        self.assertEqual(app.profile['appearance']['card_radius'], 26)
+
+    def test_process_highlight_follows_selection_and_drawer(self):
+        app = self.app
+        app.profile.update(visible=['processes'], layouts={})
+        app.samples['processes'] = {'value': [
+            {'name': 'First', 'pid': 'fixture-1', 'cpu': '4%', 'memory': '1%'},
+            {'name': 'Second', 'pid': 'fixture-2', 'cpu': '2%', 'memory': '1%'}]}
+        app.build_cards()
+        card = app.cards['processes']
+
+        def classes():
+            return [button.get_style_context().has_class('process-selected')
+                    for button in card.process_list.get_children()]
+
+        self.assertEqual(classes(), [False, False])
+        card.process_list.get_children()[0].clicked()
+        self.assertEqual(classes(), [True, False])
+        card.render_processes()
+        self.assertEqual(classes(), [True, False])
+        app.close_panel()
+        self.assertEqual(classes(), [False, False])
+        self.assertTrue(app.health_summary.get_style_context().has_class('health-summary'))
+        self.assertFalse(app.health_button.get_style_context().has_class('health-summary'))
+
+    def test_poedeck_card_can_choose_palette_without_the_ml4w_menu_switch(self):
+        app, Gtk = self.app, self.native.Gtk
+        manifest = {'package_backend': 'apt', 'installation': {
+            'version': 'v1.0.3', 'source': 'GitHub release',
+            'repository': 'github.com/cyberpoe-uk/PoeDeck', 'commit': 'a' * 40}}
+        palette = {'available': True, 'engine': True, 'sidebar': False,
+                   'mode': 'Two-color', 'gradient': '#ee0f2c → #f0f2f5'}
+        app.profile.update(visible=['poedeck'], layouts={})
+        with patch.object(app, 'read_installation', return_value=(manifest, palette)), \
+                patch.object(app, 'palette_action') as action:
+            app.build_cards()
+            body = app.cards['poedeck'].body
+
+            def children(widget):
+                yield widget
+                if isinstance(widget, Gtk.Container):
+                    for child in widget.get_children():
+                        yield from children(child)
+
+            labels = [widget.get_text() for widget in children(body) if isinstance(widget, Gtk.Label)]
+            self.assertIn('v1.0.3', labels)
+            self.assertIn('APT', labels)
+            self.assertIn('Two-color', labels)
+            self.assertIn('#ee0f2c → #f0f2f5', labels)
+            actions = {widget.get_label(): widget for widget in children(body)
+                       if isinstance(widget, Gtk.Button)}
+            for label, mode in [('Classic', 'classic'), ('Two-color', 'faithful'), ('Repair & reload', 'repair')]:
+                actions[label].clicked()
+                action.assert_called_with(mode)
 
     def test_favorites_grid_uses_fixed_tiles_and_has_a_launcher(self):
         app, Gtk = self.app, self.native.Gtk
@@ -211,8 +336,8 @@ class EditLayoutGeometry(unittest.TestCase):
         with patch.object(app, 'run') as run, patch.object(self.native.shutil, 'which', return_value='/usr/bin/rofi'):
             launcher.clicked()
             run.assert_called_once_with('desktop.py', 'launcher')
-        manage = next(child for child in launcher.get_parent().get_children() if child.get_label() == 'Manage')
-        manage.clicked()
+        self.assertEqual([child.get_label() for child in launcher.get_parent().get_children()], ['All apps'])
+        card.menu_button.clicked()
 
         def descendants(widget):
             yield widget
@@ -220,12 +345,31 @@ class EditLayoutGeometry(unittest.TestCase):
                 for child in widget.get_children():
                     yield from descendants(child)
 
+        controls = list(descendants(app.drawer))
+        title = next(widget for widget in controls if isinstance(widget, Gtk.Label)
+                     and widget.get_style_context().has_class('panel-title'))
+        self.assertEqual(title.get_xalign(), .5)
+        self.assertEqual(title.get_text(), 'Favorite Apps - Settings')
+        self.assertFalse(any(isinstance(widget, Gtk.Button) and widget.get_label() == 'Layout'
+                             for widget in controls))
+        effects = next(widget for widget in controls if isinstance(widget, Gtk.ComboBoxText)
+                       and widget.get_accessible().get_name() == 'Favorite Apps icon effect')
+        effects.set_active_id('wiggle')
+        self.assertEqual(app.profile['appearance']['favorite_icon_effect'], 'wiggle')
+        opacity = next(widget for widget in controls if isinstance(widget, Gtk.SpinButton)
+                       and widget.get_accessible().get_name() == 'Card opacity')
+        opacity.set_value(.35)
+        self.assertEqual(app.profile['card_opacity']['favorites'], .35)
+        next(widget for widget in controls if isinstance(widget, Gtk.Button)
+             and widget.get_label() == 'Add apps').clicked()
         favorite = next(widget for widget in descendants(app.drawer)
                         if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'App 0')
         favorite.set_active(False)
         self.assertNotIn('app-0.desktop', app.profile['favorite_apps'])
         app.cancel()
         self.assertIn('app-0.desktop', app.profile['favorite_apps'])
+        self.assertNotIn('favorites', app.profile.get('card_opacity', {}))
+        self.assertEqual(app.profile['appearance']['favorite_icon_effect'], 'none')
 
     def test_favorites_order_and_named_rows_survive_reload(self):
         app, Gtk = self.app, self.native.Gtk
@@ -235,7 +379,7 @@ class EditLayoutGeometry(unittest.TestCase):
             {'id': terminal, 'name': 'Terminal', 'icon': ''}], 'usage': {editor: 5}})
         app.profile.update(visible=['favorites'], favorite_apps=[terminal, chrome, editor], layouts={})
         app.build_cards()
-        app.open_settings('Favorite Apps')
+        app.cards['favorites'].menu_button.clicked()
 
         def descendants(widget):
             yield widget
@@ -246,14 +390,17 @@ class EditLayoutGeometry(unittest.TestCase):
         def widgets(kind):
             return (widget for widget in descendants(app.drawer) if isinstance(widget, kind))
 
+        next(button for button in widgets(Gtk.Button) if button.get_label() == 'Add apps').clicked()
         description = next(entry for entry in widgets(Gtk.Entry) if entry.get_placeholder_text() == 'Row description')
         description.set_text('Development')
         next(button for button in widgets(Gtk.Button) if button.get_label() == 'Add row').clicked()
         row_choice = next(combo for combo in widgets(Gtk.ComboBoxText)
                           if combo.get_accessible().get_name() == 'Row for Terminal')
         row_choice.set_active(1)
-        sort = next(combo for combo in widgets(Gtk.ComboBoxText)
-                    if combo.get_accessible().get_name() == 'Sort favorite apps')
+        app.close_panel()
+        order_menu = next(menu for menu in widgets(Gtk.MenuButton) if menu.get_label() == 'Order cards')
+        sort = next(combo for combo in descendants(order_menu.get_popover())
+                    if isinstance(combo, Gtk.ComboBoxText))
 
         def tile_names():
             return [[child.get_child().get_accessible().get_name() for child in grid.get_children()]
@@ -264,27 +411,325 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertEqual(tile_names(), [['Terminal'], ['Editor', 'Browser']])
         sort.set_active_id('alphabetical')
         self.assertEqual(tile_names(), [['Terminal'], ['Browser', 'Editor']])
-        sort.set_active_id('manual')
         app.save()
+        self.assertFalse(app.move_favorite(editor, 'Development', 'absent.desktop'))
+        self.assertEqual(app.profile['favorite_sort'], 'alphabetical')
         self.assertTrue(app.move_favorite(editor, 'Development', terminal))
         self.pump()
-        self.assertEqual(tile_names(), [['Editor', 'Terminal'], ['Browser']])
+        self.assertEqual(app.profile['favorite_sort'], 'manual')
+        self.assertEqual(tile_names(), [['Editor'], ['Browser', 'Terminal']])
         app.reload()
         self.pump()
-        self.assertEqual(tile_names(), [['Editor', 'Terminal'], ['Browser']])
+        self.assertEqual(tile_names(), [['Editor'], ['Browser', 'Terminal']])
         self.assertEqual(app.profile['favorite_apps'], [terminal, chrome, editor])
+
+        app.cards['favorites'].menu_button.clicked()
+        next(widget for widget in widgets(Gtk.Button) if widget.get_label() == 'Add apps').clicked()
+        description = next(entry for entry in widgets(Gtk.Entry) if entry.get_placeholder_text() == 'Row description')
+        description.set_text('Reference')
+        next(widget for widget in widgets(Gtk.Button) if widget.get_label() == 'Add row').clicked()
+        move_up = next(widget for widget in widgets(Gtk.Button)
+                       if widget.get_accessible().get_name() == 'Move Reference up')
+        move_up.clicked()
+        self.assertEqual(app.profile['favorite_rows'], ['Reference', 'Development'])
+        app.save()
+        app.reload()
+        self.assertEqual(app.profile['favorite_rows'], ['Reference', 'Development'])
+
+    def test_app_rail_recent_and_favourites_have_different_controls(self):
+        app, Gtk = self.app, self.native.Gtk
+        recent = {'id': 'recent.desktop', 'name': 'Recent fixture', 'icon': ''}
+        pinned = {'id': 'pinned.desktop', 'name': 'Favourite fixture', 'icon': ''}
+        other = {'id': 'other.desktop', 'name': 'Other favourite', 'icon': ''}
+        app.receive_apps({'history': [recent, pinned], 'pinned': [pinned, other],
+                          'catalog': [recent, pinned, other], 'running': ['recent.desktop']})
+
+        def names():
+            return [item.get_accessible().get_name() for item in app.rail_body.get_children()
+                    if isinstance(item, Gtk.Button)]
+
+        self.assertEqual(app.profile['appearance']['app_rail_mode'], 'recent')
+        self.assertEqual(names(), ['Recent fixture', 'Favourite fixture'])
+        tile = app.rail_body.get_children()[0].get_child()
+        icon_frame, title = tile.get_children()
+        indicator = next(child for child in icon_frame.get_children()
+                         if child.get_accessible().get_name() == 'App is open')
+        self.assertEqual(indicator.get_halign(), Gtk.Align.END)
+        self.assertEqual(indicator.get_valign(), Gtk.Align.END)
+        self.assertEqual(title.get_text(), 'Recent fixture')
+        with patch.object(app, 'run') as run:
+            app.rail_body.get_children()[0].clicked()
+            run.assert_called_once_with('desktop.py', 'launch', 'recent.desktop')
+        self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
+        with patch.object(app, 'change_rail_favourites') as change:
+            actions = dict(app.app_rail_actions())
+            self.assertEqual(list(actions), ['Edit card', 'Clean recent apps'])
+            actions['Clean recent apps']()
+            change.assert_called_once_with('recent-clean')
+        self.pump()
+        recent_width = app.rail.get_allocated_width()
+        dict(app.app_rail_actions())['Edit card']()
+        self.app_rail_controls()['Show apps'].set_active_id('favorites')
+        self.pump()
+        self.assertEqual(app.rail.get_allocated_width(), recent_width)
+        self.assertEqual(names(), ['Favourite fixture', 'Other favourite'])
+        self.assertEqual(app.profile['appearance']['app_rail_mode'], 'favorites')
+        app.save()
+        with patch.object(app, 'change_rail_favourites', return_value=True) as change:
+            self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'pinned.desktop'))
+            self.assertFalse(app.swap_rail_favourites('recent.desktop', 'pinned.desktop'))
+            self.assertTrue(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
+            change.assert_called_once_with('pin-swap', 'pinned.desktop', 'other.desktop')
+        actions = dict(app.app_rail_actions())
+        self.assertEqual(list(actions), ['Edit card', 'Add apps'])
+        actions['Add apps']()
+        self.assertEqual(app.drawer_route[0], 'Add favourites')
+        entries = app.drawer.get_children()[1].get_child().get_child().get_children()[-1]
+        self.assertEqual([entry.get_child().get_accessible().get_name() for entry in entries.get_children()], ['Recent fixture'])
+        with patch.object(app, 'change_rail_favourites') as change:
+            entries.get_children()[0].get_child().clicked()
+            change.assert_called_once_with('pin-add', 'recent.desktop')
+        app.close_panel()
+        app.reload()
+        self.assertEqual(app.profile['appearance']['app_rail_mode'], 'favorites')
+        self.assertEqual(names(), ['Favourite fixture', 'Other favourite'])
+        dict(app.app_rail_actions())['Edit card']()
+        self.app_rail_controls()['Show apps'].set_active_id('recent')
+        self.assertEqual(names(), ['Recent fixture', 'Favourite fixture'])
+
+    def app_rail_controls(self):
+        app, Gtk = self.app, self.native.Gtk
+
+        def descendants(widget):
+            yield widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from descendants(child)
+
+        return {widget.get_accessible().get_name(): widget for widget in descendants(app.drawer)
+                if isinstance(widget, (Gtk.ComboBoxText, Gtk.SpinButton, Gtk.CheckButton))}
+
+    def test_app_rail_position_and_appearance_preview_and_save(self):
+        app, Gtk = self.app, self.native.Gtk
+        app.edit_menu()
+        app.edit_actions['App rail'].clicked()
+        controls = self.app_rail_controls()
+        recent = {'id': 'fixture.desktop', 'name': 'A long application label', 'icon': ''}
+        app.receive_apps({'history': [recent], 'pinned': [recent], 'running': ['fixture.desktop']})
+        controls['Side rail width'].set_value(64)
+        self.pump()
+        recent_width = app.rail.get_allocated_width()
+        self.assertEqual(app.rail.get_size_request().width, 64)
+        self.assertLessEqual(recent_width, 64)
+        controls['Show apps'].set_active_id('favorites')
+        self.pump()
+        self.assertEqual(app.rail.get_allocated_width(), recent_width)
+        controls['Side rail width'].set_value(90)
+        self.assertEqual(app.rail.get_size_request().width, 90)
+        controls['App box rounding'].set_value(3)
+        controls['Position'].set_active_id('right')
+        controls['Alignment'].set_active_id('end')
+        self.pump()
+        viewport = app.rail_scroll.get_child()
+        _, tile_y = app.rail_body.translate_coordinates(viewport, 0, 0)
+        self.assertGreater(tile_y, viewport.get_allocated_height() / 2)
+        self.assertIs(app.main.get_children()[-1], app.rail)
+        self.assertEqual(app.main.get_orientation(), Gtk.Orientation.HORIZONTAL)
+        controls['Position'].set_active_id('bottom')
+        self.assertEqual(app.main.get_orientation(), Gtk.Orientation.VERTICAL)
+        self.assertEqual(app.rail_body.get_orientation(), Gtk.Orientation.HORIZONTAL)
+        controls['Bottom rail width (%)'].set_value(35)
+        self.pump()
+        self.assertAlmostEqual(app.rail.get_allocated_width(), app.main.get_allocated_width() * .35, delta=1)
+        controls['Bottom rail width (%)'].set_value(60)
+        controls['Bottom rail height (px)'].set_value(130)
+        controls['Alignment'].set_active_id('center')
+        controls['App text size'].set_value(18)
+        controls['App icon size'].set_value(48)
+        self.pump()
+        self.assertAlmostEqual(app.rail.get_allocated_width(), app.main.get_allocated_width() * .6, delta=1)
+        bottom_height = controls['Bottom rail height (px)'].get_value_as_int()
+        self.assertGreater(bottom_height, 130)
+        self.assertEqual(app.rail.get_allocated_height(), bottom_height)
+        icon_frame, title = app.rail_body.get_children()[0].get_child().get_children()
+        indicator = next(child for child in icon_frame.get_children()
+                         if child.get_accessible().get_name() == 'App is open')
+        dot_x, dot_y = indicator.translate_coordinates(icon_frame, 0, 0)
+        self.assertTrue(indicator.get_mapped())
+        self.assertEqual(dot_x + indicator.get_allocated_width(), icon_frame.get_allocated_width())
+        self.assertEqual(dot_y + indicator.get_allocated_height(), icon_frame.get_allocated_height())
+        _, title_y = title.translate_coordinates(icon_frame, 0, 0)
+        self.assertGreaterEqual(title_y, icon_frame.get_allocated_height())
+        tile_x, _ = app.rail_body.translate_coordinates(app.rail, 0, 0)
+        self.assertAlmostEqual(tile_x + app.rail_body.get_allocated_width() / 2,
+                               app.rail.get_allocated_width() / 2, delta=1)
+        pinned = [{'id': f'app-{index}.desktop', 'name': f'App {index}', 'icon': ''}
+                  for index in range(24)]
+        app.receive_apps({'history': [recent], 'pinned': pinned})
+        self.pump()
+        scrollbar = app.rail_scroll.get_hadjustment()
+        self.assertGreater(scrollbar.get_upper(), scrollbar.get_page_size())
+        scrollbar.set_value(scrollbar.get_upper() - scrollbar.get_page_size())
+        last_tile = app.rail_body.get_children()[-1]
+        tile_x, _ = last_tile.translate_coordinates(app.rail_scroll, 0, 0)
+        self.assertGreaterEqual(tile_x, 0)
+        self.assertLessEqual(tile_x + last_tile.get_allocated_width(), app.rail_scroll.get_allocated_width())
+        controls['Show app names'].set_active(False)
+        first_tile = app.rail_body.get_children()[0]
+        icon_box = first_tile.get_child()
+        self.assertFalse(any(isinstance(widget, Gtk.Label) for widget in icon_box.get_children()))
+        self.assertEqual(first_tile.get_accessible().get_name(), 'App 0')
+        self.assertIn('App 0', first_tile.get_tooltip_text())
+        controls['Rail opacity'].set_value(.24)
+        controls['App box opacity'].set_value(.35)
+        controls['App animation'].set_active_id('wiggle')
+        app.save()
+        app.reload()
+        self.assertEqual(app.profile['appearance']['app_rail_position'], 'bottom')
+        self.assertEqual(app.profile['appearance']['app_rail_width'], 90)
+        self.assertAlmostEqual(app.profile['appearance']['app_rail_opacity'], .24)
+        self.assertEqual(app.profile['appearance']['app_rail_bottom_width'], 60)
+        self.assertEqual(app.profile['appearance']['app_rail_bottom_height'], bottom_height)
+        self.assertEqual(app.profile['appearance']['app_rail_alignment'], 'center')
+        self.assertEqual(app.profile['appearance']['recent_text_size'], 18)
+        self.assertEqual(app.profile['appearance']['recent_icon_size'], 48)
+        self.assertFalse(app.profile['appearance']['app_rail_show_names'])
+        self.assertEqual(app.profile['appearance']['app_tile_radius'], 3)
+        self.assertEqual(app.profile['appearance']['app_tile_opacity'], .35)
+        self.assertEqual(app.profile['appearance']['app_rail_effect'], 'wiggle')
+
+    def test_bottom_rail_fits_selected_icon_size_with_labels_and_animation(self):
+        app, Gtk = self.app, self.native.Gtk
+        item = {'id': 'fixture.desktop', 'name': 'Fixture app', 'icon': ''}
+        app.receive_apps({'history': [item], 'running': [item['id']]})
+        app.open_settings('App rail')
+        controls = self.app_rail_controls()
+        controls['Position'].set_active_id('bottom')
+        controls['Bottom rail height (px)'].set_value(75)
+        controls['App text size'].set_value(14)
+        controls['App icon size'].set_value(40)
+
+        def tile_parts():
+            content = app.rail_body.get_children()[0].get_child()
+            frame = content.get_children()[0]
+            image = next(child for child in frame.get_children() if isinstance(child, Gtk.Image))
+            indicator = next(child for child in frame.get_children()
+                             if child.get_accessible().get_name() == 'App is open')
+            return content, frame, image, indicator
+
+        self.pump()
+        content, frame, image, indicator = tile_parts()
+        self.assertEqual(image.get_pixel_size(), 40)
+        dot_x, _ = indicator.translate_coordinates(frame, 0, 0)
+        image_x, _ = image.translate_coordinates(frame, 0, 0)
+        self.assertGreaterEqual(dot_x - image_x - image.get_allocated_width(), 4)
+        controls['Show app names'].set_active(False)
+        self.pump()
+        self.assertEqual(tile_parts()[2].get_pixel_size(), 40)
+        controls['Show app names'].set_active(True)
+        controls['App icon size'].set_value(70)
+        self.pump()
+        self.assertEqual(tile_parts()[2].get_pixel_size(), 70)
+        controls['App animation'].set_active_id('bounce')
+        self.pump()
+        self.assertGreater(app.rail.get_allocated_height(), 75)
+        tile = app.rail_body.get_children()[0]
+        _, tile_y = tile.translate_coordinates(app.rail_scroll, 0, 0)
+        self.assertGreaterEqual(tile_y, 0)
+        self.assertLessEqual(tile_y + tile.get_allocated_height(), app.rail_scroll.get_allocated_height())
+
+    def test_compact_bottom_rail_scales_icons_when_shrunk(self):
+        app, Gtk = self.app, self.native.Gtk
+        item = {'id': 'fixture.desktop', 'name': 'Fixture app', 'icon': ''}
+        app.receive_apps({'history': [item]})
+        app.open_settings('App rail')
+        controls = self.app_rail_controls()
+        controls['Position'].set_active_id('bottom')
+        controls['Show app names'].set_active(False)
+        controls['App icon size'].set_value(40)
+        controls['App animation'].set_active_id('bounce')
+
+        for height, expected_icon in ((48, 16), (32, 13), (80, 16)):
+            controls['Bottom rail height (px)'].set_value(height)
+            self.pump()
+            self.assertEqual(app.rail.get_allocated_height(), height)
+            tile = app.rail_body.get_children()[0].get_child()
+            image = tile.get_children()[0].get_children()[0]
+            self.assertIsInstance(image, Gtk.Image)
+            self.assertEqual(image.get_pixel_size(), expected_icon)
+            self.assertEqual(app.profile['appearance']['recent_icon_size'], 16)
+
+        controls['App icon size'].set_value(40)
+        self.pump()
+        self.assertEqual(controls['Bottom rail height (px)'].get_value_as_int(), 104)
+        self.assertEqual(app.rail.get_allocated_height(), 104)
+
+    def test_side_rail_width_and_icon_size_are_linked(self):
+        app = self.app
+        app.open_settings('App rail')
+        controls = self.app_rail_controls()
+        controls['Position'].set_active_id('right')
+        width = controls['Side rail width'].get_value_as_int()
+        icons = controls['App icon size'].get_value_as_int()
+        controls['App icon size'].set_value(icons + 10)
+        self.assertEqual(controls['Side rail width'].get_value_as_int(), width + 10)
+        controls['Side rail width'].set_value(width + 4)
+        self.assertEqual(controls['App icon size'].get_value_as_int(), icons + 4)
+        self.pump()
+        self.assertEqual(app.rail.get_allocated_width(), width + 4)
+
+    def test_rail_remembers_sizes_for_each_position_after_reload(self):
+        app = self.app
+        app.open_settings('App rail')
+        controls = self.app_rail_controls()
+
+        def side_sizes():
+            return (controls['Side rail width'].get_value_as_int(),
+                    controls['App icon size'].get_value_as_int())
+
+        def bottom_sizes():
+            return (controls['Bottom rail width (%)'].get_value_as_int(),
+                    controls['Bottom rail height (px)'].get_value_as_int(),
+                    controls['App icon size'].get_value_as_int())
+
+        controls['Position'].set_active_id('left')
+        controls['Side rail width'].set_value(130)
+        left = side_sizes()
+        controls['Position'].set_active_id('right')
+        self.assertEqual(side_sizes(), left)
+        controls['Side rail width'].set_value(150)
+        controls['App icon size'].set_value(left[1] + 10)
+        right = side_sizes()
+        controls['Position'].set_active_id('bottom')
+        self.assertEqual(bottom_sizes()[2], right[1])
+        controls['Bottom rail height (px)'].set_value(88)
+        controls['Bottom rail width (%)'].set_value(50)
+        bottom = bottom_sizes()
+        self.assertNotEqual(right[1], bottom[2])
+
+        app.save()
+        app.reload()
+        app.open_settings('App rail')
+        controls = self.app_rail_controls()
+        self.assertEqual(bottom_sizes(), bottom)
+        for position, expected in (('left', left), ('right', right)):
+            controls['Position'].set_active_id(position)
+            self.assertEqual(side_sizes(), expected)
+        controls['Position'].set_active_id('bottom')
+        self.assertEqual(bottom_sizes(), bottom)
+        app.cancel()
 
     def test_recent_apps_rail_can_be_hidden_and_restored(self):
         app, Gtk = self.app, self.native.Gtk
         previous = app.canvas_size
-        app.open_settings('Cards')
+        app.open_settings('App rail')
         def descendants(widget):
             yield widget
             if isinstance(widget, Gtk.Container):
                 for child in widget.get_children():
                     yield from descendants(child)
         rail_toggle = next(widget for widget in descendants(app.drawer)
-                           if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'Show Recent Apps rail')
+                           if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'Show app rail')
         rail_toggle.set_active(False)
         self.pump()
         self.assertFalse(app.rail.get_visible())

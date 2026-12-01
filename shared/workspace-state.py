@@ -118,7 +118,8 @@ def listen(root):
                         buffer = lines.pop()
                         if any(line.startswith('closewindow>>') for line in lines):
                             time.sleep(.15)  # Coalesce close/open replacements before deciding.
-                            return_home_if_empty(root)
+                            if not (root / 'disabled').exists():
+                                return_home_if_empty(root)
                             refresh = True
                         else:
                             refresh = any(line.partition('>>')[0] in EVENTS for line in lines)

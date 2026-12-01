@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(dirname "$(dirname "$(realpath "$0")")")
-[ -f "$root/disabled" ] && exit 0
+startup_enabled() {
+    [ ! -f "$root/disabled" ] ||
+        python3 "$root/scripts/dashboard-control.py" --root "$root" rail-enabled >/dev/null 2>&1
+}
+startup_enabled || exit 0
 cd "$root"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/poedeck"
 mkdir -p "$cache"
@@ -18,11 +22,11 @@ if python3 "$root/scripts/dashboard_native.py" --root "$root" --control status >
     python3 "$root/scripts/dashboard_native.py" --root "$root" --control reload
     exit 0
 fi
-[ -f "$root/disabled" ] && exit 0
+startup_enabled || exit 0
 setsid python3 "$root/scripts/dashboard_native.py" --root "$root" 9>&- &
 native_pid=$!
 for ((attempt=0; attempt<50; attempt++)); do
-    [ -f "$root/disabled" ] && exit 0
+    startup_enabled || exit 0
     if python3 "$root/scripts/dashboard_native.py" --root "$root" --control status >/dev/null 2>&1; then exit 0; fi
     kill -0 "$native_pid" 2>/dev/null || { wait "$native_pid"; exit 1; }
     sleep .1

@@ -37,7 +37,7 @@ Existing saved layouts start in Day-to-day.
 
 Use **Edit → Decks** to add a blank deck, start from a template, duplicate,
 rename, or remove a deck. Changes apply on Save. Configure local project folders
-and NAS or server endpoints under **Edit → Add / hide cards**. Dev displays the
+and NAS or server endpoints in each card’s **⋯ → Settings**. Dev displays the
 Git branch and working-tree status of the folders you choose and can open them
 in a terminal or supported editor.
 
@@ -52,16 +52,42 @@ Spotify's Development Mode requires the app owner's Premium account and
 limits who can use the app. PoeDeck stores authorization locally with
 user-only access. Use **Disconnect Spotify** to remove the local authorization.
 
-Add **Favorite Apps** under **Edit → Add / hide cards**. In the card, use
-**Manage** to select apps, create named rows, and choose a sort order for the
-current layout. Sort by order added, alphabetically, by local focus frequency,
-or manually. In Manual mode, drag tiles onto other tiles to reorder or onto row
-headings to move them. Each row wraps as needed. Resize the
+Add **Favorite Apps** under **Edit → Add / hide cards**. Open its **⋯ → Settings**
+to set card opacity, choose Static, Bounce, or Wiggle for icons, or use **Add apps** to pick installed apps and create named
+rows. **Order cards** lets you sort by order added, alphabetically, by local focus
+frequency, or manually. Drop one tile onto another to swap their places.
+PoeDeck keeps the resulting arrangement as the manual order. In Manual mode,
+drop a tile onto a row heading to move it there. Each row wraps as needed. Resize the
 card to fit more tiles at the same icon size. **All apps** opens Rofi's app
-search, or Walker when Rofi is unavailable. Hide the separate **Recent Apps**
-rail from **Add / hide cards** to give the card canvas more space.
+search, or Walker when Rofi is unavailable. Use the up and down arrows in **Add apps**
+to reorder named rows. Right-click anywhere on the app rail for **Edit card**,
+then use **Show apps** to choose **Recent** or **Favourites**.
+In **Favourites**, the menu also offers **Add apps** with a searchable list of
+installed apps and icons. Drag an app onto another to swap their places, or drop
+it outside the rail to remove it from Favourites. In **Recent**, the menu offers
+**Clean recent apps**, which keeps currently open apps and clears closed apps.
+Under **Edit → App rail**, choose whether to show the rail and move it left,
+right, or bottom. Set the side width or the bottom rail's width and minimum height.
+Below 64 px, the bottom rail reduces padding and scales icons down as needed.
+Increasing icon size also increases the bottom rail’s height or the side rail’s width.
+Reducing that dimension reduces the icon size. Left, right and bottom remember
+their own dimensions and icon size. A position’s first use inherits the current settings.
+Align apps to the top, middle or bottom on a side rail, or left, middle or right
+on the bottom rail. The same page controls app name visibility, text and icon sizes, tile rounding
+and opacity, rail background and border opacity, and icon animation. Open apps have a dot.
+Enable **Show rail on all workspaces** to keep the rail on the dashboard’s monitor
+when you leave workspace 1 or turn off the dashboard with QuickLauncher.
+The standalone rail reserves space at the selected edge for tiled windows.
+Hyprland applies its outer gaps inside the remaining area. The dashboard uses its
+embedded rail when visible. **Show app rail** hides both placements.
+Right-click the standalone rail to edit its settings or manage apps.
 
 ## Edit
+
+Edit opens a centered menu with rows for **Cards**, **Appearance**, and
+**Decks & layouts**. Escape or × goes back one page. **Save** applies the
+entire draft and **Cancel** restores the saved settings. Open a card’s
+**⋯** menu for its settings. Useful details, such as source errors, appear above them.
 
 The header puts the PoeDeck logo on the left, date and time in the middle,
 and controls on the right. Kernel, uptime, package counts, and updates share
@@ -76,13 +102,13 @@ PoeDeck also reads explicit color pairs from the ML4W palette when present.
 A theme can set `$wallpaper_gradient_start` and `$wallpaper_gradient_end` in
 `colors.scss` to supply a specific pair.
 
-On compatible ML4W versions, a normal PoeDeck install adds **Wallpaper Palette**
-under **Fastfetch** in the ML4W sidebar. Choose **Classic** or **Two-color**.
-If an ML4W update replaces the integration, run `poedeck reload` to restore it.
-Reload keeps your palette preference, per-wallpaper overrides, and dashboard
-layout. If ML4W's files are incompatible with the bundled patch, PoeDeck reports
-the mismatch before editing them. A first install with `--no-integrate` skips
-palette integration. PoeDeck updates preserve and repair existing integration.
+Add the **PoeDeck** card from **Edit → Add / hide cards** to see the installed
+version, source, package backend, and wallpaper palette. The **Classic** and
+**Two-color** buttons repair compatible ML4W wallpaper scripts before applying
+the selected mode. The choice is saved with PoeDeck and reapplied by
+`poedeck reload`. **Repair & reload** also restores the palette after an ML4W
+update. The controls live in PoeDeck. Compatible older package installs can
+recover their release details from the matching updater log.
 
 The **Edit** menu shows a description when you hover over each option. Under
 **Appearance**, choose one installed font for the dashboard. Under **Clock & date**,
@@ -111,16 +137,16 @@ The **Edit** button beside **Packages** provides:
   when the spacing matches. Invalid placements roll back. Use **Save**, **Cancel**,
   **Undo**, **Redo**, or **Reset layout**. Ctrl+Z and Ctrl+Shift+Z/Ctrl+Y work in
   layout mode; Escape cancels the editing session.
-- **Refresh intervals**: each card lists its data sources with seconds and
+- **Card refresh intervals**: each card lists its data sources with seconds and
   increment/decrement controls. Performance has separate CPU, temperature, GPU
   and RAM intervals. Intervals range from 1 second to 24 hours. Restore defaults
   is available. Changes take effect when saved.
-- **Appearance**: preview background opacity, font size, spacing, history graphs,
-  graph range and snap grid. **Recent Apps text size** (9–24 px) and **Recent Apps
-  icon size** (16–80 px) adjust the app rail independently. These also apply to
-  pinned apps, preview immediately, and are saved per profile. Save keeps changes;
-  Cancel restores the saved view.
-- **Add / hide cards**: control visibility and configure optional cards.
+- **Appearance**: preview colours, transparency, fonts, card corners, spacing, history graphs,
+  graph range and snap grid.
+- **App rail**: choose the view, position, dimensions and alignment, and preview changes
+  to the tiles. Rail settings are saved per layout.
+- **Add / hide cards**: control which cards appear in the current layout.
+  Configure optional data sources in each card’s settings.
 - **Profiles**: duplicate, rename, delete or reset profiles. Daily, Monitoring and
   Minimal are supplied. Each profile has its own card selection, appearance,
   intervals and separate layouts for each display/resolution.
@@ -265,7 +291,7 @@ Weather locations are chosen in **Edit → Cards → Weather location**. Search 
 
 Weather shows original local SVG condition artwork, a condition-coloured current summary and a three-day forecast with high/low temperatures and precipitation probabilities. Clear nights use moon artwork. Icons are static and add no animation timers or image downloads.
 
-Each card’s ⋯ editor includes inline − / + refresh controls for that card only, with a directly editable seconds value and Save/Cancel. The complete interval list remains under the dashboard’s top-right **Edit → Refresh intervals**. Cards such as Notes and Tasks need no polling interval.
+Each card’s ⋯ editor includes inline − / + refresh controls for that card only, with a directly editable seconds value and Save/Cancel. The complete interval list remains under the dashboard’s top-right **Edit → Card refresh intervals**. Cards such as Notes and Tasks need no polling interval.
 
 Adding or hiding cards preserves the existing layout, including narrow custom cards. New cards use free space first. On a full dashboard, cards in the chosen column share the height reduction equally. Adding a card does not extend the scroll area; additions are refused if minimum usable sizes cannot be maintained. **Edit → Fit cards to screen** compacts an existing tall layout while retaining columns and gaps. Hidden cards remember their previous slot and return there when it is still free.
 
@@ -315,11 +341,11 @@ list within the same authenticated operation. Cancelling authentication preserve
 the last successful list. No passwordless privilege rules or root services are
 installed. The normal dashboard continues to run as your user.
 
-Card titles are centred and emphasized. Use a card’s ⋯ menu to choose its background colour inside the dashboard; Selecting a colour previews it immediately; Save keeps it and Use theme default resets it. Save keeps changes and Cancel restores the previous appearance.
+Card titles are centred and emphasized. Use a card’s **⋯ → Settings** to preview its background colour. **Use layout background** restores the shared card colour. Save keeps changes and Cancel restores the previous appearance.
 
 Open **PoeDeck Settings** from your app launcher or **Edit → Appearance** for width, height and content size. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per profile. Use **Card edge spacing** to set separate left, right, and bottom margins for the cards and Recent Apps rail. Use **Fit cards to screen** to extend an existing saved layout into newly available space.
 
-Use **Edit → Colours & transparency** to adjust background opacity and choose a colour for one card or all cards. Applying a colour to All cards replaces every individual override, including hidden cards. Later individual edits affect only that card. Opening the editor does not change colours, and Cancel restores the previous settings.
+Use **Edit → Appearance → Colours & transparency** to adjust background opacity and choose a colour for one card or all cards. Applying a colour to All cards replaces every individual override, including hidden cards. Later individual edits affect only that card. Opening the editor does not change colours, and Cancel restores the previous settings.
 
 
 ## APT development preview

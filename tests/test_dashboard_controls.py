@@ -40,6 +40,35 @@ class DashboardControl(unittest.TestCase):
             self.assertEqual((root / 'settings.json').read_text(), '{"keep": true}')
             self.assertEqual((root / 'scripts/start.sh').read_text(), '#!/bin/sh\nexit 0\n')
 
+    def test_disable_signals_visibility_without_stopping_the_rail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / 'scripts'
+            scripts.mkdir()
+            (scripts / 'start.sh').touch()
+            native = scripts / 'dashboard_native.py'
+            native.touch()
+            result = c.subprocess.CompletedProcess([], 0)
+            with patch.object(c.subprocess, 'run', return_value=result) as notify, \
+                 patch.object(c.subprocess, 'Popen') as start:
+                c.switch(root, 'disable')
+                self.assertTrue((root / 'disabled').exists())
+                self.assertEqual(notify.call_args.args[0][-2:], ['--control', 'visibility'])
+                start.assert_not_called()
+
+    def test_standalone_rail_startup_requires_visible_rail_in_active_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'dashboard.json'
+            appearance = {'app_rail_standalone': True, 'show_recent_apps': True}
+            data = {'active_profile': 'Daily', 'profiles': {'Daily': {'appearance': appearance}}}
+            command = [c.sys.executable, str(SCRIPT), '--root', tmp, 'rail-enabled']
+            path.write_text(json.dumps(data))
+            self.assertEqual(c.subprocess.run(command, check=False).returncode, 0)
+            appearance['show_recent_apps'] = False
+            path.write_text(json.dumps(data))
+            self.assertEqual(c.subprocess.run(command, check=False).returncode, 1)
+
     def test_disabled_startup_does_not_launch_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'poedeck'

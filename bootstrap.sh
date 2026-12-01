@@ -45,10 +45,13 @@ poedeck_install_latest() {
         return 0
     fi
     printf 'Installing PoeDeck %s (%s)\n' "$POEDECK_RELEASE_TAG" "$POEDECK_RELEASE_COMMIT"
+    local -a origin=("POEDECK_INSTALL_TAG=$POEDECK_RELEASE_TAG"
+                     "POEDECK_INSTALL_COMMIT=$POEDECK_RELEASE_COMMIT"
+                     "POEDECK_INSTALL_REPOSITORY=${POEDECK_REPOSITORY:-https://github.com/cyberpoe-uk/PoeDeck.git}")
     if [[ ! -t 0 ]] && { true </dev/tty; } 2>/dev/null; then
-        bash "$POEDECK_RELEASE_DIR/install.sh" "$@" </dev/tty
+        env "${origin[@]}" bash "$POEDECK_RELEASE_DIR/install.sh" "$@" </dev/tty
     else
-        bash "$POEDECK_RELEASE_DIR/install.sh" "$@"
+        env "${origin[@]}" bash "$POEDECK_RELEASE_DIR/install.sh" "$@"
     fi
 }
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

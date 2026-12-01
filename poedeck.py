@@ -56,6 +56,23 @@ def restore_ml4w_palette(root, *, activate=True):
         print(f'WARNING: Could not check the ML4W palette integration: {exc}', file=sys.stderr)
 
 
+def configure_ml4w_palette(root, action):
+    script = root / 'scripts/ml4w-palette.py'
+    config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
+    command = [sys.executable, script, '--root', root, '--config', config]
+    if action == 'repair':
+        command.extend(('--repair', '--activate'))
+    else:
+        command.extend(('--mode', action))
+    run(command)
+    manifest_path = root / 'install.json'
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text())
+        if not manifest.get('ml4w_palette_integration'):
+            manifest['ml4w_palette_integration'] = True
+            atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
+
+
 def atomic(path, text, mode=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name)
@@ -354,6 +371,8 @@ def install(args, root):
     manifest.update({'bin': str(binpath), 'backup': str(backup), 'settings_launcher': str(launcher),
                      'package_backend': 'apt' if apt_platform() else 'pacman',
                      'ml4w_palette_integration': palette_enabled})
+    metadata = runpy.run_path(os.fspath(root / 'scripts/dashboard_install.py'))
+    manifest['installation'] = metadata['provenance'](SOURCE)
     if not args.no_integrate:
         previous = hypr.read_text()
         atomic(hypr, without_hook(previous).rstrip() + '\n\n' + hook_text(root) + '\n', hypr.stat().st_mode & 0o777)
@@ -376,7 +395,7 @@ def install(args, root):
         except (OSError, subprocess.SubprocessError) as exc:
             print(f'WARNING: Dashboard installed. Power-profile integration needs attention: {exc}', file=sys.stderr)
 
-    if (not args.no_start and not (root / 'disabled').exists() and
+    if (not args.no_start and
             os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') and os.environ.get('WAYLAND_DISPLAY')):
         try:
             refresh(root)
@@ -439,6 +458,7 @@ def main():
     ins.add_argument('--no-start', action='store_true', help=argparse.SUPPRESS)
     for name in ('render', 'reload', 'doctor', 'uninstall', 'start', 'stop', 'enable', 'disable', 'update'):
         sub.add_parser(name)
+    sub.add_parser('palette').add_argument('palette_action', choices=('classic', 'faithful', 'repair'))
     sub.add_parser('theme').add_argument('wallpaper')
     sub.add_parser('power', help='manage automatic power profiles').add_argument('power_action', choices=['status', 'enable', 'disable'])
     args = parser.parse_args()
@@ -474,6 +494,8 @@ def main():
         uninstall(root)
     elif args.action == 'power':
         run([sys.executable, root / 'scripts/power-control.py', args.power_action])
+    elif args.action == 'palette':
+        configure_ml4w_palette(root, args.palette_action)
     elif args.action == 'theme':
         theme(root, args.wallpaper)
     return 0

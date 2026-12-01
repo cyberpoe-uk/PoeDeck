@@ -28,6 +28,15 @@ def validate_update_target(root):
         raise RuntimeError('The update control points to another dashboard. Reinstall the intended dashboard to repair the bar integration.')
 
 
+def rail_enabled(root):
+    try:
+        data = json.loads((root / 'dashboard.json').read_text())
+        appearance = data['profiles'][data['active_profile']]['appearance']
+        return appearance.get('app_rail_standalone') is True and appearance.get('show_recent_apps', True) is True
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return False
+
+
 def switch(root, action):
     if not (root / 'scripts/start.sh').is_file():
         raise RuntimeError('Dashboard is not installed.')
@@ -44,8 +53,12 @@ def switch(root, action):
             marker.write_text('Dashboard disabled\n')
             native = root / 'scripts/dashboard_native.py'
             if native.is_file():
-                subprocess.run(['python3', str(native), '--root', str(root), '--control', 'quit'],
-                               check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                result = subprocess.run([sys.executable, str(native), '--root', str(root), '--control', 'visibility'],
+                                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                if result.returncode and rail_enabled(root):
+                    with (root / 'toggle.log').open('a') as log:
+                        subprocess.Popen([str(root / 'scripts/start.sh')], stdout=log, stderr=log,
+                                         start_new_session=True)
 
 
 def module(root):
@@ -139,7 +152,7 @@ def run_update(root):
                 update_status('running', 'Starting', .05)
                 install_update(root, log)
                 # Keep launch suppression active until the replacement surface is ready.
-                if not (root / 'disabled').exists():
+                if not (root / 'disabled').exists() or rail_enabled(root):
                     update_status('running', 'Restarting', .9)
                     subprocess.run(['bash', str(root / 'scripts/start.sh')],
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -274,10 +287,12 @@ def install_quickshell(root, statusbar=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument('action', choices=['status', 'toggle', 'enable', 'disable', 'waybar', 'quickshell', 'update', 'update-run'])
+    parser.add_argument('action', choices=['status', 'rail-enabled', 'toggle', 'enable', 'disable', 'waybar', 'quickshell', 'update', 'update-run'])
     parser.add_argument('--config', type=Path)
     args = parser.parse_args()
     root = args.root.expanduser().resolve()
+    if args.action == 'rail-enabled':
+        raise SystemExit(0 if rail_enabled(root) else 1)
     if args.action == 'status':
         if not (root / 'scripts/start.sh').is_file():
             print(json.dumps({'text': '', 'tooltip': 'Dashboard not installed'}))
