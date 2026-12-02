@@ -1,5 +1,3 @@
-# PoeDeck
-
 <p align="center">
   <img src="assets/dashboard-logo.png" alt="PoeDeck" width="480">
 </p>
