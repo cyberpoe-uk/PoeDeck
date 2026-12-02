@@ -1532,7 +1532,8 @@ class Dashboard:
         monitor=monitors[index] if index<len(monitors) else {}
         monitor_name=monitor.get('name') or self.monitor.get_model() or 'monitor'
         bounds=self.monitor.get_geometry()
-        self.display_key=f'{monitor_name}:{bounds.width}x{bounds.height}@{self.monitor.get_scale_factor()}'
+        self.display_key = monitor_name
+        self.display_description = f'{monitor_name}: {bounds.width}×{bounds.height}'
         if not getattr(self,'monitor_signal',None):
             self.monitor_signal=self.monitor.connect('notify::geometry',self.monitor_changed)
 
@@ -2112,10 +2113,27 @@ class Dashboard:
                               window.get_allocated_width(), window.get_allocated_height())
         return False
 
+    def saved_layout_key(self):
+        layouts = self.profile['layouts']
+        if self.display_key in layouts:
+            return self.display_key
+        # Older PoeDeck releases saved a separate layout for each resolution.
+        # Prefer the largest saved canvas among layouts covering the same cards.
+        visible = set(self.profile['visible'])
+        candidates = []
+        for key, layout in layouts.items():
+            monitor, _, dimensions = key.rpartition(':')
+            match = re.fullmatch(r'(\d+)x(\d+)@\d+', dimensions)
+            if monitor == self.display_key and match:
+                candidates.append((len(visible.intersection(layout)), int(match[1]) * int(match[2]), key))
+        return max(candidates)[2] if candidates else self.display_key
+
     def build_cards(self):
-        saved=self.profile['layouts'].get(self.display_key)
-        if saved is not None and any(key not in saved for key in self.profile['visible']):
-            width,height=self.profile.get('layout_sizes',{}).get(self.display_key,self.canvas_size)
+        source = self.saved_layout_key()
+        saved = self.profile['layouts'].get(source)
+        if saved is not None and saved and any(key not in saved for key in self.profile['visible']):
+            saved = self.profile['layouts'][self.display_key] = deepcopy(saved)
+            width,height=self.profile.get('layout_sizes',{}).get(source,self.canvas_size)
             original_height=height
             plan={key:deepcopy(saved[key]) for key in self.profile['visible'] if key in saved}
             for key in self.profile['visible']:
@@ -2141,7 +2159,8 @@ class Dashboard:
     def layout_for_size(self,width,height):
         zoom=self.profile['appearance'].get('scale',1)
         logical_width,logical_height=width/zoom,height/zoom
-        saved=self.profile['layouts'].get(self.display_key,{})
+        source = self.saved_layout_key()
+        saved=self.profile['layouts'].get(source,{})
         starter=self.profile.get('starter_layout',{})
         # Existing user geometry always wins; add/hide does not reset other cards.
         if set(self.cards).issubset(saved): layout={key:deepcopy(saved[key]) for key in self.cards}
@@ -2162,8 +2181,15 @@ class Dashboard:
                     process_rect[3]-=extra/height
                     share_rect[1]-=extra/height; share_rect[3]+=extra/height
         minima={key:card.content.get_preferred_height()[0]+2 for key,card in self.cards.items()}
-        reference_height=self.profile.get('layout_sizes',{}).get(self.display_key,[width,height])[1] if set(self.cards).issubset(saved) else height
-        fitted,_=fit_layout_height(layout,width,reference_height,height,self.profile['appearance']['spacing']*zoom,minima)
+        reference_width, reference_height = (self.profile.get('layout_sizes', {}).get(source, (width, height))
+                                             if set(self.cards).issubset(saved) else (width, height))
+        gap = self.profile['appearance']['spacing'] * zoom
+        ratio = min(width / reference_width, height / reference_height)
+        if ratio < 1:
+            scaled, _ = fit_layout_height(layout, width, height, height, gap * ratio, minima)
+            if scaled is not None:
+                return scaled
+        fitted,_=fit_layout_height(layout,width,reference_height,height,gap,minima)
         if fitted is not None:layout=fitted
         return layout
 
@@ -2210,7 +2236,9 @@ class Dashboard:
         self.fixed.move(card,round(x*width),round(y*height))
 
     def store_layout(self):
-        saved=self.profile['layouts'].setdefault(self.display_key,{})
+        layouts = self.profile['layouts']
+        source = self.saved_layout_key()
+        saved = layouts.setdefault(self.display_key, deepcopy(layouts.get(source, {})))
         saved.update(deepcopy(self.layout))
         self.profile.setdefault('layout_sizes',{})[self.display_key]=list(self.canvas_size)
 
@@ -2328,7 +2356,7 @@ class Dashboard:
     def reset_layout(self):
         if not self.transaction: return
         self.transaction.checkpoint()
-        self.profile['layouts'].pop(self.display_key,None)
+        self.profile['layouts'][self.display_key] = {}
         self.profile.get('layout_sizes',{}).pop(self.display_key,None)
         self.reflow(); self.store_layout(); self.update_edit_buttons()
 
@@ -2731,7 +2759,7 @@ class Dashboard:
             def changed(widget,k=key):
                 appearance[k]=widget.get_value_as_int()
                 self.apply_appearance()
-                if k=='spacing' and self.display_key not in self.profile['layouts']: self.reflow()
+                if k=='spacing' and self.saved_layout_key() not in self.profile['layouts']: self.reflow()
             spin.connect('value-changed',changed); line.pack_end(spin,False,False,0); parent.pack_start(line,False,False,0)
         for title,key in [('Show history graphs','graphs'),('Snap cards and show alignment guides','snap')]:
             check=Gtk.CheckButton.new_with_label(title); check.set_active(appearance[key])
@@ -3308,7 +3336,7 @@ class Dashboard:
         parent.pack_start(button('Rename current layout',lambda:self.rename_profile(entry.get_text())),False,False,0)
         parent.pack_start(button('Delete current layout',self.delete_profile),False,False,0)
         parent.pack_start(label('Daily balances the existing cards. Monitoring gives Performance more space. Minimal starts with five essential cards. Switch using the Layouts picker.',wrap=True),False,False,0)
-        parent.pack_start(label('Display: '+self.display_key,'muted',True),False,False,0)
+        parent.pack_start(label('Display: '+self.display_description,'muted',True),False,False,0)
         parent.pack_start(button('Reset current display layout',self.reset_profile_layout),False,False,0)
 
     def profile_name(self,name):
@@ -4050,7 +4078,7 @@ class Dashboard:
                     'length':media.get('length_seconds',0),'playing':playing,'sampled':media.get('sampled_at',time.monotonic())})
                 uri=media.get('uri','')
                 if playing and 'spotify' in media.get('player','').lower() and uri: atomic_json(self.root/'state/spotify-last.json',{'uri':uri})
-        if 'shares' in changed and self.display_key not in self.profile['layouts']:
+        if 'shares' in changed and self.saved_layout_key() not in self.profile['layouts']:
             self.reflow()
         if 'calendar' in changed and self.calendar_selection is not None:
             self.select_calendar_date(self.calendar_selection)
