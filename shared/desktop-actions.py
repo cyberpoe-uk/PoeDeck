@@ -182,6 +182,64 @@ def app_lists(apps, windows=None):
             'history': history_items[:12]}
 
 
+def workspace_key(workspace):
+    identifier = workspace.get('id')
+    name = workspace.get('name', '')
+    if type(identifier) is int and identifier > 0:
+        return str(identifier)
+    if (type(identifier) is int and identifier <= -1337 and isinstance(name, str)
+            and re.fullmatch(r'[^\x00-\x1f\x7f]{1,120}', name)):
+        return 'name:' + name
+    return None
+
+
+def workspace_strip(apps, windows):
+    try:
+        active = json.loads(call('hyprctl', 'activeworkspace', '-j'))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        active = {}
+    try:
+        available = json.loads(call('hyprctl', 'workspaces', '-j'))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        available = []
+    records = {}
+    if isinstance(available, list):
+        for workspace in available:
+            if isinstance(workspace, dict) and (key := workspace_key(workspace)):
+                records[key] = {'key': key, 'name': str(workspace.get('name') or key), 'apps': []}
+    current = workspace_key(active) if isinstance(active, dict) else None
+    if current:
+        records[current] = {'key': current, 'name': str(active.get('name') or current), 'apps': []}
+    def focus_order(window):
+        order = window.get('focusHistoryID')
+        return order if type(order) is int and order >= 0 else float('inf')
+
+    for window in sorted(windows, key=focus_order):
+        if not window.get('mapped', True) or not isinstance(window.get('workspace'), dict):
+            continue
+        workspace = window['workspace']
+        key = workspace_key(workspace)
+        if not key:
+            continue
+        entry = records.setdefault(key, {'key': key, 'name': str(workspace.get('name') or key), 'apps': []})
+        match = match_app(apps, window.get('initialClass', ''), window.get('class', ''))
+        item = ({'name': match['name'], 'icon': match['icon']} if match else
+                {'name': window.get('class') or 'Application', 'icon': 'application-x-executable'})
+        if item not in entry['apps']:
+            entry['apps'].append(item)
+    ordered = sorted(records.values(), key=lambda item: (1, item['name'].casefold()) if item['key'].startswith('name:')
+                     else (0, int(item['key'])))
+    return {'active': current, 'items': ordered}
+
+
+def switch_workspace(key):
+    if not key or not re.fullmatch(r'(?:[1-9][0-9]*|name:[^\x00-\x1f\x7f]{1,120})', key):
+        raise ValueError('Invalid workspace.')
+    target = json.dumps(key, ensure_ascii=False)
+    if not hypr_eval(f'hl.dispatch(hl.dsp.focus({{workspace = {target}}}))'):
+        call('hyprctl', 'dispatch', 'workspace', key)
+
+
 def hypr_eval(code):
     try:
         return call('hyprctl', 'eval', code) == 'ok'
@@ -314,12 +372,6 @@ def open_calendar(apps, root):
         notify('No calendar application was found. Install a calendar app or choose one in settings.json.')
 
 
-def ui_paused(root):
-    try:
-        return (root / 'state/refresh-paused').read_text().strip() == 'true'
-    except OSError:
-        return False
-
 def record_focus_usage(identifier):
     """Count focus switches by desktop ID and keep the counts local."""
     path = STATE.with_name('app-usage.json')
@@ -348,8 +400,6 @@ def listen():
     usage = record_focus_usage(None)
     def emit():
         nonlocal previous, indexed, apps, catalog, focused, usage
-        if ui_paused(ROOT):
-            return
         if time.monotonic() - indexed > 30 or not apps:
             apps, indexed = applications(), time.monotonic()
             catalog = [{key: app[key] for key in ('id', 'name', 'icon')}
@@ -364,7 +414,8 @@ def listen():
                 usage = record_focus_usage(focused)
         running = sorted({app['id'] for window in windows if
                           (app := match_app(apps, window.get('initialClass', ''), window.get('class', '')))})
-        data = json.dumps({**app_lists(apps, windows), 'catalog': catalog, 'usage': usage, 'running': running})
+        data = json.dumps({**app_lists(apps, windows), 'catalog': catalog, 'usage': usage, 'running': running,
+                           'workspaces': workspace_strip(apps, windows)})
         if data != previous:
             print(data, flush=True)
             previous = data
@@ -385,7 +436,11 @@ def listen():
                         buffer += chunk.decode(errors='replace')
                         lines = buffer.split('\n')
                         buffer = lines.pop()
-                        if not any(line.partition('>>')[0] in ('activewindow', 'activewindowv2', 'openwindow', 'closewindow') for line in lines):
+                        events = ('activewindow', 'activewindowv2', 'openwindow', 'closewindow',
+                                  'workspace', 'workspacev2', 'movewindow', 'movewindowv2',
+                                  'focusedmon', 'focusedmonv2', 'renameworkspace', 'createworkspace',
+                                  'createworkspacev2', 'destroyworkspace', 'destroyworkspacev2')
+                        if not any(line.partition('>>')[0] in events for line in lines):
                             continue
                     emit()
         except (OSError, KeyError):
@@ -395,13 +450,16 @@ def listen():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('listen', 'recent', 'recent-clean', 'launch', 'pin', 'pin-add', 'pin-remove', 'pin-swap', 'media', 'calendar', 'launcher'))
+    parser.add_argument('action', choices=('listen', 'recent', 'recent-clean', 'launch', 'pin', 'pin-add', 'pin-remove', 'pin-swap', 'media', 'calendar', 'launcher', 'workspace'))
     parser.add_argument('identifier', nargs='?')
     parser.add_argument('target', nargs='?')
     parser.add_argument('--root', type=Path, default=ROOT)
     args = parser.parse_args()
     if args.action == 'listen':
         listen()
+        return
+    if args.action == 'workspace':
+        switch_workspace(args.identifier)
         return
     if args.action == 'launcher':
         launcher = shutil.which('rofi')

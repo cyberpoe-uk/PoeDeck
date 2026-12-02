@@ -134,6 +134,34 @@ class RecentApplications(unittest.TestCase):
             self.assertEqual(desktop.history(), ['example.desktop'])
 
 
+class Workspaces(unittest.TestCase):
+    def test_current_workspace_and_open_apps_exclude_special_workspaces(self):
+        apps = {'firefox.desktop': app('firefox'), 'code.desktop': app('code')}
+        windows = [
+            {**window('firefox'), 'workspace': {'id': 2, 'name': '2'}},
+            {**window('firefox'), 'workspace': {'id': 2, 'name': '2'}},
+            {**window('code'), 'workspace': {'id': -1337, 'name': 'Development'}},
+            {**window('code'), 'workspace': {'id': -99, 'name': 'special:scratch'}},
+        ]
+        with patch.object(desktop, 'call', side_effect=[
+            '{"id":3,"name":"3"}', '[{"id":5,"name":"5"},{"id":-99,"name":"special:scratch"}]'
+        ]):
+            strip = desktop.workspace_strip(apps, windows)
+        self.assertEqual(strip, {'active': '3', 'items': [
+            {'key': '2', 'name': '2', 'apps': [{'name': 'Firefox', 'icon': 'firefox'}]},
+            {'key': '3', 'name': '3', 'apps': []},
+            {'key': '5', 'name': '5', 'apps': []},
+            {'key': 'name:Development', 'name': 'Development', 'apps': [{'name': 'Code', 'icon': 'code'}]},
+        ]})
+
+    def test_switch_workspace_uses_validated_dispatch_target(self):
+        with patch.object(desktop, 'hypr_eval', return_value=True) as dispatch:
+            desktop.switch_workspace('3')
+            dispatch.assert_called_once_with('hl.dispatch(hl.dsp.focus({workspace = "3"}))')
+            with self.assertRaises(ValueError):
+                desktop.switch_workspace('special:scratch')
+
+
 class Activation(unittest.TestCase):
     def test_existing_window_is_focused_without_launching_a_duplicate(self):
         with patch.object(desktop, 'clients', return_value=[window('firefox')]), \

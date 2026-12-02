@@ -236,23 +236,18 @@ def without_hook(text):
 
 
 def chosen_name(args, root):
-    current = 'PoeDeck'
-    path = root / 'settings.json'
-    if path.is_file():
+    value = args.name
+    if value is None:
         try:
-            value = json.loads(path.read_text()).get('name')
-            if isinstance(value, str) and value.strip():
-                current = value.strip()
+            saved = json.loads((root / 'settings.json').read_text())
+            value = saved.get('name') if isinstance(saved, dict) else None
         except (OSError, ValueError):
             pass
-    if args.name is not None:
-        value = args.name.strip()
-    elif args.non_interactive or not sys.stdin.isatty():
-        value = current
+        value = value.strip() if isinstance(value, str) and value.strip() else 'PoeDeck'
     else:
-        value = input(f'Dashboard subtitle [{current}]: ').strip() or current
+        value = value.strip()
     if not 1 <= len(value) <= 32 or any(ord(char) < 32 for char in value):
-        raise ValueError('Dashboard subtitle must contain 1–32 printable characters.')
+        raise ValueError('Dashboard name must contain 1–32 printable characters.')
     return value
 
 
@@ -270,6 +265,53 @@ def retire_legacy_surface(root):
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     migration.stop_legacy_surface(root)
+
+
+def show_install_banner():
+    if not sys.stdout.isatty():
+        return
+    version = os.environ.get('POEDECK_INSTALL_TAG') or (SOURCE / 'VERSION').read_text().strip()
+    color = 'NO_COLOR' not in os.environ and os.environ.get('TERM') != 'dumb'
+    white = '\033[97m' if color else ''
+    purple = '\033[38;5;141m' if color else ''
+    reset = '\033[0m' if color else ''
+    art = (
+        (' ╭─────────╮ ', '████  ▄██▄  █████', '████   █████  ▄████  █   █', 183),
+        ('╭┤ ● ● ●   │ ', '█   █ █  █  █    ', '█   █  █      █      █  █ ', 183),
+        ('││ ▄▄▄  ▂▄ │ ', '████  █  █  ████ ', '█   █  ████   █      ███  ', 177),
+        ('││ ███  ██ │ ', '█     █  █  █    ', '█   █  █      █      █  █ ', 141),
+        ('╰┤ ▀▀▀  ▀▀ │ ', '█     ▀██▀  █████', '████   █████  ▀████  █   █', 135),
+        (' ╰─────────╯ ', '                 ', '                         ', 135),
+    )
+    print()
+    if shutil.get_terminal_size().columns >= 58 and sys.stdout.encoding:
+        try:
+            '╭█'.encode(sys.stdout.encoding)
+        except UnicodeEncodeError:
+            print(f'  {white}Poe{purple}Deck{reset}')
+        else:
+            for icon, poe, deck, shade in art:
+                tint = f'\033[38;5;{shade}m' if color else ''
+                print(f'  {tint}{icon}{white}{poe}  {tint}{deck}{reset}'.rstrip())
+    else:
+        print(f'  {white}Poe{purple}Deck{reset}')
+    print(f'  {purple}Desktop dashboard installer{reset}  {version}\n', flush=True)
+
+
+def show_install_progress(completed, label):
+    total = 5
+    percent = 100 * completed // total
+    if not sys.stdout.isatty():
+        print(f'[{percent:3d}%] {label}', flush=True)
+        return
+
+    width = max(10, min(30, shutil.get_terminal_size().columns - 13))
+    filled = width * completed // total
+    color = 'NO_COLOR' not in os.environ and os.environ.get('TERM') != 'dumb'
+    purple = '\033[38;5;141m' if color else ''
+    reset = '\033[0m' if color else ''
+    bar = f"{purple}{'#' * filled}{reset}{'-' * (width - filled)}"
+    print(f'\n  [{bar}] {percent:3d}%\n  {label}', flush=True)
 
 
 def install(args, root):
@@ -298,8 +340,10 @@ def install(args, root):
         print(f'Would install CLI: {binpath}')
         print('No integration requested.' if args.no_integrate else f'Would append a managed block to {hypr}')
         return
+    show_install_progress(0, 'Preparing dependencies' if not args.skip_deps else 'Using installed dependencies')
     if not args.skip_deps:
         dependencies()
+    show_install_progress(1, 'Backing up existing settings')
     # Versioned snapshots are never overwritten; uninstall does not delete user data.
     backup = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeck/backups' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     backup.mkdir(parents=True, mode=0o700)
@@ -326,6 +370,7 @@ def install(args, root):
             preserved[preserved_name] = path.read_bytes()
         elif (legacy_backup / preserved_name).is_file():
             preserved[preserved_name] = (legacy_backup / preserved_name).read_bytes()
+    show_install_progress(2, 'Installing dashboard files')
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -387,6 +432,7 @@ def install(args, root):
         model['atomic_json'](root / 'dashboard.json', data)
     shutil.copy2(SOURCE / 'poedeck.py', root / 'poedeck.py')
     shutil.copy2(SOURCE / 'pacman-packages.txt', root / 'pacman-packages.txt')
+    show_install_progress(3, 'Configuring launchers and desktop integration')
     render(root)
     if not args.no_integrate:
         run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
@@ -422,6 +468,7 @@ def install(args, root):
         atomic(matugen, clean_theme.rstrip() + '\n\n' + block)
         manifest['matugen_config'] = str(matugen)
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
+    show_install_progress(4, 'Checking icons and finishing setup')
     ensure_kora_icons()
     if palette_enabled:
         restore_ml4w_palette(root, activate=not args.no_start or args.no_integrate)
@@ -438,6 +485,7 @@ def install(args, root):
             refresh(root)
         except OSError as exc:
             print(f'WARNING: PoeDeck was installed but could not be refreshed automatically: {exc}', file=sys.stderr)
+    show_install_progress(5, 'PoeDeck installation complete')
     print(f'Installed. Backup: {backup}\nRun ~/.local/bin/poedeck doctor, then ~/.local/bin/poedeck start.')
     print('Log in again to activate workspace protection, or reload Hyprland after reviewing the appended block.')
 
@@ -503,6 +551,7 @@ def main():
     if args.action == 'install':
         if os.geteuid() == 0:
             raise RuntimeError('Run as your desktop user, without sudo. Only package installation uses sudo.')
+        show_install_banner()
         install(args, root)
     elif args.action == 'doctor':
         return doctor(root)

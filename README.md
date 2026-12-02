@@ -7,7 +7,7 @@ work, development, or homelab monitoring, with separate card layouts and app
 shortcuts.
 
 [Install](#start-poedeck) · [Dashboard](#dashboard) · [Apps rail](#apps-rail) ·
-[Compatibility](#distribution-compatibility) · [Updates](#update-poedeck)
+[Examples](#examples) · [Compatibility](#distribution-compatibility) · [Updates](#update-poedeck)
 
 ## Start PoeDeck
 
@@ -40,7 +40,7 @@ For the same stable code as the website installer, check out a
 
 ## Dashboard
 
-[![Live PoeDeck dashboard on Arch Linux showing system metrics, snapshots, media and calendar](assets/screenshots/dashboard.png)](assets/screenshots/dashboard.png)
+[![PoeDeck sample dashboard showing system cards, calendar, favourites and the bottom Apps rail](assets/screenshots/dashboard.png)](assets/screenshots/dashboard.png)
 
 - **Decks and layouts** — Start with Day-to-day, Dev, or Homelab. Add, rename, or
   remove decks and save different card layouts within them.
@@ -68,16 +68,30 @@ the rail to remove it.
 
 Place the rail on the left, right, or bottom. Each position remembers its own
 dimensions and icon size. Choose icons-only or labels, alignment, animation, and
-opacity. **Show rail on all workspaces** lets the rail reserve space outside the
-dashboard so tiled windows keep their Hyprland gaps. It can stay available
-when the dashboard is switched off through QuickLauncher.
+opacity. The workspace viewer highlights your current workspace. Click a workspace
+to switch to it. Turn on **Show empty workspaces** to include slots 1–5. Higher
+workspaces appear when they are active or have open apps.
+
+**Show rail on all workspaces** lets the rail reserve space outside the dashboard
+so tiled windows keep their Hyprland gaps. It can stay available when you turn the
+dashboard off through QuickLauncher.
 
 <p align="center">
   <img src="assets/screenshots/app-rail-settings.png" alt="PoeDeck App rail settings for visibility, placement, sizing, and icon appearance" width="656">
 </p>
 
-Screenshots were captured on Arch Linux with Hyprland. Private details in the
-dashboard overview are redacted.
+Screenshots show the current PoeDeck interface rendered on Arch Linux with
+sample app and system data.
+
+## Examples
+
+- **Build a daily layout.** Start with **Day-to-day**, add System, Calendar, and
+  Favourite Apps, then open **Edit → Layouts** to save your arrangement.
+- **Keep a launcher on other workspaces.** Open **Edit → App rail**, select
+  **Favourites**, set **Position** to **Bottom**, and enable **Show rail on all
+  workspaces**. Right-click the rail and choose **Add apps**.
+- **Set up a homelab view.** Switch to **Homelab** and add cards for shares,
+  containers, and snapshots. Configure each integration in that card’s settings.
 
 ## Distribution compatibility
 

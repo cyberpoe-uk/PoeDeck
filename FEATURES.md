@@ -70,7 +70,9 @@ Under **Edit → App rail**, choose whether to show the rail and move it left,
 right, or bottom. Set the side width or the bottom rail's width and minimum height.
 Below 64 px, the bottom rail reduces padding and scales icons down as needed.
 Increasing icon size also increases the bottom rail’s height or the side rail’s width.
-Reducing that dimension reduces the icon size. Left, right and bottom remember
+The bottom rail keeps the selected icon size as it grows, with a 24 px baseline
+that scales down only when space is tight. Reducing a side rail's width reduces
+its icon size. Left, right and bottom remember
 their own dimensions and icon size. A position’s first use inherits the current settings.
 Align apps to the top, middle or bottom on a side rail, or left, middle or right
 on the bottom rail. The same page controls app name visibility, text and icon sizes, tile rounding
@@ -81,6 +83,12 @@ The standalone rail reserves space at the selected edge for tiled windows.
 Hyprland applies its outer gaps inside the remaining area. The dashboard uses its
 embedded rail when visible. **Show app rail** hides both placements.
 Right-click the standalone rail to edit its settings or manage apps.
+The workspace strip shows the current workspace and other workspaces with open apps.
+Click a workspace to switch to it. On the bottom rail, the strip sits to the
+left of centered apps, or in the middle when apps are aligned left or right.
+**Show empty workspaces** includes slots 1–5. Higher-numbered workspaces appear
+when they have open apps or are active.
+Turn it off in the App rail settings if you prefer to show only apps.
 
 ## Edit
 

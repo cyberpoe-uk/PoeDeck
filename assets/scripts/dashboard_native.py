@@ -30,7 +30,7 @@ gi.require_version('GtkLayerShell', '0.1')
 from gi.repository import Gtk, Gdk, Gio, GLib, GLibUnix, GdkPixbuf, Pango, PangoCairo, GtkLayerShell
 
 from dashboard_model import (CARDS, REFRESH, SOURCES, SOURCE_TITLES,
-    DEFAULT_APPEARANCE, CARD_RADIUS_LIMIT, APP_RAIL_MODES, APP_RAIL_MIN_WIDTH, APP_RAIL_MAX_WIDTH, APP_RAIL_BOTTOM_WIDTH, APP_RAIL_BOTTOM_HEIGHT, APP_RAIL_COMPACT_HEIGHT, APP_RAIL_POSITION_SIZES, HEALTH_CHECKS, CLOCK_OPTIONS, CLOCK_TIME_FORMATS, CLOCK_DATE_FORMATS,
+    DEFAULT_APPEARANCE, CARD_RADIUS_LIMIT, APP_RAIL_MODES, APP_RAIL_MIN_WIDTH, APP_RAIL_MAX_WIDTH, APP_RAIL_BOTTOM_WIDTH, APP_RAIL_BOTTOM_HEIGHT, APP_RAIL_COMPACT_HEIGHT, APP_RAIL_MIN_BOTTOM_ICON_SIZE, APP_RAIL_POSITION_SIZES, HEALTH_CHECKS, CLOCK_OPTIONS, CLOCK_TIME_FORMATS, CLOCK_DATE_FORMATS,
     DECK_TEMPLATES, deck_names, switch_deck, change_deck, FAVORITE_SORTS, favorite_order,
     Settings, Transaction, History, atomic_json, read_json,
     default_layout, valid_move, resolve_layout, insert_card, fit_layout_height, fill_layout, spaced, central_drop_target, measure_gaps, transform, validate)
@@ -1325,6 +1325,16 @@ class Dashboard:
         self.rail_layout = box(True, 6)
         self.rail_layout.set_border_width(8)
         self.rail.add(self.rail_layout)
+        self.workspace_strip = box(True, 4)
+        self.workspace_buttons = box(True, 5)
+        self.workspace_scroll = scroll(self.workspace_buttons)
+        self.workspace_scroll.set_propagate_natural_height(True)
+        self.workspace_strip.pack_start(self.workspace_scroll, False, False, 0)
+        self.workspace_divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        self.workspace_divider.set_no_show_all(True)
+        self.workspace_strip.pack_start(self.workspace_divider, False, False, 0)
+        self.workspace_strip.set_no_show_all(True)
+        self.rail_layout.pack_start(self.workspace_strip, False, False, 0)
         self.rail_body = box(True, 7)
         self.rail_scroll = scroll(self.rail_body)
         self.rail_layout.pack_start(self.rail_scroll, True, True, 0)
@@ -1648,13 +1658,23 @@ class Dashboard:
             border-color: {mix('border', 'accent', .85)};
         }}
         button:focus {{ box-shadow: inset 0 0 0 2px {colors['accent']}; }}
+        button.rail-workspace {{
+            background: {rgba('layout_card', .78)}; border-color: {colors['border']};
+            border-radius: 8px; padding: 2px 5px; min-height: 0;
+        }}
+        button.rail-workspace:hover {{ background: {button_hover}; }}
+        button.rail-workspace-current {{
+            background: {button_selected}; border-color: {colors['accent']};
+            box-shadow: inset 0 0 0 1px {colors['accent']};
+        }}
+        .rail-workspace label {{ font-size: {max(10, round(font * .85))}px; }}
         button.rail-tile {{
             background: {rail_gradient(.47, .22)}; border-color: {rgba('border', tile_opacity)};
             border-radius: {appearance['app_tile_radius']}px;
             padding-left: 4px; padding-right: 4px;
             box-shadow: inset 0 -1px 0 {rgba('foreground', .18)};
         }}
-        .rail.rail-compact button.rail-tile {{ min-height: 0; padding-top: 2px; padding-bottom: 2px; }}
+        .rail.rail-compact button.rail-tile {{ min-height: 0; padding-top: 0; padding-bottom: 0; }}
         button.rail-tile:focus, button.rail-tile.favorite-drop {{ box-shadow: inset 0 0 0 2px {colors['accent']}; }}
         button.rail-tile:hover {{ background: {rail_gradient(.63, .28)}; }}
         button.rail-tile:active {{ background: {rail_gradient(.70, .34)}; }}
@@ -1703,7 +1723,6 @@ class Dashboard:
         self.main.set_spacing(round(appearance['spacing']*zoom))
         self.main.set_margin_start(appearance['card_margin_left'])
         self.main.set_margin_end(appearance['card_margin_right'])
-        self.main.set_margin_bottom(appearance['card_margin_bottom'])
         if hasattr(self, 'rail'):
             self.position_app_rail()
         if hasattr(self,'zoom_label'): self.zoom_label.set_text(f'{round(zoom*100)}%')
@@ -1749,9 +1768,17 @@ class Dashboard:
         self.main.set_orientation(Gtk.Orientation.VERTICAL if bottom else Gtk.Orientation.HORIZONTAL)
         if parent is self.main:
             self.main.reorder_child(self.rail, 0 if position == 'left' else -1)
-        self.rail_layout.set_orientation(axis)
         compact = bottom and appearance['app_rail_bottom_height'] < APP_RAIL_COMPACT_HEIGHT
-        self.rail_layout.set_border_width(3 if compact else 8)
+        inset = 3 if compact else 8
+        self.rail_layout.set_border_width(0 if bottom else inset)
+        self.rail_layout.set_margin_start(inset if bottom else 0)
+        self.rail_layout.set_margin_end(inset if bottom else 0)
+        self.rail_layout.set_margin_top(0 if compact or not bottom else inset)
+        self.rail_layout.set_margin_bottom(4 if bottom else 0)
+        embedded_bottom = bottom and not standalone and appearance['show_recent_apps']
+        bottom_margin = appearance['card_margin_bottom']
+        self.main.set_margin_bottom(0 if embedded_bottom else bottom_margin)
+        self.board_view.set_margin_bottom(bottom_margin if embedded_bottom else 0)
         style = self.rail.get_style_context()
         if compact:
             style.add_class('rail-compact')
@@ -1763,7 +1790,8 @@ class Dashboard:
         alignment = {'start': Gtk.Align.START, 'center': Gtk.Align.CENTER,
                      'end': Gtk.Align.END}[appearance['app_rail_alignment']]
         self.rail_body.set_halign(alignment if bottom else Gtk.Align.FILL)
-        self.rail_body.set_valign(Gtk.Align.CENTER if bottom else alignment)
+        self.rail_body.set_valign(Gtk.Align.END if bottom else alignment)
+        self.arrange_rail_contents()
         zoom = appearance['scale']
         width = round(appearance['app_rail_width'] * zoom)
         if bottom:
@@ -1787,7 +1815,7 @@ class Dashboard:
                 }
                 for side, anchored in anchors.items():
                     GtkLayerShell.set_anchor(self.rail_window, side, anchored)
-                    GtkLayerShell.set_margin(self.rail_window, side, 8 if anchored else 0)
+                    GtkLayerShell.set_margin(self.rail_window, side, 8 if anchored and not bottom else 0)
                 if not bottom:
                     self.rail_window.resize(width, 1)
             self.rail_window.set_visible(standalone)
@@ -1797,8 +1825,11 @@ class Dashboard:
         requested = round(appearance['app_rail_bottom_height'] * appearance['scale'])
         style = self.rail.get_style_context()
         border = style.get_border(style.get_state())
-        insets = border.top + border.bottom + 2 * self.rail_layout.get_border_width()
-        height = max(requested, self.rail_body.get_preferred_height().minimum_height + insets)
+        insets = border.top + border.bottom + self.rail_layout.get_margin_top() + self.rail_layout.get_margin_bottom()
+        app_height = self.rail_body.get_preferred_height().minimum_height
+        workspace_height = (self.workspace_strip.get_preferred_height().minimum_height
+                            if self.workspace_strip.get_visible() else 0)
+        height = max(requested, max(app_height, workspace_height) + insets)
         if self.bottom_rail_slot.get_size_request().height != height:
             self.bottom_rail_slot.set_size_request(-1, height)
         standalone = self.rail.get_parent() is self.rail_window
@@ -2773,17 +2804,21 @@ class Dashboard:
             elif key == 'recent_icon_size' and value > previous:
                 zoom = appearance['scale']
                 if bottom:
+                    previous = max(previous, APP_RAIL_MIN_BOTTOM_ICON_SIZE)
                     current = max(appearance[dimension],
                                   math.ceil(self.bottom_rail_slot.get_size_request().height / zoom))
                     minimum = value + math.ceil(self.compact_rail_overhead(appearance) / zoom)
-                    new_dimension = max(current + value - previous, min(minimum, APP_RAIL_COMPACT_HEIGHT))
+                    if current < APP_RAIL_COMPACT_HEIGHT and minimum <= current:
+                        new_dimension = current
+                    else:
+                        new_dimension = max(current + value - previous, min(minimum, APP_RAIL_COMPACT_HEIGHT))
                     limit = APP_RAIL_BOTTOM_HEIGHT[1]
                 else:
                     padding = 30 + (8 if appearance['app_rail_effect'] != 'none' else 0)
                     new_dimension = max(appearance[dimension] + value - previous, value + math.ceil(padding / zoom))
                     limit = APP_RAIL_MAX_WIDTH
                 changes[dimension] = min(limit, round(new_dimension))
-            elif key == dimension and value < previous:
+            elif not bottom and key == dimension and value < previous:
                 changes['recent_icon_size'] = max(16, round(appearance['recent_icon_size'] - (previous - value)))
             self.transaction.checkpoint()
             appearance.update(changes)
@@ -2835,6 +2870,8 @@ class Dashboard:
         section('Rail layout')
         toggle('Show app rail', 'show_recent_apps')
         toggle('Show rail on all workspaces', 'app_rail_standalone')
+        toggle('Show workspace strip', 'app_rail_show_workspaces')
+        toggle('Show empty workspaces', 'app_rail_show_empty_workspaces')
         choice('Show apps', 'app_rail_mode', APP_RAIL_MODES.items())
         position = choice('Position', 'app_rail_position', (('left', 'Left'), ('right', 'Right'), ('bottom', 'Bottom')))
         choice('Alignment', 'app_rail_alignment', (('start', 'Top / Left'), ('center', 'Middle'), ('end', 'Bottom / Right')))
@@ -2846,20 +2883,24 @@ class Dashboard:
         width_scale.get_accessible().set_name('Adjust bottom rail width')
         bottom_width.pack_end(width_scale, False, False, 0)
         height_control, bottom_height = spin('Bottom rail height (px)', 'app_rail_bottom_height', APP_RAIL_BOTTOM_HEIGHT)
-        height_control.set_tooltip_text('Below 64 px the rail reduces padding and caps icon size to fit. Taller rails grow to fit the chosen icons and labels.')
+        height_control.set_tooltip_text('Short rails shrink icons only when needed. Increasing height keeps the selected icon size.')
 
         def update_dimensions(widget):
             bottom = widget.get_active_id() == 'bottom'
             side_width.set_sensitive(not bottom)
             bottom_width.set_sensitive(bottom)
             bottom_height.set_sensitive(bottom)
-
-        position.connect('changed', update_dimensions)
-        update_dimensions(position)
+            icon_size, handler = spins['recent_icon_size']
+            minimum = APP_RAIL_MIN_BOTTOM_ICON_SIZE if bottom else 16
+            with icon_size.handler_block(handler):
+                icon_size.set_range(minimum, 80)
+                icon_size.set_value(max(minimum, appearance['recent_icon_size']))
 
         section('Icons and labels')
         toggle('Show app names', 'app_rail_show_names')
         spin('App icon size', 'recent_icon_size', (16, 80))
+        position.connect('changed', update_dimensions)
+        update_dimensions(position)
         spin('App text size', 'recent_text_size', (9, 24))
         choice('App animation', 'app_rail_effect', (('none', 'Off'), ('bounce', 'Bounce'), ('wiggle', 'Wiggle')))
 
@@ -4051,9 +4092,99 @@ class Dashboard:
         tile.connect('destroy', stop)
         return frame
 
+    def arrange_rail_contents(self):
+        appearance = self.profile['appearance']
+        bottom = appearance['app_rail_position'] == 'bottom'
+        alignment = appearance['app_rail_alignment']
+        inline = bottom and self.workspace_strip.get_visible()
+        arrangement = (bottom, inline, alignment if inline else None)
+        if arrangement == getattr(self, 'rail_arrangement', None):
+            return
+        self.rail_arrangement = arrangement
+        layout = self.rail_layout
+        for child in layout.get_children():
+            layout.remove(child)
+        layout.set_orientation(Gtk.Orientation.HORIZONTAL if bottom else Gtk.Orientation.VERTICAL)
+        self.workspace_divider.set_visible(not bottom)
+        self.workspace_scroll.set_propagate_natural_width(bottom)
+        self.workspace_scroll.set_max_content_width(260 if bottom else -1)
+        self.workspace_scroll.set_min_content_width(56 if inline else 0)
+        self.rail_scroll.set_min_content_width(68 if inline else 0)
+        self.rail_scroll.set_propagate_natural_width(inline)
+        self.workspace_strip.set_valign(Gtk.Align.END if bottom else Gtk.Align.FILL)
+        self.rail_scroll.set_valign(Gtk.Align.END if inline else Gtk.Align.FILL)
+        if not inline:
+            layout.pack_start(self.workspace_strip, False, False, 0)
+            layout.pack_start(self.rail_scroll, True, True, 0)
+        elif alignment == 'center':
+            layout.set_center_widget(self.rail_scroll)
+            layout.pack_start(self.workspace_strip, False, True, 0)
+        else:
+            layout.set_center_widget(self.workspace_strip)
+            pack_apps = layout.pack_start if alignment == 'start' else layout.pack_end
+            pack_apps(self.rail_scroll, False, True, 0)
+
+    def render_workspace_strip(self, workspaces, bottom):
+        appearance = self.profile['appearance']
+        items = workspaces.get('items', []) if appearance['app_rail_show_workspaces'] else []
+        current = workspaces.get('active')
+        if appearance['app_rail_show_empty_workspaces'] and current and appearance['app_rail_show_workspaces']:
+            # Keep the first five slots available even before Hyprland creates them.
+            slots = tuple(str(number) for number in range(1, 6))
+            entries = {item['key']: item for item in items
+                       if item['key'] in slots or item['apps'] or item['key'] == current}
+            for key in slots:
+                entries.setdefault(key, {'key': key, 'name': key, 'apps': []})
+            items = sorted(entries.values(), key=lambda item: (1, item['name'].casefold())
+                           if item['key'].startswith('name:') else (0, int(item['key'])))
+        else:
+            items = [item for item in items if item['apps'] or item['key'] == current]
+        side_width = self.rail.get_size_request().width
+        signature = (items, current, bottom, side_width)
+        if signature == getattr(self, 'workspace_strip_signature', None):
+            return
+        self.workspace_strip_signature = signature
+        clear(self.workspace_buttons)
+        if not items:
+            self.workspace_strip.hide()
+            self.arrange_rail_contents()
+            return
+        self.workspace_buttons.set_orientation(Gtk.Orientation.HORIZONTAL if bottom else Gtk.Orientation.VERTICAL)
+        self.workspace_buttons.set_halign(Gtk.Align.CENTER if bottom else Gtk.Align.FILL)
+        self.workspace_scroll.set_policy(Gtk.PolicyType.AUTOMATIC if bottom else Gtk.PolicyType.NEVER,
+                                         Gtk.PolicyType.NEVER if bottom else Gtk.PolicyType.AUTOMATIC)
+        self.workspace_scroll.set_max_content_height(64 if bottom else 170)
+        for item in items:
+            key = item['key']
+            active = key == current
+            tile = Gtk.Button()
+            style = tile.get_style_context()
+            style.add_class('rail-workspace')
+            if active:
+                style.add_class('rail-workspace-current')
+            caption = f"Workspace {item['name']}" + (' · Current' if active else '')
+            tile.get_accessible().set_name(caption)
+            names = ', '.join(app['name'] for app in item['apps'])
+            tile.set_tooltip_text(f'{caption}\n{names}' if names else caption)
+            tile.connect('clicked', lambda _widget, target=key: self.run('desktop.py', 'workspace', target))
+            content = box(False, 4)
+            title = label(item['name'])
+            title.set_max_width_chars(10 if bottom else 3 if key.startswith('name:') else 2)
+            title.set_ellipsize(Pango.EllipsizeMode.END)
+            content.pack_start(title, False, False, 0)
+            two_icon_width = 90 if key.startswith('name:') else 78
+            icon_limit = 2 if bottom or side_width >= two_icon_width else 1
+            icon_size = 13 if not bottom and side_width < 90 else 15
+            for app in item['apps'][:icon_limit]:
+                content.pack_start(application_icon(app['icon'], icon_size), False, False, 0)
+            tile.add(content)
+            self.workspace_buttons.pack_start(tile, False, False, 0)
+        reveal(self.workspace_strip)
+        self.arrange_rail_contents()
+
     def compact_rail_overhead(self, appearance):
-        # Rail and button borders, 3 px rail inset and 2 px button padding on each edge.
-        overhead = 14 + (5 if appearance['app_rail_effect'] != 'none' else 0)
+        # Two borders and the 4 px inset at the bottom of the rail.
+        overhead = 8 + (4 if appearance['app_rail_effect'] != 'none' else 0)
         if appearance['app_rail_show_names']:
             text = self.rail_body.create_pango_layout('Ag')
             font = text.get_context().get_font_description().copy()
@@ -4070,12 +4201,14 @@ class Dashboard:
         favourites = mode == 'favorites'
         items = payload.get('pinned', []) if favourites else payload.get('history', payload.get('recent', []))
         appearance = self.profile['appearance']
-        icon_size = round(appearance['recent_icon_size'] * appearance.get('scale', 1))
-        effect = appearance['app_rail_effect']
         bottom = appearance['app_rail_position'] == 'bottom'
+        preferred_size = max(appearance['recent_icon_size'], APP_RAIL_MIN_BOTTOM_ICON_SIZE) if bottom else appearance['recent_icon_size']
+        icon_size = round(preferred_size * appearance['scale'])
+        effect = appearance['app_rail_effect']
+        self.render_workspace_strip(payload.get('workspaces', {}), bottom)
         show_names = appearance['app_rail_show_names']
         compact = bottom and appearance['app_rail_bottom_height'] < APP_RAIL_COMPACT_HEIGHT
-        travel = 4 if compact else 8
+        travel = 3 if compact else 8
         if compact:
             height = round(appearance['app_rail_bottom_height'] * appearance['scale'])
             icon_size = min(icon_size, max(12, height - self.compact_rail_overhead(appearance)))
@@ -4086,6 +4219,8 @@ class Dashboard:
         signature = (mode, icon_size, effect, bottom, compact, show_names, appearance['recent_text_size'],
                      [(entry['id'], entry.get('name'), entry.get('icon'), entry['id'] in running) for entry in items])
         if signature == getattr(self, 'rail_signature', None):
+            if bottom:
+                self.fit_bottom_rail()
             return
         self.rail_signature = signature
         clear(self.rail_body)
@@ -4348,6 +4483,7 @@ class Dashboard:
             self.message('Finish your current edits before reloading settings'); return False
         kora_icon_theme.cache_clear()
         self.rail_signature = None
+        self.workspace_strip_signature = None
         self.settings=Settings(self.root); self.populate_profiles(); self.apply_appearance(); self.build_cards()
         self.engine.configure(self.data)
         return self.sync_dashboard_visibility()

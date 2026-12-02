@@ -111,6 +111,7 @@ APP_RAIL_MAX_WIDTH = 280
 APP_RAIL_BOTTOM_WIDTH = (20, 100)
 APP_RAIL_BOTTOM_HEIGHT = (32, 260)
 APP_RAIL_COMPACT_HEIGHT = 64
+APP_RAIL_MIN_BOTTOM_ICON_SIZE = 24
 APP_RAIL_ALIGNMENTS = ('start', 'center', 'end')
 APP_RAIL_MODES = {'recent': 'Recent', 'favorites': 'Favourites'}
 APP_RAIL_POSITION_SIZES = {
@@ -123,7 +124,7 @@ DEFAULT_APPEARANCE = {'card_radius': 10, 'scale': 1.0, 'opacity': .70, 'font_siz
                       'recent_text_size': 14, 'recent_icon_size': 40, 'show_recent_apps': True, 'app_rail_mode': 'recent',
                       'app_rail_position': 'left', 'app_rail_width': 116, 'app_rail_position_sizes': {},
                       'app_rail_bottom_width': 100, 'app_rail_bottom_height': 104, 'app_rail_alignment': 'start',
-                      'app_rail_show_names': True, 'app_rail_standalone': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'none',
+                      'app_rail_show_names': True, 'app_rail_show_workspaces': True, 'app_rail_show_empty_workspaces': False, 'app_rail_standalone': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'none',
                       'app_rail_heading_radius': 11, 'app_tile_radius': 6, 'favorite_icon_effect': 'none', 'app_rail_opacity': None,
                       'font_family': 'JetBrains Mono', 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
 
@@ -412,8 +413,10 @@ def validate_profiles(data):
         if appearance.get('history_minutes') not in (5, 15, 30, 60):
             raise ValueError('History range must be 5, 15, 30 or 60 minutes')
         appearance.setdefault('app_rail_show_names', True)
+        appearance.setdefault('app_rail_show_workspaces', True)
+        appearance.setdefault('app_rail_show_empty_workspaces', False)
         appearance.setdefault('app_rail_standalone', False)
-        if any(type(appearance.get(key)) is not bool for key in ('graphs', 'snap', 'show_recent_apps', 'app_rail_show_names', 'app_rail_standalone')):
+        if any(type(appearance.get(key)) is not bool for key in ('graphs', 'snap', 'show_recent_apps', 'app_rail_show_names', 'app_rail_standalone', 'app_rail_show_workspaces', 'app_rail_show_empty_workspaces')):
             raise ValueError('Display toggles must be enabled or disabled')
         layouts = profile.get('layouts', {})
         if not isinstance(layouts, dict):

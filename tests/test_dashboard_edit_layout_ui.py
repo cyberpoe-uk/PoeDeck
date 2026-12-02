@@ -646,10 +646,10 @@ class EditLayoutGeometry(unittest.TestCase):
         controls = self.app_rail_controls()
         controls['Position'].set_active_id('bottom')
         controls['Show app names'].set_active(False)
-        controls['App icon size'].set_value(40)
+        controls['App icon size'].set_value(24)
         controls['App animation'].set_active_id('bounce')
 
-        for height, expected_icon in ((48, 16), (32, 13), (80, 16)):
+        for height, expected_icon in ((40, 24), (32, 20), (40, 24), (48, 24), (80, 24)):
             controls['Bottom rail height (px)'].set_value(height)
             self.pump()
             self.assertEqual(app.rail.get_allocated_height(), height)
@@ -657,12 +657,24 @@ class EditLayoutGeometry(unittest.TestCase):
             image = tile.get_children()[0].get_children()[0]
             self.assertIsInstance(image, Gtk.Image)
             self.assertEqual(image.get_pixel_size(), expected_icon)
-            self.assertEqual(app.profile['appearance']['recent_icon_size'], 16)
+            self.assertEqual(app.profile['appearance']['recent_icon_size'], 24)
 
+        controls['Bottom rail height (px)'].set_value(40)
+        controls['App icon size'].set_value(28)
+        self.pump()
+        self.assertEqual(app.rail.get_allocated_height(), 40)
+        app_tile = app.rail_body.get_children()[0]
+        image = app_tile.get_child().get_children()[0].get_children()[0]
+        self.assertEqual(image.get_pixel_size(), 28)
+        _, tile_y = app_tile.translate_coordinates(app.rail, 0, 0)
+        gap = app.rail.get_allocated_height() - tile_y - app_tile.get_allocated_height()
+        self.assertEqual(gap, 4)
+
+        controls['Bottom rail height (px)'].set_value(80)
         controls['App icon size'].set_value(40)
         self.pump()
-        self.assertEqual(controls['Bottom rail height (px)'].get_value_as_int(), 104)
-        self.assertEqual(app.rail.get_allocated_height(), 104)
+        self.assertEqual(controls['Bottom rail height (px)'].get_value_as_int(), 92)
+        self.assertEqual(app.rail.get_allocated_height(), 92)
 
     def test_side_rail_width_and_icon_size_are_linked(self):
         app = self.app
@@ -705,7 +717,9 @@ class EditLayoutGeometry(unittest.TestCase):
         controls['Bottom rail height (px)'].set_value(88)
         controls['Bottom rail width (%)'].set_value(50)
         bottom = bottom_sizes()
-        self.assertNotEqual(right[1], bottom[2])
+        self.assertEqual(right[1], bottom[2])
+        controls['App icon size'].set_value(right[1] + 4)
+        bottom = bottom_sizes()
 
         app.save()
         app.reload()
@@ -718,6 +732,91 @@ class EditLayoutGeometry(unittest.TestCase):
         controls['Position'].set_active_id('bottom')
         self.assertEqual(bottom_sizes(), bottom)
         app.cancel()
+
+    def test_app_rail_workspace_strip_highlights_and_switches(self):
+        app, Gtk = self.app, self.native.Gtk
+        workspaces = {'active': '3', 'items': [
+            {'key': '2', 'name': '2', 'apps': [
+                {'name': 'Firefox', 'icon': 'firefox'}, {'name': 'Files', 'icon': 'system-file-manager'},
+            ]},
+            {'key': '3', 'name': '3', 'apps': []},
+            {'key': '5', 'name': '5', 'apps': []},
+        ]}
+        app.receive_apps({'workspaces': workspaces, 'history': [
+            {'id': 'firefox.desktop', 'name': 'Firefox', 'icon': 'firefox'},
+        ]})
+        self.pump()
+        first, second = app.workspace_buttons.get_children()
+        self.assertTrue(second.get_style_context().has_class('rail-workspace-current'))
+        self.assertIn('Firefox', first.get_tooltip_text())
+        with patch.object(app, 'run') as run:
+            first.clicked()
+            run.assert_called_once_with('desktop.py', 'workspace', '2')
+        app.receive_apps({**app.app_lists, 'workspaces': {**workspaces, 'active': '2'}})
+        self.assertTrue(app.workspace_buttons.get_children()[0].get_style_context().has_class('rail-workspace-current'))
+        app.open_settings('App rail')
+        controls = self.app_rail_controls()
+        controls['Position'].set_active_id('left')
+        controls['Side rail width'].set_value(80)
+        self.pump()
+        first = app.workspace_buttons.get_children()[0]
+        icons = [child for child in first.get_child().get_children() if isinstance(child, Gtk.Image)]
+        self.assertEqual(len(icons), 2)
+        self.assertEqual(app.rail.get_allocated_width(), 80)
+        self.assertEqual(len(app.workspace_buttons.get_children()), 1)
+        controls['Show empty workspaces'].set_active(True)
+        buttons = app.workspace_buttons.get_children()
+        self.assertEqual(len(buttons), 5)
+        self.assertEqual(buttons[0].get_accessible().get_name(), 'Workspace 1')
+        self.assertEqual(buttons[-1].get_accessible().get_name(), 'Workspace 5')
+        with patch.object(app, 'run') as run:
+            buttons[-1].clicked()
+            run.assert_called_once_with('desktop.py', 'workspace', '5')
+        extra = [
+            {'key': '6', 'name': '6', 'apps': [{'name': 'Terminal', 'icon': 'utilities-terminal'}]},
+            {'key': '7', 'name': '7', 'apps': []},
+        ]
+        app.receive_apps({**app.app_lists, 'workspaces': {**workspaces, 'active': '2',
+                                                           'items': workspaces['items'] + extra}})
+        buttons = app.workspace_buttons.get_children()
+        self.assertEqual(len(buttons), 6)
+        self.assertEqual(buttons[-1].get_accessible().get_name(), 'Workspace 6')
+        controls['Show empty workspaces'].set_active(False)
+        self.assertEqual(len(app.workspace_buttons.get_children()), 2)
+        controls['Position'].set_active_id('bottom')
+        self.pump()
+        self.assertEqual(app.workspace_buttons.get_orientation(), Gtk.Orientation.HORIZONTAL)
+        self.assertFalse(app.workspace_divider.get_visible())
+
+        def center(widget):
+            x, y = widget.translate_coordinates(app.rail_layout, 0, 0)
+            return x + widget.get_allocated_width() / 2, y + widget.get_allocated_height()
+
+        for alignment in ('start', 'center', 'end'):
+            controls['Alignment'].set_active_id(alignment)
+            self.pump()
+            apps_x, apps_y = center(app.rail_scroll)
+            workspaces_x, workspaces_y = center(app.workspace_strip)
+            middle = app.rail_layout.get_allocated_width() / 2
+            midpoint = apps_x if alignment == 'center' else workspaces_x
+            self.assertAlmostEqual(midpoint, middle, delta=9)
+            self.assertAlmostEqual(apps_y, workspaces_y, delta=1)
+            if alignment in ('center', 'end'):
+                self.assertGreater(apps_x, workspaces_x)
+            else:
+                self.assertLess(apps_x, workspaces_x)
+        app.receive_apps({**app.app_lists, 'history': [
+            {'id': f'app-{i}.desktop', 'name': f'App {i}', 'icon': ''} for i in range(12)
+        ]})
+        controls['Bottom rail width (%)'].set_value(20)
+        for alignment in ('start', 'center', 'end'):
+            controls['Alignment'].set_active_id(alignment)
+            self.pump()
+            scrollbar = app.rail_scroll.get_hadjustment()
+            self.assertGreater(scrollbar.get_upper(), scrollbar.get_page_size())
+            self.assertGreaterEqual(app.workspace_strip.get_allocated_width(), 35)
+        controls['Show workspace strip'].set_active(False)
+        self.assertFalse(app.workspace_strip.get_visible())
 
     def test_recent_apps_rail_can_be_hidden_and_restored(self):
         app, Gtk = self.app, self.native.Gtk
