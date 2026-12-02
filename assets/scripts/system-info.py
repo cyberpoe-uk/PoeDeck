@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 
@@ -37,12 +38,29 @@ def cpu_name():
     return platform.processor() or '--'
 
 
+def short_gpu_name(description):
+    description = re.sub(r'\s+\(rev [0-9a-f]+\)$', '', description, flags=re.IGNORECASE)
+    for prefix, brand in (('NVIDIA Corporation', 'NVIDIA'),
+                          ('Advanced Micro Devices, Inc. [AMD/ATI]', 'AMD'),
+                          ('Advanced Micro Devices, Inc. [AMD]', 'AMD'),
+                          ('Intel Corporation', 'Intel')):
+        if not description.startswith(prefix + ' '):
+            continue
+        model = description[len(prefix):].strip()
+        alias = re.search(r'\[([^\[\]]+)\]$', model)
+        if alias:
+            model = alias[1]
+        return f'{brand} {model}'
+    return description
+
+
 def gpu_name():
     try:
-        result = subprocess.run(['lspci'], capture_output=True, text=True, check=True, timeout=3)
+        result = subprocess.run(['lspci'], capture_output=True, text=True, check=True, timeout=3,
+                                env={**os.environ, 'LC_ALL': 'C'})
         for line in result.stdout.splitlines():
-            if 'VGA compatible controller:' in line or '3D controller:' in line:
-                return line.split(': ', 1)[-1].strip()
+            if any(kind + ':' in line for kind in ('VGA compatible controller', '3D controller', 'Display controller')):
+                return short_gpu_name(line.split(': ', 1)[-1].strip())
     except (OSError, subprocess.SubprocessError):
         pass
     cards = sorted(Path('/sys/class/drm').glob('card[0-9]*/device'))

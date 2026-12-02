@@ -1,4 +1,5 @@
 """Editor/save geometry regressions on an isolated GTK display."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -31,6 +32,95 @@ class EditLayoutGeometry(unittest.TestCase):
         self.app.profile['layouts'][self.app.display_key]=self.uniform_layout(width,height)
         self.app.profile.setdefault('layout_sizes',{})[self.app.display_key]=[width,height]
         self.app.settings.save();self.app.reflow();self.pump()
+
+    def test_idle_entries_hold_position_and_preserve_keyboard_draft(self):
+        app = self.app
+        app.samples['session'] = {'value': {'supported': True, 'screen': 9, 'lock': 10, 'suspend': 0}}
+        card = self.native.Card(app, 'session')
+        self.addCleanup(card.destroy)
+        card.render()
+        entry = card.idle_entries['screen']
+        width = entry.get_preferred_width()
+        card.idle_buttons[1].clicked()
+        self.assertEqual(entry.get_text(), '10')
+        entry.set_text('1440')
+        self.assertEqual(entry.get_preferred_width(), width)
+        card.idle_entries['suspend'].set_text('1')
+        app.samples['session']['value']['lock'] = 20
+        card.render()
+        self.assertEqual(entry.get_text(), '1440')
+        self.assertEqual(card.idle_entries['lock'].get_text(), '20')
+        card.idle_entries['suspend'].set_text('0')
+        with patch.object(app, 'idle_action') as action:
+            card.apply_idle_entries()
+        command, payload = action.call_args.args
+        self.assertEqual(command, 'apply')
+        self.assertEqual(json.loads(payload), {'screen': 1440, 'lock': 20, 'suspend': 0})
+
+    def test_drawer_can_move_and_reopens_centered(self):
+        app = self.app
+        app.open_settings('Appearance')
+        self.pump()
+        start = app.drawer.translate_coordinates(app.overlay, 0, 0)
+        caption = app.drawer.get_children()[0].get_center_widget()
+        point = caption.translate_coordinates(app.overlay, 1, 1)
+        app.begin_drawer_drag(app.drawer_drag_gesture, *point, caption)
+        app.move_drawer(app.drawer_drag_gesture, 45, 20)
+        self.pump()
+        self.assertEqual(app.drawer.translate_coordinates(app.overlay, 0, 0),
+                         (start[0] + 45, start[1] + 20))
+        app.close_panel()
+        app.open_settings('Appearance')
+        self.pump()
+        self.assertEqual(app.drawer.translate_coordinates(app.overlay, 0, 0), start)
+
+    def test_disable_card_shares_space_and_saves_in_current_layout(self):
+        app = self.app
+        original = self.geometry()
+        app.card_menu(app.cards['system'])
+        content = app.drawer.get_children()[1].get_child().get_child()
+        disable = next(widget for widget in content.get_children()
+                       if isinstance(widget, self.native.Gtk.Button)
+                       and widget.get_label() == 'Disable this card')
+        disable.clicked()
+        self.pump()
+        self.assertNotIn('system', app.cards)
+        updated = self.geometry()
+        upper_growth = updated['power'][3] - original['power'][3]
+        lower_growth = updated['connectivity'][3] - original['connectivity'][3]
+        self.assertGreater(upper_growth, 0)
+        self.assertAlmostEqual(upper_growth, lower_growth, delta=1)
+        self.assertEqual(updated['performance'], original['performance'])
+        app.cancel()
+        self.pump()
+        self.assertEqual(self.geometry(), original)
+        app.card_menu(app.cards['system'])
+        content = app.drawer.get_children()[1].get_child().get_child()
+        next(widget for widget in content.get_children()
+             if isinstance(widget, self.native.Gtk.Button)
+             and widget.get_label() == 'Disable this card').clicked()
+        app.save()
+        app.reload()
+        self.pump()
+        self.assertEqual(self.geometry(), updated)
+
+    def test_left_rail_begins_below_header_and_right_rail_reaches_top(self):
+        app = self.app
+        for side in ('left', 'right', 'left'):
+            app.profile['appearance']['app_rail_position'] = side
+            app.position_app_rail()
+            self.pump()
+            rail_x, rail_y = app.rail.translate_coordinates(app.window, 0, 0)
+            header_x, header_y = app.header.translate_coordinates(app.window, 0, 0)
+            health_x, health_y = app.health_summary.translate_coordinates(app.window, 0, 0)
+            if side == 'left':
+                self.assertEqual(rail_y, health_y)
+                self.assertGreaterEqual(rail_y, header_y + app.header.get_allocated_height())
+                self.assertGreaterEqual(health_x, rail_x + app.rail.get_allocated_width())
+            else:
+                self.assertEqual(rail_y, 0)
+                self.assertLessEqual(header_x + app.header.get_allocated_width(), rail_x)
+                self.assertLessEqual(health_x + app.health_summary.get_allocated_width(), rail_x)
 
     def uniform_layout(self,width,height):
         half=(width-6)/2
@@ -139,7 +229,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.pump()
         self.assertEqual(app.canvas_size, before)
 
-    def test_health_button_previews_settings_and_applies_only_on_save(self):
+    def test_health_menu_previews_settings_and_applies_only_on_save(self):
         app, Gtk = self.app, self.native.Gtk
         app.samples['network'] = {'value': {'state': 'Offline'}}
         app.update_health()
@@ -152,7 +242,11 @@ class EditLayoutGeometry(unittest.TestCase):
                     yield from descendants(child)
 
         def turn_off_network():
-            app.health_button.clicked()
+            app.health_summary.clicked()
+            configure = next(widget for widget in descendants(app.drawer)
+                             if isinstance(widget, Gtk.Button)
+                             and widget.get_label() == 'Configure health monitoring')
+            configure.clicked()
             check = next(widget for widget in descendants(app.drawer)
                          if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'Network connectivity')
             check.set_active(False)
@@ -231,6 +325,13 @@ class EditLayoutGeometry(unittest.TestCase):
         rows = [widget for widget in app.cards['system'].body.get_children() if isinstance(widget, Gtk.Box)]
         values = {items[0].get_text(): items[1] for row in rows
                   if len(items := row.get_children()) == 2 and all(isinstance(item, Gtk.Label) for item in items)}
+        self.assertEqual(list(values), ['CPU', 'GPU', 'Memory', 'Home disk', 'Hostname',
+                                         'OS', 'Kernel', 'Uptime', 'Packages'])
+        children = app.cards['system'].body.get_children()
+        self.assertEqual(children, rows)
+        last = children[-1].get_children()
+        self.assertEqual(last[0].get_text(), 'Updates')
+        self.assertIsInstance(last[1], Gtk.Button)
         for name in ('Hostname', 'CPU', 'GPU', 'Memory', 'Home disk'):
             self.assertEqual(values[name].get_xalign(), 1)
 
@@ -280,7 +381,7 @@ class EditLayoutGeometry(unittest.TestCase):
         app.close_panel()
         self.assertEqual(classes(), [False, False])
         self.assertTrue(app.health_summary.get_style_context().has_class('health-summary'))
-        self.assertFalse(app.health_button.get_style_context().has_class('health-summary'))
+        self.assertEqual(app.healthbar.get_children(), [app.health_summary])
 
     def test_poedeck_card_can_choose_palette_without_the_ml4w_menu_switch(self):
         app, Gtk = self.app, self.native.Gtk
@@ -480,6 +581,13 @@ class EditLayoutGeometry(unittest.TestCase):
             self.assertFalse(app.swap_rail_favourites('recent.desktop', 'pinned.desktop'))
             self.assertTrue(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
             change.assert_called_once_with('pin-swap', 'pinned.desktop', 'other.desktop')
+        with patch.object(app, 'change_rail_favourites') as change:
+            tile = app.rail_targets['pinned.desktop']
+            point = tile.translate_coordinates(app.rail, 1, 1)
+            actions = dict(app.app_rail_actions(app.rail_target_at(*point)))
+            self.assertEqual(list(actions), ['Remove from Favourites'])
+            actions['Remove from Favourites']()
+            change.assert_called_once_with('pin-remove', 'pinned.desktop')
         actions = dict(app.app_rail_actions())
         self.assertEqual(list(actions), ['Edit card', 'Add apps'])
         actions['Add apps']()
@@ -681,14 +789,25 @@ class EditLayoutGeometry(unittest.TestCase):
         app.open_settings('App rail')
         controls = self.app_rail_controls()
         controls['Position'].set_active_id('right')
-        width = controls['Side rail width'].get_value_as_int()
-        icons = controls['App icon size'].get_value_as_int()
-        controls['App icon size'].set_value(icons + 10)
-        self.assertEqual(controls['Side rail width'].get_value_as_int(), width + 10)
-        controls['Side rail width'].set_value(width + 4)
-        self.assertEqual(controls['App icon size'].get_value_as_int(), icons + 4)
+        controls['Side rail width'].set_value(64)
+        controls['App animation'].set_active_id('bounce')
+        controls['App icon size'].set_value(36)
+        fixture = {'id': 'fixture.desktop', 'name': 'Fixture', 'icon': 'application-x-executable'}
+        app.receive_apps({'history': [fixture], 'running': ['fixture.desktop'], 'workspaces': {
+            'active': '1', 'items': [{'key': '1', 'name': '1', 'apps': [fixture]}]}})
         self.pump()
-        self.assertEqual(app.rail.get_allocated_width(), width + 4)
+        self.assertEqual(app.rail.get_allocated_width(), 64)
+        icon_frame = app.rail_body.get_children()[0].get_child().get_children()[0]
+        icon = icon_frame.get_child().get_children()[0]
+        self.assertEqual(icon.get_pixel_size(), 36)
+        controls['Side rail width'].set_value(44)
+        self.pump()
+        self.assertEqual(app.rail.get_allocated_width(), 44)
+        icon_frame = app.rail_body.get_children()[0].get_child().get_children()[0]
+        self.assertLess(icon_frame.get_child().get_children()[0].get_pixel_size(), 36)
+        self.assertEqual(controls['App icon size'].get_value_as_int(), 36)
+        controls['App icon size'].set_value(42)
+        self.assertEqual(controls['Side rail width'].get_value_as_int(), 68)
 
     def test_rail_remembers_sizes_for_each_position_after_reload(self):
         app = self.app
@@ -849,7 +968,7 @@ class EditLayoutGeometry(unittest.TestCase):
         _, health_y = app.healthbar.translate_coordinates(app.window, 0, 0)
         self.assertLessEqual(buttons_y + app.header_controls.get_allocated_height(), status_y)
         self.assertLessEqual(status_y + app.status.get_allocated_height(), health_y)
-        self.assertEqual(app.healthbar.get_allocated_width(), app.header.get_allocated_width())
+        self.assertEqual(app.health_summary.get_allocated_width(), app.healthbar.get_allocated_width())
 
     def test_status_messages_do_not_change_the_canvas(self):
         before=self.geometry();canvas=self.app.canvas_size

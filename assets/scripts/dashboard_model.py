@@ -106,7 +106,7 @@ HEALTH_CHECKS = {
 }
 CARD_EDGE_DEFAULTS = {'card_margin_left': 12, 'card_margin_right': 12, 'card_margin_bottom': 8}
 CARD_RADIUS_LIMIT = 48
-APP_RAIL_MIN_WIDTH = 64
+APP_RAIL_MIN_WIDTH = 44
 APP_RAIL_MAX_WIDTH = 280
 APP_RAIL_BOTTOM_WIDTH = (20, 100)
 APP_RAIL_BOTTOM_HEIGHT = (32, 260)
@@ -668,6 +668,50 @@ def fit_layout_height(layout,width,oldheight,height,gap=10,minimums=None):
         if candidate is None:high=mid
         else:low=mid;best=candidate
     return best,height
+
+
+def reclaim_card_space(key, layout, height, gap):
+    """Share a hidden card's vertical space with neighbors that can reach it."""
+    x, top, width, size = layout[key]
+    bottom = top + size
+    spacing = gap / height
+    tolerance = 1 / height
+    remaining = {name: list(rect) for name, rect in layout.items() if name != key}
+    above, below = {}, {}
+
+    def overlaps(left, span, rect):
+        return min(left + span, rect[0] + rect[2]) - max(left, rect[0]) > 1e-7
+
+    for name, rect in remaining.items():
+        left, start, span, length = rect
+        if not overlaps(x, width, rect):
+            continue
+        end = start + length
+        neighbors = [other for neighbor, other in remaining.items()
+                     if name != neighbor and overlaps(left, span, other)]
+        if end <= top + tolerance:
+            limit = min((other[1] - spacing for other in neighbors if other[1] >= end - tolerance),
+                        default=1)
+            if limit > top + tolerance:
+                above[name] = limit
+        elif start >= bottom - tolerance:
+            limit = max((other[1] + other[3] + spacing for other in neighbors
+                         if other[1] + other[3] <= start + tolerance), default=0)
+            if limit < bottom - tolerance:
+                below[name] = limit
+
+    middle = (top + bottom) / 2
+    upper_edge = middle - spacing / 2 if below else bottom
+    lower_edge = middle + spacing / 2 if above else top
+    for name, limit in above.items():
+        rect = remaining[name]
+        rect[3] = max(rect[3], min(upper_edge, limit) - rect[1])
+    for name, limit in below.items():
+        rect = remaining[name]
+        new_top = min(rect[1], max(lower_edge, limit))
+        rect[3] += rect[1] - new_top
+        rect[1] = new_top
+    return remaining
 
 
 def fill_layout(layout,width,height,gap=10,minimums=None):

@@ -377,6 +377,29 @@ class Installation(unittest.TestCase):
                           capture_output=True, text=True, check=True).stdout)
         self.assertLessEqual(len(rows), 10)
 
+    def test_passive_nvidia_reads_only_the_active_device(self):
+        spec = importlib.util.spec_from_file_location('gpu', REPO / 'assets/scripts/gpu.py')
+        gpu = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gpu)
+        device = self.home / '0000:01:00.0'
+        (device / 'power').mkdir(parents=True)
+        (device / 'vendor').write_text('0x10de')
+        (self.home / 'card0').mkdir()
+        (self.home / 'card0/device').symlink_to(device, target_is_directory=True)
+        status = device / 'power/runtime_status'
+        status.write_text('suspended')
+        with patch.object(gpu.subprocess, 'run') as run:
+            self.assertEqual(gpu.reading(self.home, passive=True)['label'], 'Asleep')
+            run.assert_not_called()
+            status.write_text('active')
+            run.return_value.stdout = '24, 37.91\n'
+            self.assertEqual(gpu.reading(self.home, passive=True),
+                             {'usage': 24, 'label': '24%', 'temperature': '38°C'})
+            self.assertEqual(run.call_args.args[0][-2:], ['-i', '0000:01:00.0'])
+            run.return_value.stdout = '0, [N/A]\n'
+            self.assertEqual(gpu.reading(self.home, passive=True),
+                             {'usage': 0, 'label': '0%', 'temperature': '--'})
+
     def test_amd_gpu_and_unavailable(self):
         spec = importlib.util.spec_from_file_location('gpu', REPO / 'assets/scripts/gpu.py')
         gpu = importlib.util.module_from_spec(spec)

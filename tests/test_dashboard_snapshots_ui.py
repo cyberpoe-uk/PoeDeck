@@ -57,6 +57,20 @@ class SnapshotControls(unittest.TestCase):
         self.assertIsNotNone(self.button('Delete snapshot'))
         self.assertIsNone(self.app.transaction)
 
+    def test_card_lists_all_cached_snapshots_newest_first(self):
+        payload = deepcopy(self.data)
+        payload['items'] += [{'name': '2026-11-17_09-05-00', 'tags': 'D', 'description': 'After update'},
+                             {'name': '2026-11-14_13-00-00', 'tags': 'W'}]
+        self.app.receive({'snapshots': {'value': payload, 'updated': time.time(), 'error': ''}})
+        self.pump()
+        card = self.app.cards['snapshots']
+        view = next(item for item in self.descendants(card) if isinstance(item, self.native.Gtk.TreeView))
+        self.assertEqual([(item[0], item[1]) for item in view.get_model()], [
+            ('17 Nov 2026 · 09:05:00', 'Daily · After update'),
+            ('16 Nov 2026 · 11:00:00', 'Manual · Before update'),
+            ('14 Nov 2026 · 13:00:00', 'Weekly'),
+        ])
+
     def test_delete_requires_confirmation_and_keep_never_authenticates(self):
         with patch.object(self.native,'snapshot_perform') as action:
             self.app.show_snapshots();self.button('Delete snapshot').clicked()

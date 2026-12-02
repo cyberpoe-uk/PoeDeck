@@ -18,6 +18,9 @@ class ServiceNavigation(unittest.TestCase):
         import dashboard_native as native
         self.native = native
         self.app = native.Dashboard.__new__(native.Dashboard)
+        self.app.visible = True
+        self.app.overlay = native.Gtk.Overlay()
+        self.app.rail_settings_window = None
         self.app.drawer = native.Gtk.Box(orientation=native.Gtk.Orientation.VERTICAL)
         self.app.drawer_route = None
         self.app.drawer_history = []
@@ -104,7 +107,8 @@ class ServiceNavigation(unittest.TestCase):
     def test_single_failure_summary_opens_its_diagnostics(self):
         self.app.issues = self.app.issues[1:]
         with patch.object(self.app, 'show_service_details') as show:
-            self.app.open_health_summary()
+            self.app.show_health()
+            self.button('Failed user unit: example.service').clicked()
         show.assert_called_once_with('example.service', 'user')
 
 

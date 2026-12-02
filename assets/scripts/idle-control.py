@@ -382,7 +382,7 @@ def snapshot(root=ROOT):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['status', 'adjust', 'apply'])
-    parser.add_argument('field', nargs='?', choices=KINDS)
+    parser.add_argument('field', nargs='?', help='Timer name for adjust, or JSON values for apply')
     parser.add_argument('delta', nargs='?', type=int, choices=[-10, -1, 1, 10])
     args = parser.parse_args()
     state = ROOT / 'state/idle-edit.json'
@@ -396,18 +396,26 @@ def main():
         if not data.get('dirty'):
             data = snapshot()
         if args.action == 'adjust':
-            if not args.field or args.delta is None: parser.error('adjust requires field and delta')
+            if args.field not in KINDS or args.delta is None:
+                parser.error('adjust requires a timer name and a delta')
             if not data['supported']: raise RuntimeError(data['message'])
             data[args.field] = max(0, min(MAX_MINUTES, data[args.field] + args.delta))
             actual = snapshot()
             data['dirty'] = not same_values(data, actual)
             data['message'] = 'Unsaved changes · minutes · 0 disables' if data['dirty'] else actual['message']
         else:
+            values = json.loads(args.field) if args.field is not None else {key: data[key] for key in KINDS}
+            if not isinstance(values, dict):
+                raise ValueError('Expected idle timer values as an object.')
+            validate(values)
+            data.update(values)
             try:
-                apply({key: data[key] for key in KINDS})
+                apply(values)
                 data.update(dirty=False, message='Applied and verified in Hypridle')
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 data.update(dirty=True, message=str(exc))
+                state.write_text(json.dumps(display_values(data)))
+                raise
         state.write_text(json.dumps(display_values(data)))
 
 

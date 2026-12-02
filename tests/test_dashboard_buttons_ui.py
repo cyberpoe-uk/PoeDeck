@@ -98,7 +98,8 @@ class ButtonRefresh(unittest.TestCase):
         self.press(self.button(card.body, '+'))
         card.render(); self.pump()
         self.release()
-        self.app.run.assert_called_once_with('idle-control.py', 'adjust', 'screen', '1')
+        self.assertEqual(card.idle_entries['screen'].get_text(), '61')
+        self.app.run.assert_not_called()
 
     def test_seek_drag_survives_a_collector_refresh(self):
         self.app.samples['media'] = {'value': {'available': True, 'length': '3:00', 'progress': 30}}
@@ -111,19 +112,16 @@ class ButtonRefresh(unittest.TestCase):
         self.assertEqual(self.app.run.call_args.args[:2], ('media-actions.py', 'seek'))
         self.assertGreater(float(self.app.run.call_args.args[2]), 30)
 
-    def test_details_stay_expanded_and_show_new_readings(self):
-        for key in ('system', 'connectivity'):
-            with self.subTest(card=key):
-                card = self.app.cards[key]
-                detail = next(w for w in self.descendants(card) if isinstance(w, self.native.Gtk.Expander))
-                detail.set_expanded(True); self.pump()
-                self.app.samples['health'] = {'value': {'disks': [{'path': '/new-mount', 'free_gib': 42, 'percent': 20}]}}
-                self.app.samples['network'] = {'value': {'interface': 'new-interface'}}
-                card.render(); self.pump()
-                detail = next(w for w in self.descendants(card) if isinstance(w, self.native.Gtk.Expander))
-                self.assertTrue(detail.get_expanded())
-                labels = [w.get_text() for w in self.descendants(detail) if isinstance(w, self.native.Gtk.Label)]
-                self.assertIn('/new-mount' if key == 'system' else 'new-interface', labels)
+    def test_connectivity_details_stay_expanded_and_show_new_readings(self):
+        card = self.app.cards['connectivity']
+        detail = next(w for w in self.descendants(card) if isinstance(w, self.native.Gtk.Expander))
+        detail.set_expanded(True); self.pump()
+        self.app.samples['network'] = {'value': {'interface': 'new-interface'}}
+        card.render(); self.pump()
+        detail = next(w for w in self.descendants(card) if isinstance(w, self.native.Gtk.Expander))
+        self.assertTrue(detail.get_expanded())
+        labels = [w.get_text() for w in self.descendants(detail) if isinstance(w, self.native.Gtk.Label)]
+        self.assertIn('new-interface', labels)
 
     def populate_recent_apps(self):
         self.app.receive_apps({'pinned': [], 'recent': [
