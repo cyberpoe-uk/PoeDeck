@@ -40,7 +40,7 @@ For the same stable code as the website installer, check out a
 
 ## Dashboard
 
-[![PoeDeck sample dashboard showing system cards, calendar, favourites and the bottom Apps rail](assets/screenshots/dashboard.png)](assets/screenshots/dashboard.png)
+[![PoeDeck dashboard showing the side Apps rail, system metrics, and the snapshot list](assets/screenshots/dashboard.jpg)](assets/screenshots/dashboard.jpg)
 
 - **Decks and layouts** — Start with Day-to-day, Dev, or Homelab. Add, rename, or
   remove decks and save different card layouts within them.
