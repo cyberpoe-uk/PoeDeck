@@ -13,6 +13,8 @@ import sqlite3
 import tempfile
 import time
 
+from dashboard_fonts import DEFAULT_FONT
+
 CARDS = {
     'system': ('System', 'Hostname, hardware, operating system and updates'),
     'performance': ('Performance', 'Usage, temperatures and history'),
@@ -126,7 +128,7 @@ DEFAULT_APPEARANCE = {'card_radius': 10, 'scale': 1.0, 'opacity': .70, 'font_siz
                       'app_rail_bottom_width': 100, 'app_rail_bottom_height': 104, 'app_rail_alignment': 'start',
                       'app_rail_show_names': True, 'app_rail_show_workspaces': True, 'app_rail_show_empty_workspaces': False, 'app_rail_standalone': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'none',
                       'app_rail_heading_radius': 11, 'app_tile_radius': 6, 'favorite_icon_effect': 'none', 'app_rail_opacity': None,
-                      'font_family': 'JetBrains Mono', 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
+                      'font_family': DEFAULT_FONT, 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
 
 
 def atomic_json(path, value):

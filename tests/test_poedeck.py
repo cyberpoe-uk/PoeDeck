@@ -141,7 +141,8 @@ class Installation(unittest.TestCase):
         })
 
     def test_both_backends_install_the_dashboard_visual_assets(self):
-        assets = ('dashboard-logo.png', 'fonts/JetBrainsMono.ttf', 'fonts/OFL.txt')
+        assets = ('dashboard-logo.png', 'fonts/JetBrainsMono.ttf', 'fonts/OFL.txt',
+                  'fonts/FiraSans-SemiBold.ttf', 'fonts/FiraSans-OFL.txt')
         self.args.no_integrate = True
         for is_apt in (False, True):
             with self.subTest(apt=is_apt), patch.object(poedeck, 'apt_platform', return_value=is_apt):
@@ -158,7 +159,7 @@ class Installation(unittest.TestCase):
         daily = data['profiles'][data['active_profile']]
         self.assertEqual(set(daily['visible']), daily['starter_layout'].keys())
         self.assertEqual(daily['layouts'], {})
-        self.assertEqual(daily['appearance']['font_family'], 'JetBrains Mono')
+        self.assertEqual(daily['appearance']['font_family'], 'Fira Sans')
         self.assertEqual(daily['appearance']['opacity'], .7)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         daily['appearance']['opacity'] = .85

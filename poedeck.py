@@ -380,6 +380,11 @@ def install(args, root):
                             ignore=shutil.ignore_patterns('native.sock', 'surface-backend', 'eww-host', 'share-count.json', 'wave-size.json', '__pycache__'))
     for directory in ('scripts', 'templates', 'fonts'):
         shutil.copytree(assets / directory, root / directory, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    fonts = runpy.run_path(os.fspath(root / 'scripts/dashboard_fonts.py'))
+    try:
+        fonts['expose_bundled_font'](root, fonts['DEFAULT_FONT'])
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f'WARNING: Fira Sans could not be installed for other apps: {exc}', file=sys.stderr)
     shutil.copy2(SOURCE / 'bootstrap.sh', root / 'scripts/release.sh')
     shutil.copy2(SOURCE / 'shared/workspace-state.py', root / 'scripts/workspace.py')
     (root / 'scripts/workspace.py').chmod(0o755)

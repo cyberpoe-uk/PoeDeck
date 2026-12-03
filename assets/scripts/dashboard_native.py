@@ -34,6 +34,7 @@ from dashboard_model import (CARDS, REFRESH, SOURCES, SOURCE_TITLES,
     DECK_TEMPLATES, deck_names, switch_deck, change_deck, FAVORITE_SORTS, favorite_order,
     Settings, Transaction, History, atomic_json, read_json,
     default_layout, valid_move, resolve_layout, insert_card, fit_layout_height, fill_layout, reclaim_card_space, spaced, central_drop_target, measure_gaps, transform, validate)
+from dashboard_fonts import BUNDLED_FONTS, DEFAULT_FONT, expose_bundled_font
 from dashboard_install import installation_details, mapping as install_mapping, palette_status
 from dashboard_collect import Engine, health_issues, health_sources, search_weather_locations
 from processes import terminate_process
@@ -44,7 +45,6 @@ from snapshots import status as snapshot_status, perform as snapshot_perform
 from snapshots_admin import LEVELS as SNAPSHOT_LEVELS
 
 ROOT = Path(__file__).resolve().parent.parent
-BUNDLED_FONT_FAMILY = 'JetBrains Mono'
 KORA_ICON_THEME = 'kora'
 GRAPH_COLORS = ((.80,.69,.98),(.45,.82,.74),(.95,.69,.45))
 METRIC_COLORS = dict(zip(('cpu','ram','temperature'),GRAPH_COLORS))
@@ -52,18 +52,16 @@ METRIC_COLORS.update(rx_bps=GRAPH_COLORS[0],tx_bps=GRAPH_COLORS[1],watts=GRAPH_C
 
 
 def load_bundled_font(root):
-    font = root / 'fonts/JetBrainsMono.ttf'
-    if not font.is_file():
-        return False
-    # Register only in this process. No user or system font configuration changes.
+    # Register for this process even when running directly from a checkout.
     fontconfig = ctypes.CDLL('libfontconfig.so.1')
     register = fontconfig.FcConfigAppFontAddFile
     register.argtypes = (ctypes.c_void_p, ctypes.c_char_p)
     register.restype = ctypes.c_int
-    if not register(None, os.fsencode(font)):
-        return False
-    PangoCairo.FontMap.get_default().changed()
-    return True
+    loaded = {family for family, name in BUNDLED_FONTS.items()
+              if (font := root / 'fonts' / name).is_file() and register(None, os.fsencode(font))}
+    if loaded:
+        PangoCairo.FontMap.get_default().changed()
+    return DEFAULT_FONT in loaded
 
 
 def css_font_family(family):
@@ -251,22 +249,6 @@ def write_gtk_settings(font_name, icon_theme):
     for path, content in updates:
         path.parent.mkdir(parents=True, exist_ok=True)
         GLib.file_set_contents(str(path), content.encode())
-
-
-def expose_bundled_font(root):
-    font = root / 'fonts/JetBrainsMono.ttf'
-    if not font.is_file():
-        return
-    try:
-        match = subprocess.run(['fc-match', '-f', '%{family}', BUNDLED_FONT_FAMILY],
-                               check=True, capture_output=True, text=True, timeout=3)
-        if BUNDLED_FONT_FAMILY in match.stdout.split(','):
-            return
-    except (OSError, subprocess.SubprocessError):
-        pass
-    target = Path(GLib.get_user_data_dir(), 'fonts', 'poedeck', font.name)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    GLib.file_set_contents(str(target), font.read_bytes())
 
 
 def application_icon(icon, size):
@@ -1683,8 +1665,12 @@ class Dashboard:
         appearance=self.profile['appearance']
         zoom=appearance.get('scale',1)
         font=round(appearance['font_size']*zoom)
-        dashboard_font = css_font_family(appearance['font_family'])
-        clock_font = css_font_family(appearance['clock_font_family'] or appearance['font_family'])
+        dashboard_family = appearance['font_family']
+        clock_family = appearance['clock_font_family'] or dashboard_family
+        dashboard_font = css_font_family(dashboard_family)
+        clock_font = css_font_family(clock_family)
+        dashboard_weight = 600 if dashboard_family == DEFAULT_FONT else 400
+        clock_weight = 600 if clock_family == DEFAULT_FONT else 400
         clock_time_size, clock_date_size = {
             'balanced': (font + 12, font + 2),
             'large_time': (font + 21, font + 2),
@@ -1736,7 +1722,7 @@ class Dashboard:
         css=f'''
         window {{ background: transparent; color: {colors['foreground']}; }}
         window.dashboard-tint {{ background: {rgba('background',appearance['opacity'])}; }}
-        * {{ font-family: {dashboard_font}, monospace; font-size: {font}px; }}
+        * {{ font-family: {dashboard_font}, monospace; font-weight: {dashboard_weight}; font-size: {font}px; }}
         .card {{ background: {rgba('layout_card', min(1,appearance['opacity']+.12))}; border: 1px solid {colors['border']}; border-radius: {appearance['card_radius']}px; }}
         .rail {{ background: {rgba('layout_card', rail_opacity)}; border: 1px solid {rgba('border', rail_opacity)}; border-radius: {appearance['card_radius']}px; }}
         .edit-cover {{ background: rgba(180,150,240,.035); border-radius: {appearance['card_radius']}px; }}
@@ -1766,7 +1752,7 @@ class Dashboard:
             color: {colors['muted']}; font-size: {max(9, appearance['font_size'] - 3)}px;
         }}
         .dashboard-header .clock-time, .dashboard-header .clock-date {{
-            font-family: {clock_font}, monospace;
+            font-family: {clock_font}, monospace; font-weight: {clock_weight};
         }}
         .dashboard-header .clock-time {{ font-size: {clock_time_size}px; font-weight: bold; }}
         .dashboard-header .clock-date {{ font-size: {clock_date_size}px; }}
@@ -2387,6 +2373,8 @@ class Dashboard:
         current_font = Pango.FontDescription.from_string(settings.props.gtk_font_name)
         font = Pango.FontDescription()
         font.set_family(family)
+        if family == DEFAULT_FONT:
+            font.set_weight(Pango.Weight.SEMIBOLD)
         size = current_font.get_size() or 11 * Pango.SCALE
         if current_font.get_size_is_absolute():
             font.set_absolute_size(size)
@@ -2394,10 +2382,10 @@ class Dashboard:
             font.set_size(size)
         icon_theme = KORA_ICON_THEME if kora_icon_theme() is not None else settings.props.gtk_icon_theme_name
         try:
-            if family == BUNDLED_FONT_FAMILY:
-                expose_bundled_font(self.root)
+            if family in BUNDLED_FONTS:
+                expose_bundled_font(self.root, family)
             write_gtk_settings(font.to_string(), icon_theme)
-        except (OSError, GLib.Error) as exc:
+        except (OSError, GLib.Error, subprocess.SubprocessError) as exc:
             message = f'Could not finish updating GTK appearance. {exc}'
         else:
             message = f'Applied {font.to_string()} and {icon_theme}. Reopen GTK apps to see the change.'
@@ -4957,7 +4945,7 @@ def main():
     args=parser.parse_args()
     if args.check:
         if not load_bundled_font(args.root):
-            print('PoeDeck could not load its bundled JetBrains Mono font.', file=sys.stderr)
+            print('PoeDeck could not load its bundled Fira Sans font.', file=sys.stderr)
             return 1
         print('GTK 3, GTK Layer Shell and the bundled dashboard font are available')
         return 0
