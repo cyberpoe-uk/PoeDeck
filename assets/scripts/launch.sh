@@ -9,7 +9,14 @@ case "$1" in
             case "$1" in
                 apt) sudo apt-get update &&
                      sudo apt-get -o APT::Get::Assume-Yes=false full-upgrade ;;
-                pacman) sudo pacman -Syu ;;
+                pacman)
+                    if command -v yay >/dev/null 2>&1; then
+                        printf "Checking repository and AUR updates with yay.\n"
+                        yay -Syu
+                    else
+                        printf "Checking repository updates with Pacman. AUR updates require yay.\n"
+                        sudo pacman -Syu
+                    fi ;;
             esac
             if [ "$?" -eq 0 ]; then
                 printf "\nSystem upgrade complete.\n"
