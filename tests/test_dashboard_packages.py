@@ -6,6 +6,7 @@ import tarfile
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -14,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('packages', ROOT / 'assets/scripts/packages.py')
 packages = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packages)
+update_spec = importlib.util.spec_from_file_location('package_updates', ROOT / 'assets/scripts/package-updates.py')
+package_updates = importlib.util.module_from_spec(update_spec)
+with patch.dict(sys.modules, {'packages': packages}):
+    update_spec.loader.exec_module(package_updates)
 ORIGINAL_REPOSITORY_DESCRIPTIONS = packages.repository_descriptions
 
 
@@ -52,6 +57,19 @@ class PackageDataTests(unittest.TestCase):
         self.assertEqual(data['alpha']['source'], 'core')
         self.assertEqual(data['alpha']['version'], '2-1')
         self.assertEqual(data['zebra']['version'], '1-1')
+
+    def test_pending_updates_include_aur_without_double_counting_repository_packages(self):
+        with patch.object(package_updates, 'run', side_effect=[
+            'repo-package 1-1 -> 2-1\n',
+            'repo-package 1-1\nvisual-studio-code-bin 1.148.0-1\nlocal-build 7-1\ncurrent 2-1\n',
+        ]), patch.object(package_updates, 'aur_versions', return_value={
+            'visual-studio-code-bin': '1.149.0-1', 'current': '2-1', 'not-installed': '3-1',
+        }) as aur, patch.object(package_updates, 'compare', side_effect=lambda new, old: (new > old) - (new < old)):
+            self.assertEqual(package_updates.pending_updates(), [
+                'repo-package 1-1 -> 2-1',
+                'visual-studio-code-bin 1.148.0-1 -> 1.149.0-1 (AUR)',
+            ])
+        aur.assert_called_once_with()
 
     def test_catalog_alphabetical_with_repo_preferred_and_aur_versions(self):
         repo = {'zebra': dict(name='zebra', source='extra', version='1', aur=False)}

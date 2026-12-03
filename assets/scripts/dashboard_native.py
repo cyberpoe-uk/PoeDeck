@@ -691,16 +691,17 @@ class Card(Gtk.EventBox):
             for name, value in [('Kernel',data.get('kernel','—')),('Uptime',data.get('uptime','—')),
                                 ('Packages',self.value('packages','—'))]: row(self.body,name,value)
             updates=self.value('updates','—')
+            error=self.app.samples.get('updates',{}).get('error')
+            if error: updates='—'
             upgrade = lambda: self.app.run('launch.sh', 'system-upgrade')
             update_value=row(self.body,'Updates',updates,action=upgrade)
             try: count=int(str(updates).strip())
             except ValueError: count=-1
-            error=self.app.samples.get('updates',{}).get('error')
-            if error: count=-1
             state='unknown' if count<0 else 'current' if count==0 else 'critical' if count>50 else 'pending'
             update_value.get_style_context().add_class('updates-'+state)
             tooltip = error or ('Update count unavailable' if count<0 else 'Up to date' if count==0 else f"{count} update{'s' if count!=1 else ''} available")
-            tooltip += '\nReview a system upgrade in a terminal'
+            tooltip += ('\nReview a system upgrade in a terminal' if self.app.apt_preview
+                        else '\nReview repository upgrades in a terminal. Use Packages for AUR updates.')
             update_value.set_tooltip_text(tooltip)
         elif key == 'performance':
             gpu = self.value('gpu',{})

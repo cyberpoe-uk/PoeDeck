@@ -38,12 +38,7 @@ case "${1:-system}" in
             fi
             exit 0
         fi
-        output=$(timeout 90 checkupdates 2>/dev/null); result=$?
-        case "$result" in
-            0) printf '%s\n' "$output" | awk 'NF {n++} END {print n+0}' ;;
-            2) echo 0 ;; # checkupdates uses exit 2 for an empty update set.
-            *) echo -- ;;
-        esac ;;
+        exec python3 "$(dirname -- "$0")/package-updates.py" --count ;;
     ram) free | awk '/Mem:/ {if ($2>0) printf "%.0f\n", $3/$2*100; else print 0}' ;;
     *) exit 2 ;;
 esac
