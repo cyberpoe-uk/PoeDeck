@@ -91,6 +91,27 @@ class FillCards(unittest.TestCase):
         result=model.fill_layout(layout,1000,800,24)
         self.assert_filled(result,1000,800,24)
 
+    def test_card_edges_round_to_the_same_pixel_at_half_pixel_boundaries(self):
+        layout = self.normalize({'left': [0, 0, 200.5, 400], 'right': [205.5, 0, 394.5, 400]}, 600, 400)
+        left = model.card_pixel_bounds(layout['left'], 600, 400)
+        right = model.card_pixel_bounds(layout['right'], 600, 400)
+        self.assertEqual(right[0] - left[2], 5)
+        self.assertEqual(right[2], 600)
+
+    def test_increasing_minimum_spacing_keeps_existing_card_origins(self):
+        layout = self.normalize({
+            'top': [0, 0, 296, 396], 'right': [300, 0, 300, 800],
+            'bottom': [0, 400, 296, 400],
+        }, 600, 800)
+        minimums = dict.fromkeys(layout, (80, 100))
+        revised = model.enforce_card_spacing(layout, 600, 800, 5, minimums)
+        bounds = {key: model.card_pixel_bounds(rect, 600, 800) for key, rect in revised.items()}
+        self.assertEqual(bounds, {
+            'top': (0, 0, 295, 395), 'right': (300, 0, 600, 800),
+            'bottom': (0, 400, 295, 800),
+        })
+        self.assertEqual(model.enforce_card_spacing(revised, 600, 800, 5, minimums), revised)
+
     def test_staggered_unsliceable_cards_are_packed_without_leaving_holes(self):
         layout={'a':[0,0,.6,.2],'b':[.8,0,.2,.6],
                 'c':[.4,.8,.6,.2],'d':[0,.4,.2,.6]}

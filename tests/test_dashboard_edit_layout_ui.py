@@ -134,12 +134,26 @@ class EditLayoutGeometry(unittest.TestCase):
         app.profile['layout_sizes'] = {'DP-1:3440x1440@1': [width, height]}
         self.assertEqual(app.saved_layout_key(), 'DP-1:3440x1440@1')
         self.assertEqual(app.layout_for_size(width, height), original)
-        self.assertEqual(app.layout_for_size(round(width * .75), round(height * .85)), original)
+
+        def check_scaled_spacing(w, h):
+            scaled = app.layout_for_size(w, h)
+            self.assertEqual(set(scaled), set(original))
+            bounds = {key: self.native.card_pixel_bounds(rect, w, h) for key, rect in scaled.items()}
+            for key, rect in original.items():
+                self.assertEqual(bounds[key][:2], self.native.card_pixel_bounds(rect, w, h)[:2])
+            cards = list(bounds.values())
+            for i, (x, y, right, bottom) in enumerate(cards):
+                for other_x, other_y, other_right, other_bottom in cards[i + 1:]:
+                    self.assertGreaterEqual(max(other_x - right, x - other_right,
+                                                other_y - bottom, y - other_bottom), 6)
+
+        check_scaled_spacing(round(width * .75), round(height * .85))
+        self.assertEqual(app.layout_for_size(width, height), original)
         self.assertEqual(set(app.profile['layouts']), {'DP-1:3440x1440@1', 'DP-1:2560x1440@1', 'HDMI-1:3840x2160@1'})
         app.layout = original
         app.store_layout()
         self.assertEqual(app.saved_layout_key(), 'DP-1')
-        self.assertEqual(app.layout_for_size(round(width * .75), height), original)
+        check_scaled_spacing(round(width * .75), height)
         app.display_key = 'HDMI-1'
         self.assertEqual(app.saved_layout_key(), 'HDMI-1:3840x2160@1')
 

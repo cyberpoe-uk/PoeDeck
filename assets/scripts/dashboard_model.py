@@ -581,6 +581,44 @@ def spaced(a,b,width,height,gap):
             or a[1]+a[3]+gy<=b[1]+.5/max(1,height) or b[1]+b[3]+gy<=a[1]+.5/max(1,height))
 
 
+def card_pixel_bounds(rect, width, height):
+    """Round shared edges consistently, including at exactly half a pixel."""
+    x, y, w, h = rect
+    return tuple(math.floor(edge + .5 + 1e-9) for edge in
+                 (x * width, y * height, (x + w) * width, (y + h) * height))
+
+
+def enforce_card_spacing(layout, width, height, gap, minimums):
+    """Open undersized pixel gaps without moving card origins where they fit."""
+    bounds = {key: card_pixel_bounds(rect, width, height) for key, rect in layout.items()}
+    adjusted = {key: list(edges) for key, edges in bounds.items()}
+    keys = list(bounds)
+    for index, first in enumerate(keys):
+        for second in keys[index + 1:]:
+            distances = []
+            for axis in (0, 1):
+                before, after = sorted((first, second), key=lambda key: bounds[key][axis])
+                distance = bounds[after][axis] - bounds[before][axis + 2]
+                distances.append((distance, axis, before, after))
+            distance, axis, before, after = max(distances)
+            if distance < gap:
+                limit = bounds[after][axis] - gap
+                adjusted[before][axis + 2] = min(adjusted[before][axis + 2], limit)
+
+    if all(tuple(edges) == bounds[key] for key, edges in adjusted.items()):
+        return layout
+    result = layout.copy()
+    for key, (x, y, right, bottom) in adjusted.items():
+        if (x, y, right, bottom) == bounds[key]:
+            continue
+        min_width, min_height = minimums[key]
+        if ((right < bounds[key][2] and right - x < min_width)
+                or (bottom < bounds[key][3] and bottom - y < min_height)):
+            return fill_layout(layout, width, height, gap, minimums)
+        result[key] = [x / width, y / height, (right - x) / width, (bottom - y) / height]
+    return result
+
+
 def insert_card(card,layout,width,height,gap=10,minimums=None):
     """Use free space or share height across a column without growing the canvas."""
     result=deepcopy(layout)

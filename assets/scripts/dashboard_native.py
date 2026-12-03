@@ -33,7 +33,8 @@ from dashboard_model import (CARDS, REFRESH, SOURCES, SOURCE_TITLES,
     DEFAULT_APPEARANCE, CARD_RADIUS_LIMIT, APP_RAIL_MODES, APP_RAIL_MIN_WIDTH, APP_RAIL_MAX_WIDTH, APP_RAIL_BOTTOM_WIDTH, APP_RAIL_BOTTOM_HEIGHT, APP_RAIL_COMPACT_HEIGHT, APP_RAIL_MIN_BOTTOM_ICON_SIZE, APP_RAIL_POSITION_SIZES, HEALTH_CHECKS, CLOCK_OPTIONS, CLOCK_TIME_FORMATS, CLOCK_DATE_FORMATS,
     DECK_TEMPLATES, deck_names, switch_deck, change_deck, FAVORITE_SORTS, favorite_order,
     Settings, Transaction, History, atomic_json, read_json,
-    default_layout, valid_move, resolve_layout, insert_card, fit_layout_height, fill_layout, reclaim_card_space, spaced, central_drop_target, measure_gaps, transform, validate)
+    default_layout, valid_move, resolve_layout, insert_card, fit_layout_height, fill_layout,
+    card_pixel_bounds, enforce_card_spacing, reclaim_card_space, spaced, central_drop_target, measure_gaps, transform, validate)
 from dashboard_fonts import BUNDLED_FONTS, DEFAULT_FONT, expose_bundled_font
 from dashboard_install import installation_details, mapping as install_mapping, palette_status
 from dashboard_collect import Engine, health_issues, health_sources, search_weather_locations
@@ -2224,13 +2225,15 @@ class Dashboard:
                                              if set(self.cards).issubset(saved) else (width, height))
         gap = self.profile['appearance']['spacing'] * zoom
         ratio = min(width / reference_width, height / reference_height)
+        fitted = None
         if ratio < 1:
-            scaled, _ = fit_layout_height(layout, width, height, height, gap * ratio, minima)
-            if scaled is not None:
-                return scaled
-        fitted,_=fit_layout_height(layout,width,reference_height,height,gap,minima)
+            fitted, _ = fit_layout_height(layout, width, height, height, gap * ratio, minima)
+        if fitted is None:
+            fitted, _ = fit_layout_height(layout, width, reference_height, height, gap, minima)
         if fitted is not None:layout=fitted
-        return layout
+        minimums = {key: (max(80, card.content.get_preferred_width()[0] + 2), max(100, minima[key]))
+                    for key, card in self.cards.items()}
+        return enforce_card_spacing(layout, width, height, round(gap), minimums) or layout
 
     def reflow(self):
         width,height=self.canvas_size
@@ -2269,10 +2272,10 @@ class Dashboard:
     def place_card(self,key,rect):
         if key not in self.cards: return
         width,height=self.canvas_size
-        x,y,w,h=rect
+        x, y, right, bottom = card_pixel_bounds(rect, width, height)
         card=self.cards[key]
-        card.set_size_request(max(1,round(w*width)),max(1,round(h*height)))
-        self.fixed.move(card,round(x*width),round(y*height))
+        card.set_size_request(max(1, right - x), max(1, bottom - y))
+        self.fixed.move(card, x, y)
 
     def store_layout(self):
         layouts = self.profile['layouts']
@@ -2835,7 +2838,7 @@ class Dashboard:
             def changed(widget,k=key):
                 appearance[k]=widget.get_value_as_int()
                 self.apply_appearance()
-                if k=='spacing' and self.saved_layout_key() not in self.profile['layouts']: self.reflow()
+                if k=='spacing': self.reflow()
             spin.connect('value-changed',changed); line.pack_end(spin,False,False,0); parent.pack_start(line,False,False,0)
         for title,key in [('Show history graphs','graphs'),('Snap cards and show alignment guides','snap')]:
             check=Gtk.CheckButton.new_with_label(title); check.set_active(appearance[key])
