@@ -51,10 +51,32 @@ class Installation(unittest.TestCase):
         self.ensure_icons.reset_mock()
         with patch.object(poedeck, 'native_control') as native, \
              patch.object(poedeck.subprocess, 'Popen'), patch.object(poedeck, 'restore_ml4w_palette'), \
+             patch.object(poedeck, 'run'), \
              patch.object(sys, 'argv', ['poedeck', '--root', str(self.root), 'reload']):
             self.assertEqual(poedeck.main(), 0)
         self.ensure_icons.assert_called_once()
         native.assert_called_once_with(self.root, 'reload')
+
+    def test_session_service_is_installed_repaired_and_removed(self):
+        unit, link = poedeck.session_service_paths()
+        unit.parent.mkdir(parents=True)
+        (unit.parent / poedeck.SESSION_TARGET).touch()
+        self.install()
+        original = unit.read_text()
+        self.assertIn('PartOf=hyprland-session.target', original)
+        self.assertIn(f'ExecStart="{self.root}/scripts/start.sh"', original)
+        self.assertEqual(link.resolve(), unit)
+        link.unlink()
+        unit.write_text(poedeck.SERVICE_HEADER + 'incomplete\n')
+        with patch.object(poedeck, 'native_control'), patch.object(poedeck.subprocess, 'Popen'), \
+             patch.object(poedeck, 'restore_ml4w_palette'), patch.object(poedeck, 'run'), \
+             patch.object(sys, 'argv', ['poedeck', '--root', str(self.root), 'reload']):
+            self.assertEqual(poedeck.main(), 0)
+        self.assertEqual(unit.read_text(), original)
+        self.assertEqual(link.resolve(), unit)
+        poedeck.configure_session_service(self.root, remove=True)
+        self.assertFalse(unit.exists())
+        self.assertFalse(link.is_symlink())
 
     def test_ml4w_palette_restores_a_replaced_file_and_preserves_preferences(self):
         config = self.root.parent

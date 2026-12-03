@@ -19,6 +19,9 @@ SOURCE = Path(__file__).resolve().parent
 DEFAULT_ROOT = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'poedeck'
 BEGIN, END = '-- BEGIN POEDECK', '-- END POEDECK'
 THEME_BEGIN, THEME_END = '# BEGIN POEDECK', '# END POEDECK'
+SESSION_TARGET = 'hyprland-session.target'
+SESSION_SERVICE = 'poedeck.service'
+SERVICE_HEADER = '# Managed by PoeDeck\n'
 PACKAGES = (SOURCE / 'pacman-packages.txt').read_text().splitlines()
 REQUIRED = ['hyprctl', 'jq', 'python3', 'ip', 'flock', 'free',
             'timeout', 'gio', 'checkupdates', 'kitty', 'btop', 'nvtop', 'rofi', 'notify-send', 'matugen', 'playerctl', 'parec']
@@ -122,6 +125,53 @@ def atomic(path, text, mode=None):
         Path(tmp).unlink(missing_ok=True)
 
 
+def session_service_paths():
+    config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
+    directory = config / 'systemd/user'
+    return directory / SESSION_SERVICE, directory / (SESSION_TARGET + '.wants') / SESSION_SERVICE
+
+
+def configure_session_service(root, *, remove=False):
+    unit, link = session_service_paths()
+    if unit.is_symlink() or (unit.exists() and not unit.read_text().startswith(SERVICE_HEADER)):
+        if not remove:
+            print(f'WARNING: Leaving unmanaged service at {unit}', file=sys.stderr)
+        return
+    if remove:
+        if link.is_symlink() and link.resolve() == unit.resolve():
+            link.unlink()
+        unit.unlink(missing_ok=True)
+    else:
+        if not shutil.which('systemctl') or not any(
+                (directory / SESSION_TARGET).is_file()
+                for directory in (unit.parent, Path('/etc/systemd/user'),
+                                  Path('/usr/local/lib/systemd/user'), Path('/usr/lib/systemd/user'))):
+            return
+        if (link.is_symlink() and link.resolve() != unit.resolve()) or (
+                link.exists() and not link.is_symlink()):
+            print(f'WARNING: Leaving unmanaged session entry at {link}', file=sys.stderr)
+            return
+        launcher = str(root / 'scripts/start.sh').replace('%', '%%').replace('$', '$$')
+        text = (SERVICE_HEADER + '[Unit]\nDescription=PoeDeck dashboard\n'
+                f'PartOf={SESSION_TARGET}\nAfter=graphical-session-pre.target\n\n'
+                '[Service]\nType=oneshot\nRemainAfterExit=yes\n'
+                f'ExecStart={json.dumps(launcher, ensure_ascii=False)}\n\n'
+                f'[Install]\nWantedBy={SESSION_TARGET}\n')
+        if not unit.exists() or unit.read_text() != text:
+            atomic(unit, text, 0o644)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            link.symlink_to(Path('..') / unit.name)
+        except FileExistsError:
+            if not link.is_symlink() or link.resolve() != unit.resolve():
+                raise
+    # The on-disk registration also works when installing outside a desktop session.
+    try:
+        run(['systemctl', '--user', 'daemon-reload'], capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def settings(root, code_root=None):
     script = (code_root or root) / 'scripts/config.py'
     spec = importlib.util.spec_from_file_location('poedeck_config', script)
@@ -149,6 +199,7 @@ def render(root):
     start = shlex.join([str(root / 'scripts/start.sh')])
     lua = (root / 'templates/hyprland.lua').read_text()
     lua = lua.replace('@@START@@', json.dumps(start, ensure_ascii=False))
+    lua = lua.replace('@@SESSION_SERVICE@@', json.dumps(str(session_service_paths()[1]), ensure_ascii=False))
     lua = lua.replace('@@DISABLED@@', json.dumps(str(root / 'disabled')))
     atomic(root / 'hyprland.lua', lua)
     print(f'Rendered GTK integration in {root}')
@@ -339,6 +390,8 @@ def install(args, root):
         print(f'Would back up and install into {root}; preserve settings, palette and state.')
         print(f'Would install CLI: {binpath}')
         print('No integration requested.' if args.no_integrate else f'Would append a managed block to {hypr}')
+        if not args.no_integrate:
+            print(f'Would register {SESSION_SERVICE} where Hyprland provides {SESSION_TARGET}.')
         return
     show_install_progress(0, 'Preparing dependencies' if not args.skip_deps else 'Using installed dependencies')
     if not args.skip_deps:
@@ -473,6 +526,8 @@ def install(args, root):
         atomic(matugen, clean_theme.rstrip() + '\n\n' + block)
         manifest['matugen_config'] = str(matugen)
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
+    if manifest.get('hyprland_config'):
+        configure_session_service(root)
     show_install_progress(4, 'Checking icons and finishing setup')
     ensure_kora_icons()
     if palette_enabled:
@@ -500,6 +555,8 @@ def uninstall(root):
     if (root / 'scripts/power-control.py').is_file():
         run([sys.executable, root / 'scripts/power-control.py', 'uninstall'])
     manifest = json.loads((root / 'install.json').read_text())
+    if manifest.get('hyprland_config'):
+        configure_session_service(root, remove=True)
     if manifest.get('hyprland_config'):
         hypr = Path(manifest['hyprland_config'])
         if hypr.exists():
@@ -573,6 +630,8 @@ def main():
             manifest_path = root / 'install.json'
             if manifest_path.is_file():
                 manifest = json.loads(manifest_path.read_text())
+                if manifest.get('hyprland_config'):
+                    configure_session_service(root)
                 if manifest.get('ml4w_palette_integration', bool(manifest.get('hyprland_config'))):
                     restore_ml4w_palette(root)
             native_control(root, 'reload')
