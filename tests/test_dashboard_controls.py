@@ -242,15 +242,21 @@ class DashboardControl(unittest.TestCase):
     property var settings: ({"modules": {"left": ["terminal"], "center": ["launcher", "clock"], "right": ["updates"]}})
 }
 ''')
-            reloader = home / '.config/ml4w/scripts/ml4w-reload-statusbar'
-            reloader.parent.mkdir(parents=True)
-            reloader.write_text('#!/bin/sh\n')
-            with patch.object(c.Path, 'home', return_value=home), patch.object(c.subprocess, 'run') as reload_bar:
+            upstream = window.read_text()
+            with patch.object(c.Path, 'home', return_value=home), \
+                 patch.object(c.shutil, 'which', return_value='/usr/bin/qs'), \
+                 patch.object(c.subprocess, 'run') as reload_bar:
                 self.assertTrue(c.install_quickshell(root, statusbar))
                 first = window.read_text()
                 self.assertTrue(c.install_quickshell(root, statusbar))
-                reload_bar.assert_called_once()
-            self.assertEqual(window.read_text(), first)
+                reload_bar.assert_called_once_with(
+                    ['qs', 'ipc', 'call', 'statusbar', 'reload'], check=False,
+                    stdout=c.subprocess.DEVNULL, stderr=c.subprocess.DEVNULL)
+                window.write_text(upstream.replace('"launcher", "clock"', '"launcher", "swaync", "clock"'))
+                self.assertTrue(c.install_quickshell(root, statusbar))
+                self.assertEqual(reload_bar.call_count, 2)
+                self.assertIn('"dashboard", "launcher", "swaync", "clock"', window.read_text())
+                self.assertEqual(window.read_text().count('id: cDashboard'), 1)
             self.assertEqual(first.count('id: cDashboard'), 1)
             self.assertEqual(first.count('"dashboard":'), 1)
             self.assertIn('"dashboard"', first)

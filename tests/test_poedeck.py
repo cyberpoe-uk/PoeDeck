@@ -51,11 +51,13 @@ class Installation(unittest.TestCase):
         self.ensure_icons.reset_mock()
         with patch.object(poedeck, 'native_control') as native, \
              patch.object(poedeck.subprocess, 'Popen'), patch.object(poedeck, 'restore_ml4w_palette'), \
-             patch.object(poedeck, 'run'), \
+             patch.object(poedeck, 'run') as run, \
              patch.object(sys, 'argv', ['poedeck', '--root', str(self.root), 'reload']):
             self.assertEqual(poedeck.main(), 0)
         self.ensure_icons.assert_called_once()
         native.assert_called_once_with(self.root, 'reload')
+        run.assert_any_call([sys.executable, self.root / 'scripts/dashboard-control.py',
+                             '--root', self.root, 'quickshell'])
 
     def test_session_service_is_installed_repaired_and_removed(self):
         unit, link = poedeck.session_service_paths()
@@ -64,6 +66,8 @@ class Installation(unittest.TestCase):
         self.install()
         original = unit.read_text()
         self.assertIn('PartOf=hyprland-session.target', original)
+        self.assertIn(f'ExecStartPre=-/usr/bin/env python3 "{self.root}/scripts/dashboard-control.py" '
+                      f'--root "{self.root}" quickshell', original)
         self.assertIn(f'ExecStart="{self.root}/scripts/start.sh"', original)
         self.assertEqual(link.resolve(), unit)
         link.unlink()

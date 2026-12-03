@@ -247,16 +247,16 @@ def install_quickshell(root, statusbar=None):
     original = window.read_text()
     updated = _add_quickshell_module(original)
     integration_changed = updated != original
-    backup = window.with_name(window.name + '.before-dashboard-controls')
-    if updated != original:
-        if not backup.exists():
-            shutil.copy2(window, backup)
-        window.write_text(updated)
     rendered = source.read_text().replace('"@@DASHBOARD_ROOT@@"', json.dumps(str(root))).replace('"@@DASHBOARD_NAME@@"', json.dumps(DASHBOARD_NAME))
     module_path = statusbar / 'DashboardModule.qml'
     if not module_path.is_file() or module_path.read_text() != rendered:
         module_path.write_text(rendered)
         integration_changed = True
+    if updated != original:
+        backup = window.with_name(window.name + '.before-dashboard-controls')
+        if not backup.exists():
+            shutil.copy2(window, backup)
+        window.write_text(updated)
     for config in (Path.home() / '.config/ml4w-statusbar/config.json',
                    Path.home() / '.config/ml4w-statusbar/statusbar.json',
                    Path.home() / '.config/ml4w/settings/statusbar.json'):
@@ -277,10 +277,9 @@ def install_quickshell(root, statusbar=None):
             if not config_backup.exists():
                 shutil.copy2(config, config_backup)
             config.write_text(changed)
-    reload_script = Path.home() / '.config/ml4w/scripts/ml4w-reload-statusbar'
-    if integration_changed and reload_script.is_file():
-        subprocess.run([str(reload_script)], check=False, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
+    if integration_changed and shutil.which('qs'):
+        subprocess.run(['qs', 'ipc', 'call', 'statusbar', 'reload'], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return True
 
 

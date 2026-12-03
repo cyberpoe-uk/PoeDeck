@@ -151,11 +151,14 @@ def configure_session_service(root, *, remove=False):
                 link.exists() and not link.is_symlink()):
             print(f'WARNING: Leaving unmanaged session entry at {link}', file=sys.stderr)
             return
-        launcher = str(root / 'scripts/start.sh').replace('%', '%%').replace('$', '$$')
+        launcher = systemd_argument(root / 'scripts/start.sh')
+        controls = systemd_argument(root / 'scripts/dashboard-control.py')
+        dashboard = systemd_argument(root)
         text = (SERVICE_HEADER + '[Unit]\nDescription=PoeDeck dashboard\n'
                 f'PartOf={SESSION_TARGET}\nAfter=graphical-session-pre.target\n\n'
                 '[Service]\nType=oneshot\nRemainAfterExit=yes\n'
-                f'ExecStart={json.dumps(launcher, ensure_ascii=False)}\n\n'
+                f'ExecStartPre=-/usr/bin/env python3 {controls} --root {dashboard} quickshell\n'
+                f'ExecStart={launcher}\n\n'
                 f'[Install]\nWantedBy={SESSION_TARGET}\n')
         if not unit.exists() or unit.read_text() != text:
             atomic(unit, text, 0o644)
@@ -170,6 +173,10 @@ def configure_session_service(root, *, remove=False):
         run(['systemctl', '--user', 'daemon-reload'], capture_output=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def systemd_argument(path):
+    return json.dumps(str(path).replace('%', '%%').replace('$', '$$'), ensure_ascii=False)
 
 
 def settings(root, code_root=None):
@@ -632,6 +639,10 @@ def main():
                 manifest = json.loads(manifest_path.read_text())
                 if manifest.get('hyprland_config'):
                     configure_session_service(root)
+                    try:
+                        run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        print(f'WARNING: Could not restore the PoeDeck status bar controls: {exc}', file=sys.stderr)
                 if manifest.get('ml4w_palette_integration', bool(manifest.get('hyprland_config'))):
                     restore_ml4w_palette(root)
             native_control(root, 'reload')
