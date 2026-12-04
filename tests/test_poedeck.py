@@ -111,7 +111,8 @@ class Installation(unittest.TestCase):
     def test_user_service_waits_for_wayland_without_hyprland(self):
         self.install()
         script = self.root / 'scripts/session-start.py'
-        main = runpy.run_path(str(script))['main']
+        with patch.object(sys, 'path', [str(script.parent), *sys.path]):
+            main = runpy.run_path(str(script))['main']
         display = self.home / 'wayland-7'
         display.touch()
         displays = iter([[], [display]])

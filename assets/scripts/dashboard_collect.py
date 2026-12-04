@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 from dashboard_model import HEALTH_CHECKS, REFRESH, SOURCES, read_json
 from battery import reading as battery_reading
 from service_health import failed_units
+from system_settings import lid_status
 
 COMMANDS = {'cpu': ['cpu.sh'], 'ram': ['arch-status.sh', 'ram'],
             'cpu_temperature': ['cpu-temperature.py'], 'gpu': ['gpu.py', '--passive'],
@@ -178,7 +179,7 @@ class Collectors:
     def collect(self, source, settings):
         if self.stopped or self.paused: raise RuntimeError('Paused')
         if source == 'shares':
-            output = self.run(['findmnt', '--json', '--types', 'cifs,nfs,nfs4,smb3', '--output', 'SOURCE,TARGET,FSTYPE'], allow_empty=True)
+            output = self.run(['findmnt', '--kernel', '--list', '--json', '--types', 'cifs,nfs,nfs4,smb3', '--output', 'SOURCE,TARGET,FSTYPE'], allow_empty=True)
             return mounted_shares(json.loads(output)) if output else []
         if source == 'snapshots':
             from snapshots import status
@@ -247,13 +248,16 @@ class Collectors:
             return {'configured': True, 'data': payload}
         if source == 'session':
             draft = read_json(self.root / 'state/idle-edit.json', {})
-            if draft.get('dirty'): return draft
+            if draft.get('dirty'):
+                return {**draft, 'lid': lid_status()}
         args = COMMANDS[source]
         argv = [self.root / 'scripts' / args[0], *args[1:]]
         if args[0].endswith('.py'): argv.insert(0, sys.executable)
         output = self.run(argv, timeout=95 if source == 'updates' else 8)
         if source in ('packages', 'updates'): return output
         value = json.loads(output)
+        if source == 'session':
+            value['lid'] = lid_status()
         if source == 'network' and isinstance(value, dict):
             device = value.get('interface', '')
             try:

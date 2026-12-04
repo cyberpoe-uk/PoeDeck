@@ -2,6 +2,7 @@
 """PoeDeck's editable GTK/Wayland desktop surface."""
 import argparse
 import calendar
+import configparser
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import ctypes
@@ -44,6 +45,9 @@ from weather_visual import condition as weather_condition, icon_svg as weather_i
 from spotify_library import REDIRECT_URI, authorization as spotify_authorization, spotify_track_uri
 from snapshots import status as snapshot_status, perform as snapshot_perform
 from snapshots_admin import LEVELS as SNAPSHOT_LEVELS
+from sddm_wallpaper import MAX_IMAGE_BYTES, save_wallpaper, wallpaper_status
+from boot_options import boot_options, restart_as_admin
+from system_settings import LID_CHOICES, LID_KEYS, LID_LABELS, apply_system_setting, mount_request
 
 ROOT = Path(__file__).resolve().parent.parent
 LIGHT_COLORS = {'accent': '#3657a1', 'background': '#f1f4fa', 'card': '#ffffff',
@@ -140,6 +144,30 @@ def reveal(widget):
 
 def clear(widget):
     for child in widget.get_children(): widget.remove(child)
+
+
+def prepare_wallpaper_image(source):
+    if not source.is_file() or source.stat().st_size > MAX_IMAGE_BYTES:
+        raise ValueError('Choose a local PNG or JPEG file smaller than 64 MiB.')
+    image_format, width, height = GdkPixbuf.Pixbuf.get_file_info(str(source))
+    if not image_format or image_format.get_name() not in ('png', 'jpeg') or min(width, height) < 1:
+        raise ValueError('Choose a readable PNG or JPEG image.')
+    scale = min(1, 4096 / max(width, height))
+    image = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+        str(source), max(1, round(width * scale)), max(1, round(height * scale)), True)
+    ok, content = image.apply_embedded_orientation().save_to_bufferv('png', [], [])
+    if not ok or len(content) > MAX_IMAGE_BYTES:
+        raise ValueError('Could not prepare this image. Choose a smaller PNG or JPEG.')
+    return content
+
+
+def wallpaper_already_in_use(content, images):
+    if any(path is None for path in images):
+        return False
+    try:
+        return all(prepare_wallpaper_image(path) == content for path in set(images))
+    except (OSError, ValueError, GLib.Error):
+        return False
 
 
 def row(parent, name, value, style='', action=None, *, wrap=False):
@@ -675,6 +703,15 @@ class Card(Gtk.EventBox):
         for action in self.idle_buttons:
             action.set_sensitive(enabled)
         self.idle_message.set_text(data.get('message', 'Detecting idle manager'))
+        lid = data.get('lid', {})
+        self.lid_controls.set_visible(bool(lid))
+        self.lid_button.set_sensitive(bool(lid.get('actions')))
+        if lid.get('inhibited'):
+            self.lid_button.set_label('Managed by desktop')
+        else:
+            action = lid.get('active')
+            self.lid_button.set_label(LID_LABELS.get(action, action or 'Unavailable'))
+        self.lid_button.set_tooltip_text(lid.get('message', 'View or change the action when you close the laptop lid.'))
         self.idle_entry_changed()
 
     def step_idle_entry(self, entry, delta):
@@ -828,10 +865,11 @@ class Card(Gtk.EventBox):
                 action.get_child().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
                 self.body.pack_start(action,False,False,0)
                 self.text('← '+share['source'],'muted')
-            expected = self.app.data.get('expected_shares',[])
-            current = [s['target'] for s in shares]
-            for missing in sorted(set(expected)-set(current)): self.text('Disconnected: '+missing,'warning')
-            self.body.pack_start(button('Monitor these mounts',lambda: self.app.remember_shares(current),'Report a health issue if any of these paths disconnect'),False,False,0)
+            result = self.app.mount_result
+            if result.get('message'):
+                self.text(result['message'], 'warning' if result.get('failed') else 'muted')
+            self.body.pack_start(button('Add more mounts…', self.app.show_mount_types),
+                                 False, False, 0)
         elif key == 'power':
             data = self.value('power',{})
             profile = self.app.power_profile()
@@ -884,6 +922,15 @@ class Card(Gtk.EventBox):
             self.body.pack_start(self.idle_message, False, False, 0)
             self.idle_apply = button('Apply idle timers', self.apply_idle_entries)
             self.body.pack_start(self.idle_apply, False, False, 0)
+            self.lid_controls = box(False, 6)
+            self.lid_controls.set_no_show_all(True)
+            self.lid_controls.pack_start(label('Lid close'), True, True, 0)
+            self.lid_button = button('Unavailable', lambda: self.app.show_lid_settings(self.value('session', {}).get('lid', {})))
+            self.lid_controls.pack_end(self.lid_button, False, False, 0)
+            self.lid_button.get_accessible().set_name('Laptop lid settings')
+            self.lid_button.show()
+            self.lid_controls.get_children()[0].show()
+            self.body.pack_start(self.lid_controls, False, False, 0)
             self.refresh_idle_controls()
         elif key == 'calendar':
             today=datetime.date.today()
@@ -1405,11 +1452,21 @@ class Dashboard:
         self.calendar_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='poedeck-calendar')
         self.children=[]
         self.closing=False
+        self.sddm_wallpaper_busy = False
+        self.system_settings_busy = False
+        self.boot_restarting = False
+        self.boot_discovering = False
+        self.boot_entries = []
+        self.mount_result_path = root / 'state/mount-result.json'
+        result = read_json(self.mount_result_path, {})
+        self.mount_result = result if isinstance(result, dict) else {}
+        self.close_wallpaper_picker = None
         self.paused=False
         self.home_visible = True
         self.visible = preview or smoke or not (self.root / 'disabled').exists()
         self.rail_window = None
         self.rail_settings_window = None
+        self.rail_favourites_window = None
         self.preview_window=preview
         self.smoke=smoke
         self.canvas_size=(1200,800)
@@ -1469,13 +1526,10 @@ class Dashboard:
         self.header_controls.pack_start(self.theme_button, False, False, 0)
         self.deck_picker, self.deck_picker_caption, self.deck_picker_choices = self.header_picker('Decks')
         self.layout_picker, self.layout_picker_caption, self.layout_picker_choices = self.header_picker('Layouts')
-        zoom_controls=box(False,3)
-        zoom_controls.set_valign(Gtk.Align.END)
-        zoom_controls.pack_start(button('−',lambda:self.change_zoom(-.05),'Zoom out'),False,False,0)
-        self.zoom_label=label('100%'); zoom_controls.pack_start(self.zoom_label,False,False,0)
-        zoom_controls.pack_start(button('+',lambda:self.change_zoom(.05),'Zoom in'),False,False,0)
-        zoom_controls.pack_start(button('↶',lambda:self.change_zoom(reset=True),'Reset dashboard zoom to 100%'),False,False,0)
-        self.header_controls.pack_start(zoom_controls,False,False,0)
+        self.boot_picker, self.boot_picker_caption, self.boot_picker_choices = self.header_picker('Boot')
+        self.boot_picker.get_parent().set_no_show_all(True)
+        self.boot_picker.get_popover().connect('show', lambda *_: self.refresh_boot_options())
+        self.refresh_boot_options()
         packages_button = button('Packages', lambda: self.run('packages.py', 'launch'))
         packages_button.set_valign(Gtk.Align.END)
         self.header_controls.pack_start(packages_button, False, False, 0)
@@ -1684,7 +1738,7 @@ class Dashboard:
         self.apply_appearance(); self.build_cards()
         viewport=self.board_view.get_child()
         self.allocate(viewport,viewport.get_allocation())
-        self.message(f"Zoom {round(appearance['scale']*100)}% · ↶ restores 100%"+(' · Save to keep this preview' if self.transaction else ''))
+        self.message(f"Zoom {round(appearance['scale']*100)}%"+(' · Save to keep this preview' if self.transaction else ''))
         self.update_edit_buttons()
 
     def header_picker(self, title):
@@ -1737,6 +1791,105 @@ class Dashboard:
                 control.get_style_context().add_class('picker-current')
             choices.pack_start(control, False, False, 0)
         picker.get_popover().get_child().show_all()
+
+    def refresh_boot_options(self):
+        if self.closing or self.boot_discovering:
+            return
+        self.boot_discovering = True
+
+        def load():
+            GLib.idle_add(finished, boot_options())
+
+        def finished(entries):
+            self.boot_discovering = False
+            if self.closing:
+                return False
+            if entries == self.boot_entries:
+                return False
+            self.boot_entries = entries
+            group = self.boot_picker.get_parent()
+            if len(entries) < 2 or not any(not entry['current'] for entry in entries):
+                self.boot_picker.get_popover().popdown()
+                group.hide()
+                return False
+            choices = self.boot_picker_choices
+            clear(choices)
+            self.boot_picker_caption.set_text('Next boot')
+            self.boot_picker.set_tooltip_text('Choose a different system for the next restart')
+
+            def choose(entry):
+                self.boot_picker.get_popover().popdown()
+                self.confirm_boot_restart(entry)
+
+            for entry in entries:
+                title = entry['label'] + (' (current)' if entry['current'] else '')
+                control = button(title, lambda target=entry: choose(target))
+                control.get_child().set_xalign(0)
+                control.set_sensitive(not entry['current'])
+                choices.pack_start(control, False, False, 0)
+            self.boot_picker.get_popover().get_child().show_all()
+            for child in group.get_children():
+                child.show_all()
+            group.show()
+            return False
+
+        threading.Thread(target=load, daemon=True, name='poedeck-boot-options').start()
+
+    def confirm_boot_restart(self, entry):
+        if self.boot_restarting:
+            return
+        content = self.drawer_page('Restart into another system?', editable=False,
+                                   settings_gradient=True, fixed_size=(600, 300), footer=False)
+        content.pack_start(label(entry['label'], 'heading', wrap=True), False, False, 0)
+        detail = 'Save any open work before restarting. This selection applies to the next boot only.'
+        if entry['kind'] == 'loader':
+            detail += ' The boot menu will automatically start this entry after one second.'
+        content.pack_start(label(detail, wrap=True), False, False, 0)
+        notice = label('', 'warning', wrap=True)
+        content.pack_start(notice, False, False, 0)
+
+        def restart():
+            if self.boot_restarting or self.system_settings_busy or self.sddm_wallpaper_busy:
+                notice.set_text('Wait for the current system change to finish.')
+                return
+            self.boot_restarting = True
+            confirm.set_sensitive(False)
+            cancel.set_sensitive(False)
+            generation = self.drawer_generation
+            self.message('Authenticate in the system prompt to restart.')
+            restore = self.suspend_settings_panel()
+
+            def work():
+                try:
+                    restart_as_admin(entry['kind'], entry['id'])
+                    error = ''
+                except (OSError, RuntimeError) as exc:
+                    error = str(exc)
+                GLib.idle_add(finished, error)
+
+            def finished(error):
+                if self.closing:
+                    return False
+                restore()
+                if error:
+                    self.boot_restarting = False
+                    if self.drawer_generation == generation and self.drawer.get_visible():
+                        notice.set_text(error)
+                        confirm.set_sensitive(True)
+                        cancel.set_sensitive(True)
+                self.message(error or 'Restarting…')
+                return False
+
+            threading.Thread(target=work, daemon=True, name='poedeck-restart').start()
+
+        actions = box(False, 8)
+        confirm = button('Restart', restart)
+        confirm.get_style_context().add_class('destructive-action')
+        cancel = button('Cancel', self.close_panel)
+        actions.pack_end(confirm, False, False, 0)
+        actions.pack_end(cancel, False, False, 0)
+        content.pack_end(actions, False, False, 0)
+        reveal(self.drawer)
 
     def deck_changed(self, name):
         if name == self.data['active_deck']:
@@ -2068,7 +2221,6 @@ class Dashboard:
         self.main.set_margin_end(appearance['card_margin_right'])
         if hasattr(self, 'dashboard_rail'):
             self.position_app_rail()
-        if hasattr(self,'zoom_label'): self.zoom_label.set_text(f'{round(zoom*100)}%')
         self.theme=colors
         if hasattr(self, 'dashboard_rail'):
             self.render_app_rail()
@@ -2319,52 +2471,75 @@ class Dashboard:
         self.visible = not disabled and (self.home_visible or self.preview_window or self.smoke)
         self.set_surface_visible(self.visible, keep_mapped=not disabled)
         self.sync_workspace_rail()
+        if self.visible and self.rail_favourites_window is not None:
+            self.rail_favourites_window.hide()
         if disabled != getattr(self, 'dashboard_disabled', None):
             self.dashboard_disabled = disabled
             self.render_app_rail()
         return False
 
-    def begin_drawer_drag(self, gesture, x, y, handle):
-        coordinates = gesture.get_widget().translate_coordinates(handle, round(x), round(y))
-        if (not coordinates or not 0 <= coordinates[0] < handle.get_allocated_width()
-                or not 0 <= coordinates[1] < handle.get_allocated_height()):
+    def begin_drawer_drag(self, gesture, x, y, handle, close):
+        def contains(widget):
+            point = gesture.get_widget().translate_coordinates(widget, round(x), round(y))
+            return (point and 0 <= point[0] < widget.get_allocated_width()
+                    and 0 <= point[1] < widget.get_allocated_height())
+
+        if not contains(handle) or contains(close):
+            self.drawer_drag_origin = None
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
         host = self.drawer.get_parent()
         if host is self.rail_settings_window:
             bounds = self.monitor.get_geometry()
             width, height = host.get_size()
-            self.drawer_drag_origin = self.drawer_position or (
-                (bounds.width - width) // 2, (bounds.height - height) // 2)
+            left, top = self.drawer_position or ((bounds.width - width) // 2, (bounds.height - height) // 2)
         else:
-            position = self.drawer.translate_coordinates(self.overlay, 0, 0)
+            point = self.drawer.translate_coordinates(self.overlay, 0, 0)
+            if point is None:
+                self.drawer_drag_origin = None
+                return
             padding = self.drawer.get_border_width()
-            self.drawer_drag_origin = (position[0] - padding, position[1] - padding) if position else None
+            left, top = point[0] - padding, point[1] - padding
+            width = self.drawer.get_allocated_width() + 2 * padding
+            height = self.drawer.get_allocated_height() + 2 * padding
+        self.drawer_drag_origin = left, top, width, height
 
-    def move_drawer(self, _gesture, dx, dy):
+    def move_drawer(self, _gesture, dx, dy, *, released=False):
         if self.drawer_drag_origin is None:
             return
-        x, y = self.drawer_drag_origin
+        left, top, width, height = self.drawer_drag_origin
         host = self.drawer.get_parent()
-        if host is self.rail_settings_window:
+        rail_host = host is self.rail_settings_window
+        if rail_host:
+            # The pointer coordinates are relative to the rail window. Move it
+            # after release, so reanchoring it cannot change the drag coordinates.
+            if not released:
+                return
             bounds = self.monitor.get_geometry()
-            width, height = host.get_size()
-            previous_x, previous_y = self.drawer_position or (x, y)
-            x = max(0, min(bounds.width - width, previous_x + round(dx)))
-            y = max(0, min(bounds.height - height, previous_y + round(dy)))
+            available_width, available_height = bounds.width, bounds.height
+        else:
+            available_width = self.overlay.get_allocated_width()
+            available_height = self.overlay.get_allocated_height()
+        x = max(0, min(available_width - width, left + round(dx)))
+        y = max(0, min(available_height - height, top + round(dy)))
+        if rail_host:
             for edge, margin in ((GtkLayerShell.Edge.LEFT, x), (GtkLayerShell.Edge.TOP, y)):
                 GtkLayerShell.set_anchor(host, edge, True)
                 GtkLayerShell.set_margin(host, edge, margin)
         else:
-            x = max(0, min(self.overlay.get_allocated_width() - self.drawer.get_allocated_width(), x + round(dx)))
-            y = max(0, min(self.overlay.get_allocated_height() - self.drawer.get_allocated_height(), y + round(dy)))
             self.drawer.set_halign(Gtk.Align.START)
             self.drawer.set_valign(Gtk.Align.START)
             self.drawer.set_margin_start(x)
             self.drawer.set_margin_top(y)
         self.drawer_position = (x, y)
 
+    def end_drawer_drag(self, gesture, dx, dy):
+        self.move_drawer(gesture, dx, dy, released=True)
+        self.drawer_drag_origin = None
+
     def drawer_visibility_changed(self, *_):
+        if not self.drawer.get_visible() and self.close_wallpaper_picker is not None:
+            self.close_wallpaper_picker()
         self.update_process_highlight()
         if self.rail_settings_window is not None and self.drawer.get_parent() is self.rail_settings_window:
             self.rail_settings_window.set_visible(self.drawer.get_visible())
@@ -2845,7 +3020,9 @@ class Dashboard:
         self.status.set_text(text); self.status.show()
 
     def close_panel(self):
-        if self.drawer_history:
+        if self.close_wallpaper_picker is not None:
+            self.close_wallpaper_picker()
+        elif self.drawer_history:
             previous = self.drawer_history.pop()
             self.drawer_route = None
             previous()
@@ -2859,7 +3036,9 @@ class Dashboard:
         if card is not None and hasattr(card, 'process_list'):
             card.update_process_selection()
 
-    def drawer_page(self, title, editable=True, *, compact=False, reopen=None, settings_gradient=False, footer=True, search=None):
+    def drawer_page(self, title, editable=True, *, compact=False, reopen=None, settings_gradient=False, footer=True, search=None, fixed_size=None):
+        if self.close_wallpaper_picker is not None:
+            self.close_wallpaper_picker()
         style = self.drawer.get_style_context()
         if settings_gradient:
             style.add_class('settings-gradient')
@@ -2885,24 +3064,38 @@ class Dashboard:
         else:
             width = min(preferred_width, max(1, self.window.get_allocated_width() - 24))
             height = self.window.get_allocated_height()
-        self.drawer.set_size_request(width, -1)
+        if fixed_size:
+            width = min(width, fixed_size[0])
+            height = min(fixed_size[1], max(1, height - 24))
+            if host is not self.rail_settings_window:
+                self.drawer_position = None
+                self.drawer.set_margin_start(0)
+                self.drawer.set_margin_top(0)
+                self.drawer.set_halign(Gtk.Align.CENTER)
+                self.drawer.set_valign(Gtk.Align.CENTER)
+            else:
+                host.set_size_request(width, height)
+                host.resize(width, height)
+        self.drawer.set_size_request(width, height if fixed_size else -1)
         clear(self.drawer)
         heading = box(False, 6)
         caption = label(title, 'card-title')
         caption.get_style_context().add_class('panel-title')
         caption.set_xalign(.5)
         heading.set_center_widget(caption)
-        caption.set_tooltip_text('Drag to move this panel')
+        if not fixed_size:
+            heading.set_tooltip_text('Drag to move this panel')
         drag_surface = host if host is self.rail_settings_window else self.overlay
         if getattr(self, 'drawer_drag_gesture', None):
             self.drawer_drag_gesture.set_propagation_phase(Gtk.PropagationPhase.NONE)
         drag = Gtk.GestureDrag.new(drag_surface)
-        drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        drag.connect('drag-begin', self.begin_drawer_drag, caption)
-        drag.connect('drag-update', self.move_drawer)
-        self.drawer_drag_gesture = drag
+        drag.set_propagation_phase(Gtk.PropagationPhase.NONE if fixed_size else Gtk.PropagationPhase.CAPTURE)
         close = button('×', self.close_panel,
                        'Back to the previous page' if self.drawer_history else 'Close panel')
+        drag.connect('drag-begin', self.begin_drawer_drag, heading, close)
+        drag.connect('drag-update', self.move_drawer)
+        drag.connect('drag-end', self.end_drawer_drag)
+        self.drawer_drag_gesture = drag
         spacer = box(False, 0)
         balance = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
         balance.add_widget(spacer)
@@ -2917,32 +3110,42 @@ class Dashboard:
         content = box(True, 10)
         content.set_border_width(12)
         pane = scroll(content)
-        pane.set_propagate_natural_height(True)
+        pane.set_propagate_natural_height(not fixed_size)
         pane.set_max_content_height(max(80, height - 164))
         pane.set_margin_bottom(12)
         self.drawer.pack_start(pane, True, True, 0)
         if footer:
-            controls=box(False,7)
-            controls.set_margin_start(12); controls.set_margin_end(12)
-            controls.set_margin_bottom(6)
-            if editable:
-                controls.pack_start(button('Save',self.save),True,True,0)
-                controls.pack_start(button('Cancel',self.cancel),True,True,0)
-            if self.drawer_history:
-                controls.pack_end(button('Back', self.close_panel), False, False, 0)
-            elif not editable:
-                controls.pack_end(button('Close',self.close_panel),False,False,0)
-            self.drawer.pack_end(controls,False,False,0)
+            self.add_drawer_footer(editable)
         if host is self.rail_settings_window and self.drawer.get_visible():
             # Reparenting an already visible drawer emits no visibility notification.
             host.show()
         return content
 
-    def settings_tabs(self, parent, pages, active):
+    def add_drawer_footer(self, editable=True, save_action=None):
+        controls = box(False, 7)
+        controls.set_margin_start(12)
+        controls.set_margin_end(12)
+        controls.set_margin_bottom(6)
+        save = None
+        if editable:
+            save = button('Save', save_action or self.save)
+            controls.pack_start(save, True, True, 0)
+            controls.pack_start(button('Cancel', self.cancel), True, True, 0)
+        if self.drawer_history:
+            controls.pack_end(button('Back', self.close_panel), False, False, 0)
+        elif not editable:
+            controls.pack_end(button('Close', self.close_panel), False, False, 0)
+        self.drawer.pack_end(controls, False, False, 0)
+        return save
+
+    def settings_tabs(self, parent, pages, active, *, spacing=0):
         stack = Gtk.Stack()
         stack.set_hhomogeneous(False)
         stack.set_vhomogeneous(False)
         switcher = Gtk.StackSwitcher(stack=stack)
+        if spacing:
+            switcher.set_spacing(spacing)
+            switcher.get_style_context().remove_class('linked')
         switcher.set_halign(Gtk.Align.START)
         parent.pack_start(switcher, False, False, 0)
         parent.pack_start(stack, True, True, 0)
@@ -2975,13 +3178,9 @@ class Dashboard:
         self.editing=False; self.control_stack.set_visible_child(self.healthbar)
         for card in self.cards.values(): card.set_editing(False)
         content = self.drawer_page(section, reopen=lambda: self.open_settings(section, tab),
-                                   settings_gradient=True, footer=section not in ('Decks', 'Layouts'))
+                                   settings_gradient=True, footer=section not in ('Appearance', 'Decks', 'Layouts'))
         if section == 'Appearance':
-            stack = self.settings_tabs(content, (
-                ('general', 'General', self.appearance_settings),
-                ('colours', 'Colours & transparency', self.card_colour_settings),
-            ), tab)
-            self.remember_settings_tab(section, stack, tab, lambda selected: self.open_settings(section, selected))
+            self.appearance_tabs(content, tab)
         else:
             pages = {'Card refresh intervals': self.refresh_settings, 'Clock & date': self.clock_settings,
                      'Cards': self.card_settings, 'Layouts': self.profile_settings, 'Decks': self.deck_settings,
@@ -3262,6 +3461,250 @@ class Dashboard:
         combo.connect('changed', change_history)
         parent.pack_start(combo,False,False,0)
         parent.pack_start(button('Restore appearance defaults',self.reset_appearance),False,False,0)
+
+    def appearance_tabs(self, parent, current_tab):
+        apply_wallpaper = None
+        can_save_wallpaper = None
+
+        def refresh_save(*_):
+            on_sddm_tab = stack.get_visible_child_name() == 'sddm'
+            save.set_sensitive(not on_sddm_tab or bool(can_save_wallpaper and can_save_wallpaper()))
+
+        def save_selected_tab():
+            if stack.get_visible_child_name() == 'sddm':
+                if apply_wallpaper is not None:
+                    apply_wallpaper()
+            else:
+                self.save()
+
+        def build_sddm(panel):
+            nonlocal apply_wallpaper, can_save_wallpaper
+            apply_wallpaper, can_save_wallpaper = self.sddm_appearance_settings(panel, refresh_save)
+
+        stack = self.settings_tabs(parent, (
+            ('general', 'General', self.appearance_settings),
+            ('colours', 'Colours & transparency', self.card_colour_settings),
+            ('sddm', 'SDDM login', build_sddm),
+        ), current_tab, spacing=8)
+        save = self.add_drawer_footer(save_action=save_selected_tab)
+        stack.connect('notify::visible-child-name', refresh_save)
+        refresh_save()
+        self.remember_settings_tab('Appearance', stack, current_tab,
+                                   lambda selected: self.open_settings('Appearance', selected))
+
+    def sddm_appearance_settings(self, parent, refresh_save):
+        try:
+            theme, preset, override, images = wallpaper_status()
+        except (OSError, ValueError, configparser.Error) as exc:
+            parent.pack_start(label(str(exc), 'muted', wrap=True), False, False, 0)
+            return None, None
+
+        def path_field(title, value):
+            parent.pack_start(label(title, 'heading'), False, False, 0)
+            field = label(value, wrap=True)
+            field.set_selectable(True)
+            parent.pack_start(field, False, False, 0)
+            return field
+
+        parent.pack_start(label(f'SDDM theme · {theme}', 'heading'), False, False, 0)
+        path_field('Current login wallpaper', images['LoginScreen'] or 'Solid colour')
+        if images['LockScreen'] != images['LoginScreen']:
+            path_field('Current welcome wallpaper', images['LockScreen'] or 'Solid colour')
+        path_field('Settings file', override if override.exists() else preset)
+        selected = path_field('New wallpaper', 'Choose a PNG or JPEG image.')
+        notice = label('', 'muted', wrap=True)
+        replacement = None
+        generation = self.drawer_generation
+
+        def choose():
+            def select_path(filename):
+                nonlocal replacement
+                replacement = Path(filename)
+                selected.set_text(str(replacement))
+                refresh_save()
+
+            self.show_wallpaper_picker(replacement, select_path)
+
+        def apply():
+            if replacement is None or self.sddm_wallpaper_busy:
+                return
+            source = replacement
+            self.sddm_wallpaper_busy = True
+            select.set_sensitive(False)
+            refresh_save()
+            notice.set_text('Preparing image…')
+            current_images = tuple(images.values())
+            restore_panel = None
+
+            def work():
+                try:
+                    content = prepare_wallpaper_image(source)
+                    if wallpaper_already_in_use(content, current_images):
+                        raise ValueError('This picture is already the SDDM wallpaper. Choose a different image.')
+                    GLib.idle_add(authenticate, content)
+                except (OSError, ValueError, RuntimeError, GLib.Error) as exc:
+                    GLib.idle_add(finished, None, str(exc))
+
+            def authenticate(content):
+                nonlocal restore_panel
+                if self.closing:
+                    return False
+                if self.drawer_generation != generation or not self.drawer.get_visible():
+                    self.sddm_wallpaper_busy = False
+                    return False
+                self.message('Authenticate in the system prompt to save the SDDM wallpaper.')
+                restore_panel = self.suspend_settings_panel()
+
+                def authorize():
+                    try:
+                        destination = save_wallpaper(preset, content)
+                        GLib.idle_add(finished, destination, '')
+                    except (OSError, RuntimeError) as exc:
+                        GLib.idle_add(finished, None, str(exc))
+
+                threading.Thread(target=authorize, daemon=True, name='poedeck-sddm-authentication').start()
+                return False
+
+            def finished(destination, error):
+                self.sddm_wallpaper_busy = False
+                if self.closing:
+                    return False
+                if restore_panel is not None:
+                    restore_panel()
+                message = error or 'Wallpaper saved. SDDM will show it next time the login screen opens.'
+                if self.drawer_generation == generation and self.drawer.get_visible():
+                    if destination:
+                        if self.drawer_history and self.drawer_history[-1] == self.edit_menu:
+                            self.close_panel()
+                        else:
+                            self.drawer_route = None
+                            self.edit_menu()
+                    else:
+                        notice.set_text(message)
+                        select.set_sensitive(True)
+                        refresh_save()
+                self.message(message)
+                return False
+
+            threading.Thread(target=work, daemon=True, name='poedeck-sddm-wallpaper').start()
+
+        select = button('Choose image…', choose)
+        select.set_halign(Gtk.Align.START)
+        parent.pack_start(select, False, False, 0)
+        parent.pack_start(label('Updates the SDDM welcome and login screens. Saving requires administrator authentication.',
+                                'muted', wrap=True), False, False, 0)
+        parent.pack_start(notice, False, False, 0)
+        return apply, lambda: replacement is not None and not self.sddm_wallpaper_busy
+
+    def suspend_settings_panel(self):
+        drawer = self.drawer
+        host = drawer.get_parent()
+        if host is self.rail_settings_window:
+            host.hide()
+
+            def restore():
+                if drawer.get_parent() is host and drawer.get_visible():
+                    host.show()
+        else:
+            opacity = drawer.get_opacity()
+            pass_through = self.overlay.get_overlay_pass_through(drawer)
+            drawer.set_opacity(0)
+            self.overlay.set_overlay_pass_through(drawer, True)
+
+            def restore():
+                drawer.set_opacity(opacity)
+                if drawer.get_parent() is self.overlay:
+                    self.overlay.set_overlay_pass_through(drawer, pass_through)
+        return restore
+
+    def show_wallpaper_picker(self, initial, on_selected):
+        drawer = self.drawer
+        previous_size = drawer.get_size_request()
+        previous_alignment = drawer.get_halign(), drawer.get_valign()
+        previous_position = drawer.get_margin_start(), drawer.get_margin_top()
+        previous_children = [child for child in drawer.get_children() if child.get_visible()]
+        host = drawer.get_parent()
+        rail_host = host is self.rail_settings_window
+        if rail_host:
+            previous_window_size = host.get_size()
+            previous_anchors = {edge: GtkLayerShell.get_anchor(host, edge)
+                                for edge in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.TOP)}
+            bounds = self.monitor.get_geometry()
+            available = bounds.width, bounds.height
+        else:
+            available = host.get_allocated_width(), host.get_allocated_height()
+        width, height = (min(preferred, max(1, space - 24))
+                         for preferred, space in zip((800, 560), available))
+
+        picker = box(True, 10)
+        title = label('Choose SDDM wallpaper', 'card-title')
+        title.get_style_context().add_class('panel-title')
+        title.set_xalign(.5)
+        picker.pack_start(title, False, False, 0)
+
+        chooser = Gtk.FileChooserWidget.new(Gtk.FileChooserAction.OPEN)
+        images_filter = Gtk.FileFilter()
+        images_filter.set_name('PNG and JPEG images')
+        for mime in ('image/png', 'image/jpeg'):
+            images_filter.add_mime_type(mime)
+        chooser.add_filter(images_filter)
+        chooser.set_local_only(True)
+        picker.pack_start(chooser, True, True, 0)
+
+        def dismiss():
+            self.close_wallpaper_picker = None
+            picker.destroy()
+            drawer.set_size_request(*previous_size)
+            drawer.set_halign(previous_alignment[0])
+            drawer.set_valign(previous_alignment[1])
+            drawer.set_margin_start(previous_position[0])
+            drawer.set_margin_top(previous_position[1])
+            for child in previous_children:
+                child.show()
+            if rail_host:
+                for edge, anchored in previous_anchors.items():
+                    GtkLayerShell.set_anchor(host, edge, anchored)
+                host.set_size_request(*previous_window_size)
+                host.resize(*previous_window_size)
+
+        def accept():
+            filename = chooser.get_filename()
+            if filename and Path(filename).is_file():
+                dismiss()
+                on_selected(filename)
+
+        controls = box(False, 8)
+        confirm = button('Choose', accept)
+        confirm.set_sensitive(False)
+        chooser.connect('selection-changed', lambda widget: confirm.set_sensitive(
+            bool(widget.get_filename() and Path(widget.get_filename()).is_file())))
+        chooser.connect('file-activated', lambda *_: accept())
+        controls.pack_end(confirm, False, False, 0)
+        controls.pack_end(button('Cancel', dismiss), False, False, 0)
+        picker.pack_end(controls, False, False, 0)
+
+        self.close_wallpaper_picker = dismiss
+        for child in previous_children:
+            child.hide()
+        drawer.set_size_request(width, height)
+        if rail_host:
+            for edge in previous_anchors:
+                GtkLayerShell.set_anchor(host, edge, False)
+            host.set_size_request(width, height)
+            host.resize(width, height)
+        else:
+            drawer.set_margin_start(0)
+            drawer.set_margin_top(0)
+            drawer.set_halign(Gtk.Align.CENTER)
+            drawer.set_valign(Gtk.Align.CENTER)
+        drawer.pack_start(picker, True, True, 0)
+        picker.show_all()
+        pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+        folder = initial.parent if initial else Path(pictures) if pictures else Path.home()
+        chooser.set_current_folder(str(folder if folder.is_dir() else Path.home()))
+        if initial and initial.is_file():
+            chooser.set_filename(str(initial))
+        chooser.grab_focus()
 
     def reset_appearance(self):
         self.transaction.checkpoint(); self.deck_preferences['appearance']=deepcopy(DEFAULT_APPEARANCE)
@@ -4500,15 +4943,166 @@ class Dashboard:
             subprocess.Popen(['gio','open',target.as_uri()],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
         else: self.message('That mount folder is no longer available')
 
-    def remember_shares(self,paths):
-        if self.transaction:
-            self.transaction.checkpoint(); self.data['expected_shares']=list(paths)
-            self.message('Monitored paths updated in your draft. Save to keep them.')
-        else:
-            self.settings.data['expected_shares']=list(paths); self.settings.save()
-            self.engine.configure(self.data)
-            self.message('These mount paths will be checked for disconnections')
-        self.update_health()
+    def show_mount_types(self):
+        content = self.drawer_page('Add a network mount', editable=False, settings_gradient=True,
+                                   fixed_size=(620, 480), reopen=self.show_mount_types)
+        content.pack_start(button('NFS', lambda: self.show_mount_form('nfs')), False, False, 0)
+        content.pack_start(button('SMB / Windows share', lambda: self.show_mount_form('smb')), False, False, 0)
+        reveal(self.drawer)
+
+    def show_mount_form(self, kind):
+        title = 'Add an NFS mount' if kind == 'nfs' else 'Add an SMB mount'
+        content = self.drawer_page(title, editable=False, settings_gradient=True, fixed_size=(620, 480),
+                                   reopen=lambda: self.show_mount_form(kind))
+        notice = label('', 'muted', wrap=True)
+        notice.set_selectable(True)
+        content.pack_start(notice, False, False, 0)
+        fields = [
+            ('host', 'Server', 'nas.local or 192.168.1.20'),
+            ('remote', 'Export path' if kind == 'nfs' else 'Share name',
+             '/exports/projects' if kind == 'nfs' else 'Projects'),
+            ('target', 'Local folder', '/mnt/projects'),
+        ]
+        if kind == 'smb':
+            fields.extend((
+                ('username', 'Username', 'Leave blank for guest access'),
+                ('password', 'Password', ''),
+                ('domain', 'Domain', 'Optional'),
+            ))
+        entries = {}
+        for key, title, hint in fields:
+            line = box(False, 10)
+            caption = label(title)
+            caption.set_width_chars(12)
+            line.pack_start(caption, False, False, 0)
+            entry = Gtk.Entry(placeholder_text=hint)
+            entry.set_max_length(1024)
+            entry.get_accessible().set_name(title)
+            if key == 'password':
+                entry.set_visibility(False)
+                entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+            line.pack_start(entry, True, True, 0)
+            content.pack_start(line, False, False, 0)
+            entries[key] = entry
+        content.pack_start(label('Choose an empty or new folder under /mnt, /media, or /srv. '
+                                 'PoeDeck installs the mount helper if needed and saves successful mounts to /etc/fstab.',
+                                 'muted', wrap=True), False, False, 0)
+        def mount():
+            payload = {'type': kind, **{key: entry.get_text() for key, entry in entries.items()}}
+            try:
+                mount_request(payload)
+            except ValueError as exc:
+                notice.set_text(str(exc))
+                return
+            self.run_system_setting('mount', payload, 'shares', submit, notice,
+                                    on_success=lambda: entries['password'].set_text('') if 'password' in entries else None)
+
+        submit = button('Add and mount', mount)
+        content.pack_start(submit, False, False, 0)
+        reveal(self.drawer)
+        entries['host'].grab_focus()
+
+    def show_lid_settings(self, policy):
+        actions = policy.get('actions')
+        if not actions:
+            return
+        content = self.drawer_page('Laptop lid', editable=False, settings_gradient=True,
+                                   fixed_size=(620, 380))
+        controls = {}
+        for key, title in zip(LID_KEYS, ('On battery', 'Plugged in', 'Docked or using an external display')):
+            line = box(False, 8)
+            line.pack_start(label(title, wrap=True), True, True, 0)
+            combo = Gtk.ComboBoxText()
+            for action in dict.fromkeys((*LID_CHOICES, actions[key])):
+                combo.append(action, LID_LABELS.get(action, action))
+            combo.set_active_id(actions[key])
+            combo.get_accessible().set_name(title)
+            controls[key] = combo
+            line.pack_end(combo, False, False, 0)
+            content.pack_start(line, False, False, 0)
+        if policy.get('inhibited'):
+            content.pack_start(label('The desktop currently overrides systemd’s lid handling.',
+                                     'warning', wrap=True), False, False, 0)
+        notice = label('', 'muted', wrap=True)
+
+        def apply():
+            self.run_system_setting('lid', {key: control.get_active_id() for key, control in controls.items()},
+                                    'session', submit, notice)
+
+        submit = button('Apply lid settings', apply)
+        submit.set_sensitive(False)
+        for combo in controls.values():
+            combo.connect('changed', lambda *_: submit.set_sensitive(not self.system_settings_busy and any(
+                control.get_active_id() != actions[key] for key, control in controls.items())))
+        content.pack_start(submit, False, False, 0)
+        content.pack_start(notice, False, False, 0)
+        reveal(self.drawer)
+
+    def show_mount_result(self, message, *, failed=False, pending=False):
+        self.mount_result = {'message': message, 'failed': failed}
+        if not pending:
+            try:
+                atomic_json(self.mount_result_path, self.mount_result)
+            except OSError:
+                pass
+        if 'shares' in self.cards:
+            self.cards['shares'].render()
+
+    def run_system_setting(self, action, payload, source, submit, notice, *, on_success=None):
+        if self.system_settings_busy:
+            notice.set_text('Wait for the current system change to finish.')
+            return
+        self.system_settings_busy = True
+        generation = self.drawer_generation
+        submit.set_sensitive(False)
+        restoring_panel = self.suspend_settings_panel() if action != 'mount' else None
+
+        def progress(message):
+            if self.closing:
+                return False
+            if action == 'mount':
+                self.show_mount_result(message, pending=True)
+            if self.drawer_generation == generation and self.drawer.get_visible():
+                notice.set_text(message)
+                pane = notice.get_ancestor(Gtk.ScrolledWindow)
+                if pane is not None:
+                    adjustment = pane.get_vadjustment()
+                    adjustment.set_value(adjustment.get_lower())
+            self.message(message)
+            return False
+
+        progress('Waiting for administrator authentication…')
+
+        def work():
+            try:
+                message = apply_system_setting(action, payload, lambda text: GLib.idle_add(progress, text))
+                error = ''
+            except (OSError, RuntimeError) as exc:
+                message, error = '', str(exc)
+            GLib.idle_add(finished, message, error)
+
+        def finished(message, error):
+            self.system_settings_busy = False
+            if self.closing:
+                return False
+            if restoring_panel:
+                restoring_panel()
+            status = f'Mount failed. {error}' if action == 'mount' and error else error or message
+            if action == 'mount':
+                self.show_mount_result(status, failed=bool(error))
+            self.engine.request(source)
+            if self.drawer_generation == generation and self.drawer.get_visible():
+                if action == 'mount' or error:
+                    if on_success and not error:
+                        on_success()
+                    notice.set_text(status)
+                    submit.set_sensitive(bool(error))
+                else:
+                    self.close_panel()
+            self.message(status)
+            return False
+
+        threading.Thread(target=work, daemon=True, name='poedeck-system-settings').start()
 
     def schedule_note(self,buffer):
         if self.note_timer: GLib.source_remove(self.note_timer)
@@ -4819,8 +5413,7 @@ class Dashboard:
             waiting = getattr(self, 'waiting_for_favorite_catalog', None)
             if waiting is not None and waiting == self.drawer_generation and self.drawer.get_visible():
                 self.open_settings('Favorite Apps')
-            if self.drawer.get_visible() and self.drawer_route and self.drawer_route[0] == 'Add favourites':
-                self.open_add_rail_favourites(self.rail_favourites_search.get_text())
+            self.refresh_rail_favourites_picker()
         self.app_lists = payload
         self.render_app_rail()
         return False
@@ -4834,13 +5427,20 @@ class Dashboard:
         next_mode = 'recent' if favourites else 'favorites'
         actions = [
             (f'Switch to {APP_RAIL_MODES[next_mode]}', lambda: self.switch_app_rail_mode(next_mode)),
-            ('Edit card', lambda: self.open_settings('App rail')),
+            ('Edit card', self.open_app_rail_context_settings),
         ]
         if favourites:
             actions.append(('Add apps', self.open_add_rail_favourites))
         else:
             actions.append(('Clean recent apps', lambda: self.change_rail_favourites('recent-clean')))
         return actions
+
+    def open_app_rail_context_settings(self):
+        if not self.visible and self.drawer.get_visible() and self.drawer.get_parent() is self.overlay:
+            # Return to the existing dashboard editor before opening another settings page.
+            self.run('desktop.py', 'workspace', '1')
+            return
+        self.open_settings('App rail')
 
     def switch_app_rail_mode(self, mode):
         saved = deepcopy(self.settings.data)
@@ -5209,12 +5809,52 @@ class Dashboard:
             return False
         return self.change_rail_favourites('pin-swap', source, target)
 
+    def refresh_rail_favourites_picker(self):
+        window = self.rail_favourites_window
+        if window is not None and window.get_visible():
+            self.open_add_rail_favourites(self.standalone_favourites_search.get_text())
+        elif self.visible and self.drawer.get_visible() and self.drawer_route and self.drawer_route[0] == 'Add favourites':
+            self.open_add_rail_favourites(self.rail_favourites_search.get_text())
+
+    def standalone_favourites_page(self, search):
+        window = self.rail_favourites_window
+        if window is None:
+            window = self.create_rail_surface('poedeck-rail-favourites', GtkLayerShell.Layer.TOP)
+            GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.ON_DEMAND)
+            window.set_resizable(False)
+            window.connect('delete-event', lambda widget, _event: widget.hide() or True)
+            window.connect('key-press-event', lambda widget, event:
+                           widget.hide() or True if event.keyval == Gdk.KEY_Escape else False)
+            self.rail_favourites_window = window
+        previous = window.get_child()
+        if previous is not None:
+            previous.destroy()
+        bounds = self.monitor.get_geometry()
+        window.set_size_request(min(710, max(1, bounds.width - 48)), min(580, max(1, bounds.height - 48)))
+        panel = box(True, 10)
+        panel.set_border_width(24)
+        panel.get_style_context().add_class('drawer')
+        heading = box(False, 8)
+        heading.pack_start(label('Add favourites', 'card-title'), True, True, 0)
+        heading.pack_end(button('×', window.hide, 'Close'), False, False, 0)
+        panel.pack_start(heading, False, False, 0)
+        panel.pack_start(search, False, False, 0)
+        content = box(True)
+        panel.pack_start(scroll(content), True, True, 0)
+        window.add(panel)
+        self.standalone_favourites_search = search
+        return content
+
     def open_add_rail_favourites(self, query=''):
         search = Gtk.SearchEntry(placeholder_text='Find an installed app')
         search.set_text(query)
-        parent = self.drawer_page('Add favourites', editable=False, search=search,
-                                  reopen=lambda: self.open_add_rail_favourites(search.get_text()))
-        self.rail_favourites_search = search
+        standalone = not self.visible and self.rail_window is not None
+        if standalone:
+            parent = self.standalone_favourites_page(search)
+        else:
+            parent = self.drawer_page('Add favourites', editable=False, search=search,
+                                      reopen=lambda: self.open_add_rail_favourites(search.get_text()))
+            self.rail_favourites_search = search
         entries = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         catalog = getattr(self, 'app_catalog', {})
         saved = set(self.deck_preferences['rail_pins'])
@@ -5247,11 +5887,15 @@ class Dashboard:
         entries.set_filter_func(lambda entry: search.get_text().strip().casefold() in entry.search_text)
         search.connect('search-changed', lambda _entry: entries.invalidate_filter())
         parent.pack_start(entries, False, False, 0)
-        reveal(self.drawer)
+        if standalone:
+            self.rail_favourites_window.show_all()
+        else:
+            reveal(self.drawer)
         search.grab_focus()
 
     def update_deck_rail_pins(self, operation, *identifiers):
-        draft = deepcopy(self.data)
+        immediate = not self.visible and self.rail_window is not None
+        draft = deepcopy(self.settings.data if immediate else self.data)
         pins = draft['deck_preferences']['rail_pins']
         identifier = identifiers[0]
         if operation == 'pin-add' and identifier not in pins:
@@ -5263,7 +5907,7 @@ class Dashboard:
             pins[first], pins[second] = pins[second], pins[first]
         else:
             return False
-        if self.transaction:
+        if self.transaction and not immediate:
             self.transaction.checkpoint()
             self.deck_preferences['rail_pins'] = pins
         else:
@@ -5272,9 +5916,12 @@ class Dashboard:
             except (OSError, ValueError) as exc:
                 self.message(f'Could not update the app rail favourites: {exc}')
                 return False
+            if self.transaction:
+                for pending in (self.transaction.data, *self.transaction.undo_stack, *self.transaction.redo_stack):
+                    pending['deck_preferences']['rail_pins'] = pins.copy()
         self.render_app_rail()
-        if operation == 'pin-add' and self.drawer.get_visible() and self.drawer_route and self.drawer_route[0] == 'Add favourites':
-            self.open_add_rail_favourites(self.rail_favourites_search.get_text())
+        if operation == 'pin-add':
+            self.refresh_rail_favourites_picker()
         return True
 
     def change_rail_favourites(self, operation, *identifiers):
@@ -5480,7 +6127,7 @@ class Dashboard:
         if self.note_timer:
             GLib.source_remove(self.note_timer); self.save_note()
         self.set_surface_visible(False)
-        for window in (self.rail_window, self.rail_settings_window):
+        for window in (self.rail_window, self.rail_settings_window, self.rail_favourites_window):
             if window is not None:
                 window.destroy()
         if self.tint_window is not None:

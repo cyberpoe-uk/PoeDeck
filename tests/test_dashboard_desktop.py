@@ -207,6 +207,14 @@ class Activation(unittest.TestCase):
         switch.assert_not_called()
         remember.assert_not_called()
 
+    def test_application_launched_from_dashboard_service_gets_its_own_scope(self):
+        with patch.object(desktop, 'in_dashboard_service', return_value=True), \
+             patch.object(desktop.shutil, 'which', return_value='/usr/bin/systemd-run'), \
+             patch.object(desktop.subprocess, 'run') as run:
+            desktop.start('gio', 'launch', '/applications/firefox.desktop')
+        self.assertEqual(run.call_args.args[0], ('/usr/bin/systemd-run', '--user', '--scope', '--collect',
+                                                 '--quiet', '--', 'gio', 'launch', '/applications/firefox.desktop'))
+
     def test_gui_child_does_not_keep_the_launch_action_waiting_on_output_pipes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

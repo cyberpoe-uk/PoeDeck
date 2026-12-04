@@ -80,10 +80,11 @@ class ButtonRefresh(unittest.TestCase):
         self.click(self.app.edit_button)
         self.assertTrue(self.app.drawer.get_mapped())
 
-    def test_header_zoom_button_changes_zoom(self):
-        before = self.app.deck_preferences['appearance']['scale']
-        self.click(self.button(self.app.header_controls, '+'))
-        self.assertGreater(self.app.deck_preferences['appearance']['scale'], before)
+    def test_header_keeps_zoom_controls_in_appearance(self):
+        controls = self.descendants(self.app.header_controls)
+        labels = [widget.get_label() for widget in controls if isinstance(widget, self.native.Gtk.Button)]
+        self.assertFalse({'−', '+', '↶'} & set(labels))
+        self.assertIn('Edit', labels)
 
     def test_media_click_survives_a_collector_refresh(self):
         card = self.app.cards['player']

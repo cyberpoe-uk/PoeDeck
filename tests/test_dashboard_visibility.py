@@ -84,6 +84,14 @@ class ObserverRecovery(unittest.TestCase):
                 observer.refresh()
         self.assertEqual(output.getvalue().splitlines(), ['true', 'false', 'true'])
 
+    def test_query_recovers_signature_missing_from_startup_environment(self):
+        reading = subprocess.CompletedProcess([], 0, '[{"activeWorkspace":{"id":2}}]')
+        with patch.object(workspace, 'hyprland_instance', return_value='live-instance'), \
+             patch.object(workspace.subprocess, 'run', return_value=reading) as run, \
+             patch.dict(os.environ, {'XDG_RUNTIME_DIR': '/fixture', 'WAYLAND_DISPLAY': 'wayland-1'}, clear=True):
+            self.assertFalse(workspace.query(Path('/unused')))
+        self.assertEqual(run.call_args.kwargs['env']['HYPRLAND_INSTANCE_SIGNATURE'], 'live-instance')
+
     def test_socket_failure_does_not_hide_a_visible_dashboard(self):
         connection = MagicMock()
         connection.connect.side_effect = OSError('event socket not ready')

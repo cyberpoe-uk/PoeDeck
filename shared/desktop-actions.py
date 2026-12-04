@@ -24,7 +24,21 @@ def call(*argv):
     return subprocess.run(argv, capture_output=True, text=True, check=True, timeout=3).stdout.strip()
 
 
+def in_dashboard_service():
+    if os.environ.get('POEDECK_MANAGED_SESSION') == '1':
+        return True
+    try:
+        groups = Path('/proc/self/cgroup').read_text().splitlines()
+    except OSError:
+        return False
+    return any('poedeck-session.service' in line.split('/') for line in groups)
+
+
 def start(*argv):
+    systemd_run = shutil.which('systemd-run') if in_dashboard_service() else None
+    if systemd_run:
+        # Keep desktop apps outside the dashboard service's shutdown group.
+        argv = (systemd_run, '--user', '--scope', '--collect', '--quiet', '--', *argv)
     # GUI children can inherit their launcher's descriptors and keep pipes open.
     subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=5)
 

@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 
+from workspace import hyprland_instance
+
 
 def available_displays(runtime):
     for path in sorted(runtime.glob('wayland-*')):
@@ -20,17 +22,6 @@ def available_displays(runtime):
             yield path
         except OSError:
             continue
-
-
-def hyprland_instance(runtime, display):
-    # The dashboard uses Hyprland IPC for optional workspace and window features.
-    for lock in runtime.glob('hypr/*/hyprland.lock'):
-        try:
-            if lock.read_text().splitlines()[1:2] == [display] and (lock.parent / '.socket.sock').is_socket():
-                return lock.parent.name
-        except OSError:
-            continue
-    return ''
 
 
 def main():

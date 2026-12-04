@@ -33,6 +33,32 @@ def visible(monitors, selector=0):
     return home and not special_active and monitor.get('dpmsStatus', True)
 
 
+def hyprland_instance(runtime, display):
+    """Match a live compositor by its Wayland display, even before IPC starts."""
+    if not runtime or not display:
+        return ''
+    for lock in Path(runtime).glob('hypr/*/hyprland.lock'):
+        try:
+            fields = lock.read_text().splitlines()
+            if fields[1:2] != [display] or not fields[0].isdecimal():
+                continue
+            process = Path('/proc') / fields[0]
+            if (process.stat().st_uid == os.getuid()
+                    and (process / 'comm').read_text().strip().casefold() == 'hyprland'):
+                return lock.parent.name
+        except (OSError, IndexError):
+            continue
+    return ''
+
+
+def hyprland_environment():
+    environment = dict(os.environ)
+    instance = hyprland_instance(environment.get('XDG_RUNTIME_DIR'), environment.get('WAYLAND_DISPLAY'))
+    if instance:
+        environment['HYPRLAND_INSTANCE_SIGNATURE'] = instance
+    return environment
+
+
 def query(root):
     selector = 0
     try:
@@ -41,8 +67,9 @@ def query(root):
     except (OSError, ValueError, AttributeError):
         pass
     try:
+        environment = hyprland_environment()
         result = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True,
-                                text=True, timeout=2, check=True)
+                                text=True, timeout=2, check=True, env=environment)
         return visible(json.loads(result.stdout), selector)
     except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
         return None
@@ -51,19 +78,20 @@ def query(root):
 def return_home_if_empty(root):
     """Called only after closewindow, never just because a workspace is empty."""
     try:
+        environment = hyprland_environment()
         clients = json.loads(subprocess.run(['hyprctl', 'clients', '-j'], capture_output=True,
-                                           text=True, timeout=2, check=True).stdout)
+                                           text=True, timeout=2, check=True, env=environment).stdout)
         if not isinstance(clients, list) or any(item.get('mapped', True) for item in clients):
             return False
         active = json.loads(subprocess.run(['hyprctl', 'activeworkspace', '-j'], capture_output=True,
-                                          text=True, timeout=2, check=True).stdout)
+                                          text=True, timeout=2, check=True, env=environment).stdout)
         if active.get('id') == 1:
             return False
         result = subprocess.run(['hyprctl', 'eval', 'hl.dispatch(hl.dsp.focus({workspace="1"}))'],
-                                capture_output=True, text=True, timeout=2, check=True)
+                                capture_output=True, text=True, timeout=2, check=True, env=environment)
         if 'error' in result.stdout.lower():
             subprocess.run(['hyprctl', 'dispatch', 'workspace', '1'], capture_output=True,
-                           text=True, timeout=2, check=True)
+                           text=True, timeout=2, check=True, env=environment)
         return True
     except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
         return False
@@ -100,7 +128,8 @@ def listen(root):
         # Always query first, even when the event socket is not ready during login.
         observer.refresh()
         try:
-            path = f"{os.environ['XDG_RUNTIME_DIR']}/hypr/{os.environ['HYPRLAND_INSTANCE_SIGNATURE']}/.socket2.sock"
+            environment = hyprland_environment()
+            path = f"{environment['XDG_RUNTIME_DIR']}/hypr/{environment['HYPRLAND_INSTANCE_SIGNATURE']}/.socket2.sock"
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(2)
                 connection.connect(path)
