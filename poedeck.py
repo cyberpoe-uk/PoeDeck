@@ -456,7 +456,9 @@ def install(args, root):
     atomic(root / 'dashboard-id', 'poedeck\n', 0o600)
     atomic(root / 'update-ref', 'stable\n', 0o600)
     (root / 'update-checkout').unlink(missing_ok=True)
-    for filename in ('colors.scss', 'dashboard-logo.png', 'dashboard-logo-light.png', 'settings.example.json', 'first-install-layout.json'):
+    for filename in ('colors.scss', 'dashboard-logo.png', 'dashboard-logo-light.png',
+                     'workspace-logo-dark.png', 'workspace-logo-light.png',
+                     'settings.example.json', 'first-install-layout.json'):
         shutil.copy2(assets / filename, root / filename)
     if 'colors.scss' in preserved:
         (root / 'colors.scss').write_bytes(preserved['colors.scss'])

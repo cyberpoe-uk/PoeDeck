@@ -187,6 +187,17 @@ class Activation(unittest.TestCase):
         self.assertEqual(commands[0], ('gio', 'launch', '/applications/firefox.desktop'))
         self.assertEqual(commands[-1], ('hyprctl', 'eval', 'hl.dispatch(hl.dsp.focus({workspace = "3"}))'))
 
+    def test_launch_stays_on_current_workspace_when_dashboard_is_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'disabled').touch()
+            with patch.object(desktop, 'ROOT', root), patch.object(desktop, 'focus', return_value=False), \
+                    patch.object(desktop, 'start') as start, patch.object(desktop, 'call') as call, \
+                    patch.object(desktop, 'remember'):
+                desktop.launch(app('firefox'))
+        start.assert_called_once_with('gio', 'launch', '/applications/firefox.desktop')
+        call.assert_not_called()
+
     def test_failed_launch_reports_the_app_and_does_not_switch_workspaces(self):
         with patch.object(desktop, 'focus', return_value=False), \
                 patch.object(desktop, 'start', side_effect=FileNotFoundError('gio')), \

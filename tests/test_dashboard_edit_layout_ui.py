@@ -601,18 +601,23 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
         with patch.object(app, 'change_rail_favourites') as change:
             actions = dict(app.app_rail_actions())
-            self.assertEqual(list(actions), ['Edit card', 'Clean recent apps'])
+            self.assertEqual(list(actions), ['Switch to Favourites', 'Edit card', 'Clean recent apps'])
             actions['Clean recent apps']()
             change.assert_called_once_with('recent-clean')
         self.pump()
+        with patch.object(app, 'change_rail_favourites') as change:
+            tile = app.dashboard_rail.rail_targets['recent.desktop']
+            point = tile.translate_coordinates(app.dashboard_rail.rail, 1, 1)
+            actions = dict(app.app_rail_actions(app.rail_target_at(app.dashboard_rail, *point)))
+            self.assertEqual(list(actions), ['Add to Favourites'])
+            actions['Add to Favourites']()
+            change.assert_called_once_with('pin-add', 'recent.desktop')
         recent_width = app.dashboard_rail.rail.get_allocated_width()
-        dict(app.app_rail_actions())['Edit card']()
-        self.app_rail_controls()['Show apps'].set_active_id('favorites')
+        dict(app.app_rail_actions())['Switch to Favourites']()
         self.pump()
         self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), recent_width)
         self.assertEqual(names(), ['Favourite fixture', 'Other favourite'])
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'favorites')
-        app.save()
         with patch.object(app, 'change_rail_favourites', return_value=True) as change:
             self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'pinned.desktop'))
             self.assertFalse(app.swap_rail_favourites('recent.desktop', 'pinned.desktop'))
@@ -626,10 +631,10 @@ class EditLayoutGeometry(unittest.TestCase):
             actions['Remove from Favourites']()
             change.assert_called_once_with('pin-remove', 'pinned.desktop')
         actions = dict(app.app_rail_actions())
-        self.assertEqual(list(actions), ['Edit card', 'Add apps'])
+        self.assertEqual(list(actions), ['Switch to Recent', 'Edit card', 'Add apps'])
         actions['Add apps']()
         self.assertEqual(app.drawer_route[0], 'Add favourites')
-        entries = app.drawer.get_children()[1].get_child().get_child().get_children()[-1]
+        entries = app.drawer.get_children()[2].get_child().get_child().get_children()[-1]
         self.assertEqual([entry.get_child().get_accessible().get_name() for entry in entries.get_children()], ['Recent fixture'])
         with patch.object(app, 'change_rail_favourites') as change:
             entries.get_children()[0].get_child().clicked()
@@ -638,9 +643,47 @@ class EditLayoutGeometry(unittest.TestCase):
         app.reload()
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'favorites')
         self.assertEqual(names(), ['Favourite fixture', 'Other favourite'])
-        dict(app.app_rail_actions())['Edit card']()
-        self.app_rail_controls()['Show apps'].set_active_id('recent')
+        dict(app.app_rail_actions())['Switch to Recent']()
+        app.reload()
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'recent')
         self.assertEqual(names(), ['Recent fixture', 'Favourite fixture'])
+
+    def test_empty_favourites_picker_can_recover_from_no_matches(self):
+        app, Gtk = self.app, self.native.Gtk
+        editor = {'id': 'editor.desktop', 'name': 'Editor', 'icon': ''}
+        long_name = {'id': 'long.desktop', 'name': 'Long application name ' * 20, 'icon': ''}
+        app.receive_apps({'catalog': [editor, long_name], 'pinned': []})
+        dict(app.app_rail_actions())['Switch to Favourites']()
+        empty = app.dashboard_rail.rail_body.get_children()[0]
+        add, hint = empty.get_children()
+        self.assertEqual(add.get_label(), 'Add apps')
+        self.assertEqual(hint.get_text(), 'Right-click to add apps')
+        add.clicked()
+        search = app.rail_favourites_search
+        self.pump()
+        width = search.get_allocated_width()
+        x, _ = search.translate_coordinates(app.overlay, 0, 0)
+        self.assertAlmostEqual(x + width / 2, app.overlay.get_allocated_width() / 2, delta=1)
+        self.assertLessEqual(app.drawer.get_allocated_width(), app.drawer.get_size_request().width)
+        search.set_text('zzzz')
+        self.pump(.35)
+        self.assertIs(app.rail_favourites_search, search)
+        self.assertTrue(search.get_mapped())
+        self.assertGreater(search.get_allocated_height(), 1)
+        self.assertEqual(search.get_allocated_width(), width)
+        entries = app.drawer.get_children()[2].get_child().get_child().get_children()[-1]
+        self.assertFalse(entries.get_children()[0].get_child_visible())
+        children = []
+        entries.forall(children.append)
+        self.assertTrue(any(isinstance(child, Gtk.Label) and child.get_mapped()
+                            and child.get_text() == 'No apps match your search'
+                            for child in children))
+        search.set_text('editor')
+        self.pump(.35)
+        self.assertTrue(entries.get_children()[0].get_child_visible())
+        self.assertEqual(search.get_allocated_width(), width)
+        self.assertTrue(app.change_rail_favourites('pin-add', editor['id']))
+        self.assertEqual(app.dashboard_rail.rail_body.get_children(), [app.dashboard_rail.rail_targets['editor.desktop']])
 
     def app_rail_controls(self):
         app, Gtk = self.app, self.native.Gtk
@@ -890,6 +933,41 @@ class EditLayoutGeometry(unittest.TestCase):
         controls['Position'].set_active_id('bottom')
         self.assertEqual(bottom_sizes(), bottom)
         app.cancel()
+
+    def test_app_rail_workspace_strip_shows_logo_only_when_dashboard_enabled(self):
+        app, Gtk = self.app, self.native.Gtk
+        assets = Path(__file__).resolve().parents[1] / 'assets'
+        for name in ('workspace-logo-dark.png', 'workspace-logo-light.png'):
+            (self.root / name).write_bytes((assets / name).read_bytes())
+        workspaces = {'active': '2', 'items': [{'key': '2', 'name': '2', 'apps': []}]}
+        app.receive_apps({'workspaces': workspaces})
+        home = app.dashboard_rail.workspace_buttons.get_children()[0]
+        self.assertIn('PoeDeck', home.get_tooltip_text())
+        icon = next(child for child in home.get_child().get_children() if isinstance(child, Gtk.Image))
+        size = icon.get_pixbuf().get_width()
+        self.assertLessEqual(size, 32)
+        light = self.native.application_icon(str(self.root / 'workspace-logo-light.png'), size)
+        self.assertEqual(icon.get_pixbuf().get_pixels(), light.get_pixbuf().get_pixels())
+        workspaces['active'] = '1'
+        app.render_app_rail()
+        home = app.dashboard_rail.workspace_buttons.get_children()[0]
+        icon = next(child for child in home.get_child().get_children() if isinstance(child, Gtk.Image))
+        dark = self.native.application_icon(str(self.root / 'workspace-logo-dark.png'), size)
+        self.assertEqual(icon.get_pixbuf().get_pixels(), dark.get_pixbuf().get_pixels())
+        workspaces['active'] = '2'
+        marker = self.root / 'disabled'
+        marker.touch()
+        app.render_app_rail()
+        self.assertEqual(len(app.dashboard_rail.workspace_buttons.get_children()), 1)
+        workspaces['items'].append({'key': '1', 'name': '1', 'apps': [
+            {'name': 'Editor', 'icon': 'accessories-text-editor'}]})
+        app.render_app_rail()
+        home = next(button for button in app.dashboard_rail.workspace_buttons.get_children()
+                    if button.get_accessible().get_name() == 'Workspace 1')
+        self.assertIn('Editor', home.get_tooltip_text())
+        marker.unlink()
+        app.render_app_rail()
+        self.assertIn('PoeDeck', app.dashboard_rail.workspace_buttons.get_children()[0].get_tooltip_text())
 
     def test_app_rail_workspace_strip_highlights_and_switches(self):
         app, Gtk = self.app, self.native.Gtk

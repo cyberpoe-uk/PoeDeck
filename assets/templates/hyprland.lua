@@ -12,11 +12,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd(@@START@@)
 end)
 
-if not dashboard_disabled() then
--- Workspace 1 belongs to the GTK layer surface, not application windows.
-hl.unbind("SUPER + SHIFT + 1")
-hl.unbind("SUPER + SHIFT + ampersand") -- French keyboard equivalent
-
+-- Keep the normal workspace bindings available when the dashboard is disabled.
 local previous_workspace = {}
 local pending_return = {}
 
@@ -81,6 +77,4 @@ end)
 -- Seed history after reload and clear any application windows already on home.
 for _, window in ipairs(hl.get_windows()) do
     protect_home(window, false)
-end
-
 end

@@ -2291,6 +2291,9 @@ class Dashboard:
         self.visible = not disabled and (self.home_visible or self.preview_window or self.smoke)
         self.set_surface_visible(self.visible, keep_mapped=not disabled)
         self.sync_workspace_rail()
+        if disabled != getattr(self, 'dashboard_disabled', None):
+            self.dashboard_disabled = disabled
+            self.render_app_rail()
         return False
 
     def begin_drawer_drag(self, gesture, x, y, handle):
@@ -2828,7 +2831,7 @@ class Dashboard:
         if card is not None and hasattr(card, 'process_list'):
             card.update_process_selection()
 
-    def drawer_page(self, title, editable=True, *, compact=False, reopen=None, settings_gradient=False, footer=True):
+    def drawer_page(self, title, editable=True, *, compact=False, reopen=None, settings_gradient=False, footer=True, search=None):
         style = self.drawer.get_style_context()
         if settings_gradient:
             style.add_class('settings-gradient')
@@ -2879,6 +2882,10 @@ class Dashboard:
         heading.pack_start(spacer, False, False, 0)
         heading.pack_end(close, False, False, 0)
         self.drawer.pack_start(heading, False, False, 0)
+        if search is not None:
+            search.set_margin_start(12)
+            search.set_margin_end(12)
+            self.drawer.pack_start(search, False, False, 0)
         content = box(True, 10)
         content.set_border_width(12)
         pane = scroll(content)
@@ -4791,14 +4798,34 @@ class Dashboard:
         return False
 
     def app_rail_actions(self, target=None):
+        favourites = self.deck_preferences['appearance']['app_rail_mode'] == 'favorites'
         if target:
-            return [('Remove from Favourites', lambda: self.change_rail_favourites('pin-remove', target))]
-        actions = [('Edit card', lambda: self.open_settings('App rail'))]
-        if self.deck_preferences['appearance']['app_rail_mode'] == 'favorites':
+            if favourites:
+                return [('Remove from Favourites', lambda: self.change_rail_favourites('pin-remove', target))]
+            return [('Add to Favourites', lambda: self.change_rail_favourites('pin-add', target))]
+        next_mode = 'recent' if favourites else 'favorites'
+        actions = [
+            (f'Switch to {APP_RAIL_MODES[next_mode]}', lambda: self.switch_app_rail_mode(next_mode)),
+            ('Edit card', lambda: self.open_settings('App rail')),
+        ]
+        if favourites:
             actions.append(('Add apps', self.open_add_rail_favourites))
         else:
             actions.append(('Clean recent apps', lambda: self.change_rail_favourites('recent-clean')))
         return actions
+
+    def switch_app_rail_mode(self, mode):
+        saved = deepcopy(self.settings.data)
+        saved['deck_preferences']['appearance']['app_rail_mode'] = mode
+        try:
+            self.settings.save(saved)
+        except (OSError, ValueError) as exc:
+            self.message('Could not save app rail mode: ' + str(exc))
+            return
+        if self.transaction:
+            for draft in (self.transaction.data, *self.transaction.undo_stack, *self.transaction.redo_stack):
+                draft['deck_preferences']['appearance']['app_rail_mode'] = mode
+        self.render_app_rail()
 
     def app_rail_context_menu(self, view, gesture, _presses, x, y):
         event = gesture.get_last_event(gesture.get_last_updated_sequence())
@@ -4902,6 +4929,13 @@ class Dashboard:
         appearance = self.deck_preferences['appearance']
         items = workspaces.get('items', []) if appearance['app_rail_show_workspaces'] else []
         current = workspaces.get('active')
+        logo = self.root / ('workspace-logo-dark.png' if current == '1' else 'workspace-logo-light.png')
+        if (appearance['app_rail_show_workspaces'] and (current or items)
+                and not (self.root / 'disabled').exists() and logo.is_file()):
+            home = next((item for item in items if item['key'] == '1'),
+                        {'key': '1', 'name': '1', 'apps': []})
+            items = [{**home, 'apps': [{'name': 'PoeDeck', 'icon': str(logo)}]},
+                     *(item for item in items if item['key'] != '1')]
         if appearance['app_rail_show_empty_workspaces'] and current and appearance['app_rail_show_workspaces']:
             # Keep the first five slots available even before Hyprland creates them.
             slots = tuple(str(number) for number in range(1, 6))
@@ -4914,6 +4948,8 @@ class Dashboard:
         else:
             items = [item for item in items if item['apps'] or item['key'] == current]
         side_width = view.rail.get_size_request().width
+        strip_margins = view.workspace_strip.get_margin_start() + view.workspace_strip.get_margin_end()
+        logo_size = 32 if bottom else min(32, max(13, side_width - strip_margins - 24))
         signature = (items, current, bottom, side_width)
         if signature == view.workspace_strip_signature:
             return
@@ -4950,7 +4986,8 @@ class Dashboard:
             icon_limit = 2 if bottom or side_width >= two_icon_width else 1
             icon_size = 13 if not bottom and side_width < 90 else 15
             for app in item['apps'][:icon_limit]:
-                content.pack_start(application_icon(app['icon'], icon_size), False, False, 0)
+                size = logo_size if app['icon'] == str(logo) else icon_size
+                content.pack_start(application_icon(app['icon'], size), False, False, 0)
             tile.add(content)
             view.workspace_buttons.pack_start(tile, False, False, 0)
         reveal(view.workspace_strip)
@@ -5012,8 +5049,17 @@ class Dashboard:
         clear(view.rail_body)
         view.rail_targets = {}
         if not items:
-            hint = 'Right-click to add apps' if favourites else 'Open an app to start'
-            view.rail_body.pack_start(label(hint, 'muted', True), False, False, 0)
+            if favourites:
+                empty = box(True, 4)
+                add = button('Add apps', self.open_add_rail_favourites)
+                if not bottom:
+                    add.get_child().set_line_wrap(True)
+                    add.get_child().set_width_chars(1)
+                empty.pack_start(add, False, False, 0)
+                empty.pack_start(label('Right-click to add apps', 'muted', True), False, False, 0)
+                view.rail_body.pack_start(empty, False, False, 0)
+            else:
+                view.rail_body.pack_start(label('Open an app to start', 'muted', True), False, False, 0)
         for app in items:
             identifier = app['id']
             action = Gtk.Button()
@@ -5049,7 +5095,9 @@ class Dashboard:
             tip = app.get('name', '') + (' · Open' if identifier in running else '')
             if favourites:
                 tip += ' · Drag to swap · Right-click to remove'
-                view.rail_targets[identifier] = action
+            else:
+                tip += ' · Right-click to add to Favourites'
+            view.rail_targets[identifier] = action
             action.set_tooltip_text(tip)
             action.connect('clicked', lambda widget, app_id=identifier:
                            self.run('desktop.py', 'launch', app_id) if not getattr(widget, 'app_dragged', False) else None)
@@ -5070,7 +5118,8 @@ class Dashboard:
         return None
 
     def begin_rail_drag(self, view, gesture, x, y):
-        source = self.rail_target_at(view, x, y)
+        source = (self.rail_target_at(view, x, y)
+                  if self.deck_preferences['appearance']['app_rail_mode'] == 'favorites' else None)
         if not source:
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
@@ -5133,12 +5182,11 @@ class Dashboard:
         return self.change_rail_favourites('pin-swap', source, target)
 
     def open_add_rail_favourites(self, query=''):
-        parent = self.drawer_page('Add favourites', editable=False,
-                                  reopen=lambda: self.open_add_rail_favourites(query))
         search = Gtk.SearchEntry(placeholder_text='Find an installed app')
         search.set_text(query)
+        parent = self.drawer_page('Add favourites', editable=False, search=search,
+                                  reopen=lambda: self.open_add_rail_favourites(search.get_text()))
         self.rail_favourites_search = search
-        parent.pack_start(search, False, False, 0)
         entries = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         catalog = getattr(self, 'app_catalog', {})
         saved = set(self.deck_preferences['rail_pins'])
@@ -5154,17 +5202,25 @@ class Dashboard:
             line = box(False, 10)
             line.pack_start(application_icon(app.get('icon'), 26), False, False, 0)
             caption.set_xalign(0)
+            caption.set_ellipsize(Pango.EllipsizeMode.END)
+            caption.set_max_width_chars(1)
+            control.set_tooltip_text(app['name'])
             line.pack_start(caption, True, True, 0)
             control.add(line)
             entry.add(control)
             entries.add(entry)
-        if not entries.get_children():
-            parent.pack_start(label('Reading installed apps…' if not catalog else 'All installed apps are already added',
-                                    'muted', True), False, False, 0)
+        if entries.get_children():
+            empty_message = 'No apps match your search'
+        else:
+            empty_message = 'All installed apps are already added' if catalog else 'Reading installed apps…'
+        placeholder = label(empty_message, 'muted', True)
+        placeholder.show()
+        entries.set_placeholder(placeholder)
         entries.set_filter_func(lambda entry: search.get_text().strip().casefold() in entry.search_text)
         search.connect('search-changed', lambda _entry: entries.invalidate_filter())
         parent.pack_start(entries, False, False, 0)
         reveal(self.drawer)
+        search.grab_focus()
 
     def update_deck_rail_pins(self, operation, *identifiers):
         draft = deepcopy(self.data)

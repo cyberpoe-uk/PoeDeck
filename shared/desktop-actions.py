@@ -258,6 +258,8 @@ def focus(app):
 
 def leave_home():
     """Launch new applications away from the reserved dashboard workspace."""
+    if (ROOT / 'disabled').exists():
+        return
     try:
         if json.loads(call('hyprctl', 'activeworkspace', '-j')).get('id') != 1:
             return
