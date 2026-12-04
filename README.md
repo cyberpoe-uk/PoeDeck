@@ -55,6 +55,8 @@ For the same stable code as the website installer, check out a
 - **Appearance** — Set card colours, transparency, corner radius, fonts, spacing,
   and clock layout. The PoeDeck card shows the installed version and source and
   lets supported ML4W setups choose a classic or two-colour wallpaper palette.
+  The installer defaults to two-colour when ML4W supports it and no palette
+  preference is saved. ML4W manages its own Matugen installation.
 
 <p align="center">
   <img src="assets/screenshots/edit-menu.png" alt="PoeDeck Edit menu with Appearance, Decks and layouts, and Cards settings" width="774">
@@ -106,15 +108,15 @@ install and reload. If needed, it installs Kora under your user icon directory.
 The dashboard uses it for app icons and falls back to your desktop theme when an
 icon is missing.
 
-PoeDeck uses XDG Autostart on UWSM and other desktop sessions that support it.
-On bare Hyprland, PoeDeck also provides a Lua startup hook. Hyprland workspace
-integration requires Hyprland 0.55+ and a user-owned Lua configuration at
-`~/.config/hypr/hyprland.lua`. Use `--hyprland-config PATH` to select another Lua
-configuration. ML4W is optional.
+PoeDeck installs a systemd user service that waits for a Wayland display before
+starting the dashboard. It works independently of Hyprland startup hooks and
+XDG Autostart. The dashboard needs a Wayland compositor with layer-shell
+support. Optional workspace integration requires Hyprland 0.55+ and a
+user-owned Lua configuration. Use `--hyprland-config PATH` to select another
+Lua configuration. ML4W is optional.
 
-On Arch or APT-based distributions, use `--no-integrate --autostart` to enable
-login startup without Hyprland or ML4W integration. The dashboard needs a
-compatible Wayland compositor with layer-shell support to run as a desktop layer.
+Use `--no-integrate --autostart` to configure the user service without Hyprland
+or ML4W integration.
 
 For manual startup on a compatible Wayland compositor with layer-shell support:
 

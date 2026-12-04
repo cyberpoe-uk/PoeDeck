@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import socket
 import subprocess
@@ -61,26 +62,32 @@ class Installation(unittest.TestCase):
 
     def test_session_autostart_replaces_legacy_service_and_repairs_on_reload(self):
         unit, link = poedeck.session_service_paths()
-        link.parent.mkdir(parents=True)
-        unit.write_text(poedeck.SERVICE_HEADER + '[Service]\n')
-        link.symlink_to(Path('..') / unit.name)
-        self.install()
+        legacy = unit.with_name('poedeck.service')
+        legacy_link = unit.parent / 'hyprland-session.target.wants' / legacy.name
+        legacy_link.parent.mkdir(parents=True)
+        legacy.write_text(poedeck.SERVICE_HEADER + '[Service]\n')
+        legacy_link.symlink_to(Path('..') / legacy.name)
         entry = poedeck.session_autostart_path()
-        original = entry.read_text()
-        self.assertIn(f'Exec="{self.root}/scripts/start.sh" --session quickshell', original)
-        self.assertFalse(unit.exists())
-        self.assertFalse(link.is_symlink())
-        lua = (self.root / 'hyprland.lua').read_text()
-        self.assertIn('--session quickshell', lua)
-        self.assertNotIn('hyprland-session.target', lua)
-        entry.unlink()
+        entry.parent.mkdir()
+        entry.write_text(poedeck.SERVICE_HEADER + '[Desktop Entry]\n')
+        self.install()
+        original = unit.read_text()
+        self.assertIn(f'"{self.root}/scripts/session-start.py" quickshell', original)
+        self.assertEqual(link.resolve(), unit.resolve())
+        self.assertFalse(entry.exists())
+        self.assertFalse(legacy.exists())
+        self.assertFalse(legacy_link.is_symlink())
+        self.assertNotIn('hyprland.start', (self.root / 'hyprland.lua').read_text())
+        link.unlink()
         with patch.object(poedeck, 'native_control'), patch.object(poedeck.subprocess, 'Popen'), \
              patch.object(poedeck, 'restore_ml4w_palette'), patch.object(poedeck, 'run'), \
              patch.object(sys, 'argv', ['poedeck', '--root', str(self.root), 'reload']):
             self.assertEqual(poedeck.main(), 0)
-        self.assertEqual(entry.read_text(), original)
+        self.assertEqual(unit.read_text(), original)
+        self.assertEqual(link.resolve(), unit.resolve())
         poedeck.configure_session_autostart(self.root, remove=True)
-        self.assertFalse(entry.exists())
+        self.assertFalse(unit.exists())
+        self.assertFalse(link.is_symlink())
 
     def test_apt_autostart_without_hyprland_integration(self):
         self.args.no_integrate = True
@@ -88,16 +95,44 @@ class Installation(unittest.TestCase):
         self.hypr.unlink()
         with patch.object(poedeck, 'apt_platform', return_value=True):
             self.install()
-        entry = poedeck.session_autostart_path().read_text()
-        self.assertIn(f'Exec="{self.root}/scripts/start.sh" --session\n', entry)
-        self.assertNotIn('quickshell', entry)
+        unit, link = poedeck.session_service_paths()
+        contents = unit.read_text()
+        self.assertIn(f'"{self.root}/scripts/session-start.py"\n', contents)
+        self.assertNotIn('quickshell', contents)
+        self.assertEqual(link.resolve(), unit.resolve())
         manifest = json.loads((self.root / 'install.json').read_text())
         self.assertTrue(manifest['session_autostart'])
         self.assertNotIn('hyprland_config', manifest)
         self.args.autostart = False
         with patch.object(poedeck, 'apt_platform', return_value=True):
             self.install()
-        self.assertEqual(poedeck.session_autostart_path().read_text(), entry)
+        self.assertEqual(unit.read_text(), contents)
+
+    def test_user_service_waits_for_wayland_without_hyprland(self):
+        self.install()
+        script = self.root / 'scripts/session-start.py'
+        main = runpy.run_path(str(script))['main']
+        display = self.home / 'wayland-7'
+        display.touch()
+        displays = iter([[], [display]])
+        launcher = script.with_name('start.sh')
+
+        def run_dashboard(command, env):
+            self.assertEqual(command, [str(launcher), '--session', 'quickshell'])
+            self.assertEqual(env['WAYLAND_DISPLAY'], display.name)
+            self.assertEqual(env['GDK_BACKEND'], 'wayland')
+            self.assertNotIn('HYPRLAND_INSTANCE_SIGNATURE', env)
+            launcher.unlink()
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.dict(os.environ, XDG_RUNTIME_DIR=str(self.home), HYPRLAND_INSTANCE_SIGNATURE='stale'), \
+             patch.dict(main.__globals__, available_displays=lambda runtime: next(displays)), \
+             patch.object(sys, 'argv', [str(script), 'quickshell']), \
+             patch.object(subprocess, 'run', side_effect=run_dashboard) as child, \
+             patch('time.sleep') as wait:
+            self.assertEqual(main(), 0)
+        wait.assert_called_once_with(2)
+        child.assert_called_once()
 
     def test_blocked_ml4w_palette_refresh_does_not_hold_up_installer(self):
         helper = self.root / 'scripts/ml4w-palette.py'
@@ -164,7 +199,7 @@ class Installation(unittest.TestCase):
         with patch.object(poedeck, 'apt_platform', return_value=True), \
                 patch.object(poedeck, 'restore_ml4w_palette') as restore:
             self.install()
-            restore.assert_called_once_with(self.root, activate=False)
+            restore.assert_called_once_with(self.root, activate=False, default_two_color=True)
             manifest_path = self.root / 'install.json'
             manifest = json.loads(manifest_path.read_text())
             # Earlier button updates could write false even for an integrated install.
@@ -173,7 +208,7 @@ class Installation(unittest.TestCase):
             self.args.no_integrate = True
             restore.reset_mock()
             self.install()
-            restore.assert_called_once_with(self.root, activate=True)
+            restore.assert_called_once_with(self.root, activate=True, default_two_color=False)
             self.assertTrue(json.loads(manifest_path.read_text())['ml4w_palette_integration'])
 
     def test_recovers_legacy_provenance_from_successful_update_log(self):

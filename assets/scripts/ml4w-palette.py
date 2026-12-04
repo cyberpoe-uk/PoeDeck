@@ -146,6 +146,7 @@ def main():
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--activate', action='store_true')
+    parser.add_argument('--default-two-color', action='store_true')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--mode', choices=('classic', 'faithful'))
     action.add_argument('--repair', action='store_true')
@@ -165,8 +166,17 @@ def main():
         preference.parent.mkdir(parents=True, exist_ok=True)
         preference.write_text(args.mode + '\n')
     else:
-        if not saved and (args.config / 'ml4w/settings/wallpaper-palette-style').is_file():
-            saved = 'faithful' if status['mode'] == 'Two-color' else 'classic'
+        style_file = args.config / 'ml4w/settings/wallpaper-palette-style'
+        if (args.default_two_color and not saved
+                and args.config.resolve() == (Path.home() / '.config').resolve()):
+            # ML4W reads this preference on its next wallpaper refresh.
+            try:
+                with style_file.open('x') as file:
+                    file.write('faithful\n')
+            except FileExistsError:
+                pass
+        if not saved and style_file.is_file():
+            saved = 'faithful' if style_file.read_text().strip() == 'faithful' else 'classic'
             preference.parent.mkdir(parents=True, exist_ok=True)
             preference.write_text(saved + '\n')
         if args.activate and (changed or args.repair or saved):

@@ -20,8 +20,7 @@ SOURCE = Path(__file__).resolve().parent
 DEFAULT_ROOT = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'poedeck'
 BEGIN, END = '-- BEGIN POEDECK', '-- END POEDECK'
 THEME_BEGIN, THEME_END = '# BEGIN POEDECK', '# END POEDECK'
-SESSION_TARGET = 'hyprland-session.target'
-SESSION_SERVICE = 'poedeck.service'
+SESSION_SERVICE = 'poedeck-session.service'
 SERVICE_HEADER = '# Managed by PoeDeck\n'
 PACKAGES = (SOURCE / 'pacman-packages.txt').read_text().splitlines()
 REQUIRED = ['hyprctl', 'jq', 'python3', 'ip', 'flock', 'free',
@@ -80,12 +79,14 @@ def ensure_kora_icons():
               file=sys.stderr)
 
 
-def restore_ml4w_palette(root, *, activate=True):
+def restore_ml4w_palette(root, *, activate=True, default_two_color=False):
     script = root / 'scripts/ml4w-palette.py'
     if not script.is_file():
         return
     config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
     command = [sys.executable, script, '--root', root, '--config', config]
+    if default_two_color:
+        command.append('--default-two-color')
     if activate and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') and os.environ.get('WAYLAND_DISPLAY'):
         command.append('--activate')
     log_path = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'poedeck/palette.log'
@@ -139,9 +140,8 @@ def atomic(path, text, mode=None):
 
 
 def session_service_paths():
-    config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
-    directory = config / 'systemd/user'
-    return directory / SESSION_SERVICE, directory / (SESSION_TARGET + '.wants') / SESSION_SERVICE
+    directory = session_autostart_path().parent.parent / 'systemd/user'
+    return directory / SESSION_SERVICE, directory / 'default.target.wants' / SESSION_SERVICE
 
 
 def session_autostart_path():
@@ -149,41 +149,65 @@ def session_autostart_path():
     return config / 'autostart/poedeck.desktop'
 
 
-def configure_session_autostart(root, *, quickshell=False, remove=False):
-    entry = session_autostart_path()
-    changed = False
-    if entry.is_symlink() or (entry.exists() and not entry.read_text().startswith(SERVICE_HEADER)):
-        if not remove:
-            print(f'WARNING: Leaving unmanaged autostart entry at {entry}', file=sys.stderr)
-        return
-    if remove:
-        if entry.exists():
-            entry.unlink()
-            changed = True
-    else:
-        launcher = str(root / 'scripts/start.sh')
-        # Escape first for Exec quoting, then for desktop-entry string parsing.
-        quoted = ''.join('\\' + char if char in '\\"$' + chr(96) else char for char in launcher)
-        command = '"' + quoted.replace('\\', '\\\\').replace('%', '%%') + '" --session'
-        if quickshell:
-            command += ' quickshell'
-        contents = (SERVICE_HEADER + '[Desktop Entry]\nType=Application\nName=PoeDeck\n'
-                    f'Exec={command}\nTerminal=false\n')
-        if not entry.exists() or entry.read_text() != contents:
-            atomic(entry, contents, 0o644)
-            changed = True
-    # Retire only the previous PoeDeck-managed registration.
+def is_managed_startup_file(path):
+    return not path.is_symlink() and path.is_file() and path.read_text().startswith(SERVICE_HEADER)
+
+
+def configure_session_autostart(root, *, quickshell=False, start=False, remove=False):
     unit, link = session_service_paths()
-    if not unit.is_symlink() and unit.is_file() and unit.read_text().startswith(SERVICE_HEADER):
-        if link.is_symlink() and link.resolve() == unit.resolve():
+    owned_unit = is_managed_startup_file(unit)
+    owned_link = link.is_symlink() and link.resolve() == unit.resolve()
+    if not remove and ((unit.exists() or unit.is_symlink()) and not owned_unit
+                       or (link.exists() or link.is_symlink()) and not owned_link):
+        print(f'WARNING: Leaving unmanaged startup registration at {unit}', file=sys.stderr)
+        return
+    changed = False
+    entry = session_autostart_path()
+    if is_managed_startup_file(entry):
+        entry.unlink()
+        changed = True
+
+    legacy = unit.with_name('poedeck.service')
+    legacy_link = unit.parent / 'hyprland-session.target.wants' / legacy.name
+    if is_managed_startup_file(legacy):
+        if legacy_link.is_symlink() and legacy_link.resolve() == legacy.resolve():
+            legacy_link.unlink()
+        legacy.unlink()
+        changed = True
+
+    if remove and owned_unit:
+        try:
+            run(['systemctl', '--user', 'stop', SESSION_SERVICE], capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if owned_link:
             link.unlink()
         unit.unlink()
         changed = True
-    if changed:
-        try:
+    elif not remove:
+        command = ' '.join(json.dumps(str(value), ensure_ascii=False).replace('%', '%%')
+                           for value in (sys.executable, root / 'scripts/session-start.py'))
+        if quickshell:
+            command += ' quickshell'
+        contents = (SERVICE_HEADER + '[Unit]\nDescription=PoeDeck Wayland dashboard launcher\n'
+                    '[Service]\nType=simple\n'
+                    f'ExecStart=:{command}\nRestart=on-failure\nRestartSec=5\n'
+                    '[Install]\nWantedBy=default.target\n')
+        if not owned_unit or unit.read_text() != contents:
+            atomic(unit, contents, 0o644)
+            changed = True
+        if not owned_link:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(Path('..') / unit.name)
+            changed = True
+    try:
+        if changed:
             run(['systemctl', '--user', 'daemon-reload'], capture_output=True, timeout=5)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        if start and not remove:
+            run(['systemctl', '--user', 'start', '--no-block', SESSION_SERVICE], capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        if not remove:
+            print('WARNING: PoeDeck startup is registered for the next user session.', file=sys.stderr)
 
 
 def settings(root, code_root=None):
@@ -210,9 +234,7 @@ def monitor_info(monitor):
 
 def render(root):
     settings(root)  # Validate before replacing the compositor integration.
-    start = shlex.join([str(root / 'scripts/start.sh'), '--session', 'quickshell'])
     lua = (root / 'templates/hyprland.lua').read_text()
-    lua = lua.replace('@@START@@', json.dumps(start, ensure_ascii=False))
     lua = lua.replace('@@DISABLED@@', json.dumps(str(root / 'disabled')))
     atomic(root / 'hyprland.lua', lua)
     print(f'Rendered GTK integration in {root}')
@@ -404,7 +426,7 @@ def install(args, root):
         print(f'Would install CLI: {binpath}')
         print('No integration requested.' if args.no_integrate else f'Would append a managed block to {hypr}')
         if not args.no_integrate or getattr(args, 'autostart', False):
-            print(f'Would register graphical login startup at {session_autostart_path()}.')
+            print(f'Would register login startup at {session_service_paths()[0]}.')
         return
     show_install_progress(0, 'Preparing dependencies' if not args.skip_deps else 'Using installed dependencies')
     if not args.skip_deps:
@@ -542,11 +564,13 @@ def install(args, root):
                                          manifest.get('session_autostart') or getattr(args, 'autostart', False))
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
     if manifest['session_autostart']:
-        configure_session_autostart(root, quickshell=bool(manifest.get('hyprland_config')))
+        configure_session_autostart(root, quickshell=bool(manifest.get('hyprland_config')),
+                                    start=not args.no_start)
     show_install_progress(4, 'Checking icons and finishing setup')
     ensure_kora_icons()
     if palette_enabled:
-        restore_ml4w_palette(root, activate=not args.no_start or args.no_integrate)
+        restore_ml4w_palette(root, activate=not args.no_start or args.no_integrate,
+                             default_two_color=not args.no_integrate)
     atomic(config_home / 'poedeploy/dashboard', 'poedeck\n', 0o600)
     if not args.no_start:
         try:
@@ -646,7 +670,7 @@ def main():
             if manifest_path.is_file():
                 manifest = json.loads(manifest_path.read_text())
                 if manifest.get('session_autostart') or manifest.get('hyprland_config'):
-                    configure_session_autostart(root, quickshell=bool(manifest.get('hyprland_config')))
+                    configure_session_autostart(root, quickshell=bool(manifest.get('hyprland_config')), start=True)
                 if manifest.get('hyprland_config'):
                     try:
                         run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])

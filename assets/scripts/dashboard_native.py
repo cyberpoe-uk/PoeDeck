@@ -755,7 +755,14 @@ class Card(Gtk.EventBox):
             update_value=row(self.body,'Updates',updates,action=upgrade)
             try: count=int(str(updates).strip())
             except ValueError: count=-1
-            state='unknown' if count<0 else 'current' if count==0 else 'critical' if count>50 else 'pending'
+            if count < 0:
+                state = 'unknown'
+            elif count > 50:
+                state = 'critical'
+            elif count > 10:
+                state = 'pending'
+            else:
+                state = 'current'
             update_value.get_style_context().add_class('updates-'+state)
             tooltip = error or ('Update count unavailable' if count<0 else 'Up to date' if count==0 else f"{count} update{'s' if count!=1 else ''} available")
             tooltip += '\nReview a system upgrade in a terminal'
@@ -1941,10 +1948,15 @@ class Dashboard:
         .weather-high {{ color: {'#835300' if light else '#fbbf24'}; font-weight: bold; }}
         .weather-forecast {{ border-radius: 8px; padding: {round(7*zoom)}px {round(3*zoom)}px; background: rgba(148,163,184,.07); }}
         .warning {{ color: {'#8b3a19' if light else '#f3a580'}; }}
-        .updates-current {{ color: {'#21683e' if light else '#8dd5a0'}; font-weight: bold; }}
-        .updates-pending {{ color: {'#804900' if light else '#e6a85c'}; font-weight: bold; }}
-        .updates-critical {{ color: {'#a42940' if light else '#ff5c68'}; font-weight: bold; }}
-        .updates-unknown {{ color: {colors['muted']}; }}
+        .card-system button.updates-current label {{ color: #ffffff; font-weight: bold; }}
+        .card-system button.updates-pending label {{ color: #ffab40; font-weight: bold; }}
+        .card-system button.updates-critical label {{ color: #ff5c68; font-weight: bold; }}
+        .card-system button.updates-unknown label {{ color: {colors['muted']}; }}
+        .card-system button.updates-current,
+        .card-system button.updates-pending,
+        .card-system button.updates-critical {{
+            background: #303030; text-shadow: none;
+        }}
         button, combobox, entry, spinbutton {{ color: {colors['foreground']}; background: {rgba('card',.95)}; border: 1px solid {colors['border']}; border-radius: 6px; padding: {max(2,round(4*zoom))}px {max(3,round(7*zoom))}px; }}
         .header-controls button {{ min-height: 20px; min-width: 16px; padding: 2px 6px; }}
         .header-controls combobox {{ min-height: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }}
@@ -2102,9 +2114,6 @@ class Dashboard:
         status = {
             'warning': '#8b3a19' if light else '#f3a580',
             'weather-high': '#835300' if light else '#fbbf24',
-            'updates-current': '#21683e' if light else '#8dd5a0',
-            'updates-pending': '#804900' if light else '#e6a85c',
-            'updates-critical': '#a42940' if light else '#ff5c68',
         }
         status.update({f'metric-{metric}': '#{:02x}{:02x}{:02x}'.format(*(round(c*255) for c in rgb))
                        for metric, rgb in metrics.items()})

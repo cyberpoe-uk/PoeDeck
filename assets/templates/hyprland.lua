@@ -3,11 +3,6 @@ local function dashboard_disabled()
     if f then f:close() return true end
     return false
 end
--- PoeDeck startup and reserved home workspace (Hyprland Lua).
-hl.on("hyprland.start", function()
-    hl.exec_cmd(@@START@@)
-end)
-
 -- Keep the normal workspace bindings available when the dashboard is disabled.
 local previous_workspace = {}
 local pending_return = {}
