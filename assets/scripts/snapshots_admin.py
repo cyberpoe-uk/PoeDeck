@@ -168,13 +168,18 @@ def save_schedule(value, expected):
 
 
 def execute(action, payload):
-    if action not in ('list', 'create', 'delete', 'schedule') or not isinstance(payload, dict):
+    if action not in ('list', 'create', 'delete', 'schedule', 'repair-scheduler') or not isinstance(payload, dict):
         raise ValueError('Unsupported snapshot operation.')
     _, data = read_config()
     if payload.get('repository') != repository(data):
         raise RuntimeError('The snapshot device or mode changed. Refresh the card and try again.')
     if action == 'schedule':
         return save_schedule(payload.get('schedule'), payload.get('expected'))
+    if action == 'repair-scheduler':
+        if not any(str(data.get('schedule_' + level, 'false')).lower() == 'true' for level in LEVELS):
+            raise RuntimeError('Enable an automatic Timeshift schedule first.')
+        unit = start_snapshot_scheduler()
+        return {'message': f'Snapshot scheduler is running and enabled at startup ({unit}).'}
     if action == 'list':
         return {'cache': list_snapshots(), 'message': 'Snapshot list refreshed.'}
     if action == 'create':
@@ -207,7 +212,7 @@ def main():
         if len(sys.argv) != 3 or len(sys.argv[2]) > 10000:
             raise ValueError('Invalid snapshot request.')
         result = execute(sys.argv[1], json.loads(sys.argv[2]))
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         result = {'error': str(exc)}
     print(json.dumps(result))
 

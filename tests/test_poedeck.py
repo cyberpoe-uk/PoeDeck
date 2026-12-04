@@ -167,7 +167,7 @@ class Installation(unittest.TestCase):
         })
 
     def test_both_backends_install_the_dashboard_visual_assets(self):
-        assets = ('dashboard-logo.png', 'fonts/JetBrainsMono.ttf', 'fonts/OFL.txt',
+        assets = ('dashboard-logo.png', 'dashboard-logo-light.png', 'first-install-layout.json', 'fonts/JetBrainsMono.ttf', 'fonts/OFL.txt',
                   'fonts/FiraSans-SemiBold.ttf', 'fonts/FiraSans-OFL.txt')
         self.args.no_integrate = True
         for is_apt in (False, True):
@@ -185,10 +185,10 @@ class Installation(unittest.TestCase):
         daily = data['profiles'][data['active_profile']]
         self.assertEqual(set(daily['visible']), daily['starter_layout'].keys())
         self.assertEqual(daily['layouts'], {})
-        self.assertEqual(daily['appearance']['font_family'], 'Fira Sans')
-        self.assertEqual(daily['appearance']['opacity'], .7)
+        self.assertEqual(data['deck_preferences']['appearance']['font_family'], 'Fira Sans')
+        self.assertEqual(data['deck_preferences']['appearance']['opacity'], .7)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        daily['appearance']['opacity'] = .85
+        data['deck_preferences']['appearance']['opacity'] = .85
         daily['layouts']['TEST-1:1920x1080@1'] = daily['starter_layout']
         path.write_text(json.dumps(data))
         customized = path.read_bytes()
@@ -197,6 +197,18 @@ class Installation(unittest.TestCase):
         path.unlink()
         self.install()
         self.assertFalse(path.exists())
+
+    def test_fresh_install_from_cli_loads_its_own_modules(self):
+        theme = self.home / '.local/share/icons/kora/index.theme'
+        theme.parent.mkdir(parents=True)
+        theme.write_text('[Icon Theme]\nName=Fixture\n')
+        result = subprocess.run(
+            [sys.executable, '-I', str(REPO / 'poedeck.py'), 'install', '--skip-deps',
+             '--no-integrate', '--no-start', '--non-interactive'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads((self.root / 'dashboard.json').read_text())
+        self.assertTrue(data['profiles'][data['active_profile']]['starter_layout'])
+        self.assertEqual(data['deck_preferences']['appearance']['font_family'], 'Fira Sans')
 
     def test_install_upgrade_uninstall_preserves_user_data(self):
         self.install()
@@ -273,6 +285,8 @@ class Installation(unittest.TestCase):
         self.assertIn('poedeploy_package_install "$@"', argv[2])
         self.assertIn('gir1.2-gtklayershell-0.1', argv)
         self.assertIn('python3-gi', argv)
+        self.assertIn('librsvg2-common', argv)
+        self.assertIn('shared-mime-info', argv)
         self.assertNotIn('pacman-contrib', argv)
 
     def test_apt_manual_install_preserves_compositor_config(self):

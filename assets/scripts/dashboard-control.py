@@ -31,7 +31,10 @@ def validate_update_target(root):
 def rail_enabled(root):
     try:
         data = json.loads((root / 'dashboard.json').read_text())
-        appearance = data['profiles'][data['active_profile']]['appearance']
+        preferences = data.get('deck_preferences')
+        if preferences is None:
+            preferences = data['profiles'][data['active_profile']]
+        appearance = preferences['appearance']
         return appearance.get('app_rail_standalone') is True and appearance.get('show_recent_apps', True) is True
     except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return False

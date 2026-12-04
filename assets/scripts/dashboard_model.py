@@ -121,7 +121,7 @@ APP_RAIL_POSITION_SIZES = {
     'right': ('app_rail_width', 'recent_icon_size'),
     'bottom': ('app_rail_bottom_width', 'app_rail_bottom_height', 'recent_icon_size'),
 }
-DEFAULT_APPEARANCE = {'card_radius': 10, 'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
+DEFAULT_APPEARANCE = {'theme_mode': 'dark', 'text_colour': 'auto', 'card_radius': 10, 'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
                       'history_minutes': 15, 'snap': True, 'grid_size': 12,
                       'recent_text_size': 14, 'recent_icon_size': 40, 'show_recent_apps': True, 'app_rail_mode': 'recent',
                       'app_rail_position': 'left', 'app_rail_width': 116, 'app_rail_position_sizes': {},
@@ -189,13 +189,32 @@ def new_profile(visible, spacing=None):
             'favorite_manual_order': [], 'favorite_rows': [], 'favorite_row_assignments': {}}
 
 
+DESKTOP_ID = re.compile(r'[A-Za-z0-9_.+-]+\.desktop')
+DECK_PREFERENCE_KEYS = ('appearance', 'refresh', 'card_background', 'card_colors', 'card_opacity',
+                        'favorite_apps', 'favorite_sort', 'favorite_manual_order',
+                        'favorite_rows', 'favorite_row_assignments', 'rail_pins')
+
+
+def split_deck_preferences(deck, rail_pins=()):
+    profiles = deck['profiles']
+    active = profiles[deck['active_profile']]
+    preferences = {key: active[key] for key in DECK_PREFERENCE_KEYS if key in active}
+    preferences.setdefault('rail_pins', list(rail_pins))
+    deck['deck_preferences'] = preferences
+    for profile in profiles.values():
+        for key in DECK_PREFERENCE_KEYS:
+            profile.pop(key, None)
+    return deck
+
+
 def deck_template(template):
     if template == DAY_DECK:
         profiles = {'Daily': new_profile(DECK_TEMPLATES[DAY_DECK], spacing=4),
                     'Monitoring': new_profile(BASE_CARDS),
                     'Minimal': new_profile(['system', 'performance', 'calendar', 'player', 'power'])}
-        return {'active_profile': 'Daily', 'profiles': profiles}
-    return {'active_profile': 'Default', 'profiles': {'Default': new_profile(DECK_TEMPLATES[template])}}
+        return split_deck_preferences({'active_profile': 'Daily', 'profiles': profiles})
+    return split_deck_preferences(
+        {'active_profile': 'Default', 'profiles': {'Default': new_profile(DECK_TEMPLATES[template])}})
 
 
 def starter_decks():
@@ -210,36 +229,43 @@ def switch_deck(data, name):
     if name == data['active_deck']:
         return
     decks = data['inactive_decks']
-    previous = {'profiles': data['profiles'], 'active_profile': data['active_profile']}
+    previous = {key: data[key] for key in ('profiles', 'active_profile', 'deck_preferences')}
     target = decks.pop(name)
-    data.update(profiles=target['profiles'], active_profile=target['active_profile'])
+    data.update({key: target[key] for key in ('profiles', 'active_profile', 'deck_preferences')})
     decks[data['active_deck']] = previous
     data['active_deck'] = name
 
 
-def change_deck(data, action, name='', template='Blank'):
+def change_deck(data, action, name='', template='Blank', *, target=None):
     current = data['active_deck']
     decks = data['inactive_decks']
+    target = current if target is None else target
+    if action in ('rename', 'remove') and target not in deck_names(data):
+        raise ValueError('That deck no longer exists')
     if action == 'remove':
         if not decks:
             raise ValueError('Keep at least one deck')
-        switch_deck(data, next(iter(decks)))
-        del decks[current]
+        if target == current:
+            switch_deck(data, next(iter(decks)))
+        del decks[target]
         return
     if not valid_deck_name(name):
         raise ValueError('Use a deck name with 1–40 printable characters')
-    if action == 'rename' and name == current:
+    if action == 'rename' and name == target:
         return
-    taken = (other for other in deck_names(data) if action != 'rename' or other != current)
+    taken = (other for other in deck_names(data) if action != 'rename' or other != target)
     if any(other.casefold() == name.casefold() for other in taken):
         raise ValueError('A deck already uses that name')
     if action == 'rename':
-        data['active_deck'] = name
+        if target == current:
+            data['active_deck'] = name
+        else:
+            decks[name] = decks.pop(target)
         return
     if len(decks) >= 29:
         raise ValueError('Keep at most 30 decks')
     if action == 'duplicate':
-        deck = deepcopy({'profiles': data['profiles'], 'active_profile': data['active_profile']})
+        deck = deepcopy({key: data[key] for key in ('profiles', 'active_profile', 'deck_preferences')})
     elif action == 'add':
         deck = deck_template(template)
     else:
@@ -256,6 +282,18 @@ def defaults():
             'health_checks': list(HEALTH_CHECKS), 'expected_shares': [], 'expected_vpns': [], 'notes': '', 'tasks': []}
 
 
+def first_install_settings(root):
+    data = defaults()
+    path = Path(root) / 'first-install-layout.json'
+    if path.is_file():
+        starter = json.loads(path.read_text())
+        data['deck_preferences']['appearance'].update(starter['appearance'])
+        daily = data['profiles'][data['active_profile']]
+        daily['visible'] = starter['visible']
+        daily['starter_layout'] = starter['starter_layout']
+    return validate(data)
+
+
 def number(value, low, high):
     return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
 
@@ -265,13 +303,21 @@ def valid_deck_name(name):
             and all(char.isprintable() for char in name))
 
 
-def validate_profiles(data):
+def validate_profiles(data, legacy_rail_pins=()):
     profiles = data.get('profiles')
     if not isinstance(profiles, dict) or not 1 <= len(profiles) <= 30:
         raise ValueError('Keep between 1 and 30 profiles')
     if data.get('active_profile') not in profiles:
         raise ValueError('Choose an existing profile')
-    for name, profile in profiles.items():
+    preferences = data.get('deck_preferences', {})
+    if not isinstance(preferences, dict):
+        raise ValueError('Invalid deck preferences')
+    normalized = {}
+    for name, layout in profiles.items():
+        if not isinstance(layout, dict):
+            raise ValueError('Invalid layout')
+        profile = {**layout, **{key: preferences[key] for key in DECK_PREFERENCE_KEYS if key in preferences}}
+        normalized[name] = profile
         if not isinstance(name, str) or not name.strip() or len(name) > 40 or any(ord(c) < 32 for c in name):
             raise ValueError('Profile names must contain 1–40 printable characters')
         # Translate saved profiles from before the cards were combined.
@@ -317,8 +363,8 @@ def validate_profiles(data):
             raise ValueError('Layout backgrounds must use a six-digit hex colour')
         opacity = profile.get('card_opacity', {})
         if not isinstance(opacity, dict) or any(
-                key not in CARDS or not number(value, .15, 1) for key, value in opacity.items()):
-            raise ValueError('Card opacity must be between 0.15 and 1')
+                key not in CARDS or not number(value, 0, 1) for key, value in opacity.items()):
+            raise ValueError('Card opacity must be between 0 and 1')
         favorites = profile.setdefault('favorite_apps', [])
         if (not isinstance(favorites, list) or len(favorites) > 100
                 or not all(isinstance(app, str) and re.fullmatch(r'[A-Za-z0-9_.+-]+\.desktop', app)
@@ -348,6 +394,10 @@ def validate_profiles(data):
             margin = appearance.setdefault(key, default)
             if type(margin) is not int or not 0 <= margin <= 96:
                 raise ValueError('Card edge spacing must be a whole number from 0 to 96 pixels')
+        if appearance.setdefault('theme_mode', 'dark') not in ('dark', 'light'):
+            raise ValueError('Unknown dashboard theme')
+        if appearance.setdefault('text_colour', 'auto') not in ('auto', 'dark', 'light'):
+            raise ValueError('Unknown text colour mode')
         appearance.setdefault('scale', 1.0)
         appearance.setdefault('show_recent_apps', True)
         rail_mode = appearance.setdefault('app_rail_mode', 'recent')
@@ -408,7 +458,7 @@ def validate_profiles(data):
                 raise ValueError('Invalid font family: ' + key)
         appearance.setdefault('recent_text_size', appearance.get('font_size', 14))
         appearance.setdefault('recent_icon_size', DEFAULT_APPEARANCE['recent_icon_size'])
-        for key, low, high in [('scale', .5, 2), ('opacity', .15, 1), ('font_size', 9, 24), ('spacing', 4, 24), ('grid_size', 4, 40),
+        for key, low, high in [('scale', .5, 2), ('opacity', 0, 1), ('font_size', 9, 24), ('spacing', 4, 24), ('grid_size', 4, 40),
                                ('recent_text_size', 9, 24), ('recent_icon_size', 16, 80)]:
             if not number(appearance.get(key), low, high):
                 raise ValueError('Invalid appearance setting: ' + key)
@@ -433,9 +483,16 @@ def validate_profiles(data):
         if not isinstance(sizes,dict):raise ValueError('Invalid layout canvas sizes')
         for display,size in sizes.items():
             if not isinstance(display,str) or not isinstance(size,(list,tuple)) or len(size)!=2 or not all(number(v,1,1000000) for v in size):raise ValueError('Invalid layout canvas size')
+    pins = preferences.get('rail_pins', list(legacy_rail_pins))
+    if (not isinstance(pins, list) or not all(isinstance(item, str) and
+                                             DESKTOP_ID.fullmatch(item) for item in pins)
+            or len(set(pins)) != len(pins)):
+        raise ValueError('Rail favourites must be unique desktop applications')
+    data['profiles'] = normalized
+    split_deck_preferences(data, pins)
 
 
-def validate(data):
+def validate(data, *, legacy_rail_pins=()):
     if not isinstance(data, dict) or data.get('version') != 1:
         raise ValueError('Unsupported dashboard settings version')
     active = data.setdefault('active_deck', DAY_DECK)
@@ -447,9 +504,9 @@ def validate(data):
     names = [active, *decks]
     if not all(valid_deck_name(name) for name in names) or len({name.casefold() for name in names}) != len(names):
         raise ValueError('Deck names must be unique and contain 1–40 printable characters')
-    validate_profiles(data)
+    validate_profiles(data, legacy_rail_pins)
     for deck in decks.values():
-        validate_profiles(deck)
+        validate_profiles(deck, legacy_rail_pins)
     integrations = data.get('integrations', {})
     for key in ('nas', 'remote'):
         cfg = integrations.get(key, {})
@@ -500,8 +557,20 @@ class Settings:
         self.path = Path(root) / 'dashboard.json'
         raw = read_json(self.path)
         self.error = ''
+        self.legacy_data = None
         try:
-            self.data = validate(raw) if raw is not None else defaults()
+            if raw is None:
+                self.data = defaults()
+            elif isinstance(raw, dict) and 'deck_preferences' not in raw:
+                state_home = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))
+                pins = read_json(state_home / 'poedeck/pinned-apps.json', [])
+                if not isinstance(pins, list):
+                    pins = []
+                pins = list(dict.fromkeys(pin for pin in pins if isinstance(pin, str) and DESKTOP_ID.fullmatch(pin)))
+                self.data = validate(deepcopy(raw), legacy_rail_pins=pins)
+                self.legacy_data = raw
+            else:
+                self.data = validate(raw)
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             self.error = str(exc)
             self.data = defaults()
@@ -514,12 +583,20 @@ class Settings:
     def save(self, data=None):
         value = deepcopy(data if data is not None else self.data)
         validate(value)
+        if self.legacy_data is not None:
+            backup = self.path.parent / 'state' / f'dashboard-before-deck-settings-{time.time_ns()}.json'
+            atomic_json(backup, self.legacy_data)
         atomic_json(self.path, value)
+        self.legacy_data = None
         self.data = value
 
     @property
     def profile(self):
         return self.data['profiles'][self.data['active_profile']]
+
+    @property
+    def deck_preferences(self):
+        return self.data['deck_preferences']
 
 
 class Transaction:

@@ -43,7 +43,8 @@ For the same stable code as the website installer, check out a
 [![PoeDeck dashboard showing the side Apps rail, system metrics, and the snapshot list](assets/screenshots/dashboard.jpg)](assets/screenshots/dashboard.jpg)
 
 - **Decks and layouts** — Start with Day-to-day, Dev, or Homelab. Add, rename, or
-  remove decks and save different card layouts within them.
+  remove decks. Each deck shares its appearance and refresh settings across
+  layouts with different cards and arrangements.
 - **System tools** — Track CPU, memory, networking, and system health. Open a
   process for details or terminate it with confirmation. Check updates and search
   packages through APT, Pacman, or yay as available.
@@ -56,7 +57,7 @@ For the same stable code as the website installer, check out a
   lets supported ML4W setups choose a classic or two-colour wallpaper palette.
 
 <p align="center">
-  <img src="assets/screenshots/edit-menu.png" alt="PoeDeck Edit menu grouped by Cards, Appearance, and Decks and layouts" width="774">
+  <img src="assets/screenshots/edit-menu.png" alt="PoeDeck Edit menu with Appearance, Decks and layouts, and Cards settings" width="774">
 </p>
 
 ## Apps rail

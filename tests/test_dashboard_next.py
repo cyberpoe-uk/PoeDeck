@@ -1,6 +1,7 @@
 """Editable desktop model, persistence, history and collector contracts."""
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -24,7 +25,7 @@ class Configuration(unittest.TestCase):
             store.save()
             self.assertEqual(model.Settings(tmp).data,store.data)
             self.assertEqual(store.path.stat().st_mode & 0o777,0o600)
-            self.assertEqual(store.profile['refresh']['cpu'],2)
+            self.assertEqual(store.deck_preferences['refresh']['cpu'],2)
 
     def test_decks_preserve_legacy_profiles_and_can_be_managed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,11 +52,40 @@ class Configuration(unittest.TestCase):
             store.save(data)
             self.assertNotIn('Dev', model.deck_names(model.Settings(tmp).data))
 
+    def test_migrating_deck_preferences_keeps_layouts_and_backs_up_old_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            legacy = model.defaults()
+            for deck in (legacy, *legacy['inactive_decks'].values()):
+                preferences = deck.pop('deck_preferences')
+                preferences.pop('rail_pins')
+                for layout in deck['profiles'].values():
+                    layout.update(deepcopy(preferences))
+            legacy['active_profile'] = 'Monitoring'
+            legacy['profiles']['Monitoring']['appearance']['theme_mode'] = 'light'
+            legacy['profiles']['Monitoring']['refresh']['cpu'] = 11
+            arrangement = {'performance': [.1, .1, .8, .8]}
+            legacy['profiles']['Daily']['layouts']['monitor'] = arrangement
+            model.atomic_json(root / 'dashboard.json', legacy)
+            model.atomic_json(root / 'poedeck/pinned-apps.json', ['rail.desktop'])
+            with patch.dict(os.environ, {'XDG_STATE_HOME': tmp}):
+                settings = model.Settings(root)
+            self.assertFalse(settings.error)
+            self.assertEqual(settings.deck_preferences['rail_pins'], ['rail.desktop'])
+            settings.data['active_profile'] = 'Daily'
+            self.assertEqual(settings.profile['layouts']['monitor'], arrangement)
+            self.assertEqual(settings.deck_preferences['appearance']['theme_mode'], 'light')
+            self.assertEqual(settings.deck_preferences['refresh']['cpu'], 11)
+            settings.save()
+            backup, = (root / 'state').glob('dashboard-before-deck-settings-*.json')
+            self.assertEqual(json.loads(backup.read_text()), legacy)
+            self.assertEqual(model.Settings(root).data, settings.data)
+
     def test_daily_defaults_use_the_saved_arrangement_and_fit_narrow_displays(self):
         daily = model.defaults()['profiles']['Daily']
         visible = daily['visible']
         self.assertEqual(daily['layouts'], {})
-        self.assertEqual(daily['appearance']['spacing'], 4)
+        self.assertEqual(model.defaults()['deck_preferences']['appearance']['spacing'], 4)
         wide = model.default_layout(visible, 3286, 1244, 4)
         self.assertEqual(wide, model.DAILY_CARD_LAYOUT)
         self.assertEqual(wide['system'][:2], [0, 0])
@@ -68,6 +98,9 @@ class Configuration(unittest.TestCase):
 
     def test_legacy_arch_card_migrates_to_system_and_clock_defaults_are_added(self):
         data = model.defaults()
+        preferences = data.pop('deck_preferences')
+        for profile in data['profiles'].values():
+            profile.update(deepcopy(preferences))
         daily = data['profiles']['Daily']
         daily['visible'].insert(0, 'arch')
         daily['card_colors'] = {'arch': '#28456a'}
@@ -78,29 +111,31 @@ class Configuration(unittest.TestCase):
 
         model.validate(data)
 
+        daily = data['profiles']['Daily']
+        preferences = data['deck_preferences']
         self.assertNotIn('arch', daily['visible'])
         self.assertEqual(daily['visible'].count('system'), 1)
-        self.assertEqual(daily['card_colors'], {'system': '#28456a'})
+        self.assertEqual(preferences['card_colors'], {'system': '#28456a'})
         self.assertEqual(daily['layouts'], {'monitor': {'system': [0, 0, .3, .4]}})
         self.assertEqual(data['profiles']['Minimal']['visible'], ['system', 'power'])
-        self.assertEqual(daily['appearance']['clock_date_position'], 'below')
-        self.assertEqual(daily['appearance']['clock_font_family'], '')
+        self.assertEqual(preferences['appearance']['clock_date_position'], 'below')
+        self.assertEqual(preferences['appearance']['clock_font_family'], '')
 
     def test_card_colours_and_dashboard_size_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             store=model.Settings(tmp)
-            store.profile['card_colors']={'system':'#28456a'}
-            store.profile['appearance'].update(dashboard_width=80,dashboard_height=90)
+            store.deck_preferences['card_colors']={'system':'#28456a'}
+            store.deck_preferences['appearance'].update(dashboard_width=80,dashboard_height=90)
             store.save()
             loaded=model.Settings(tmp)
-            self.assertEqual(loaded.profile['card_colors'],{'system':'#28456a'})
-            self.assertEqual(loaded.profile['appearance']['dashboard_width'],80)
+            self.assertEqual(loaded.deck_preferences['card_colors'],{'system':'#28456a'})
+            self.assertEqual(loaded.deck_preferences['appearance']['dashboard_width'],80)
             self.assertNotIn('card_colors',loaded.data['profiles']['Minimal'])
         for colours in [{'arch':'red'},{'arch':'#123456; }'},{'unknown':'#123456'},[]]:
-            data=model.defaults();data['profiles']['Daily']['card_colors']=colours
+            data=model.defaults();data['deck_preferences']['card_colors']=colours
             with self.assertRaises(ValueError):model.validate(data)
         for key,value in [('dashboard_width',39),('dashboard_height',101),('dashboard_width',True)]:
-            data=model.defaults();data['profiles']['Daily']['appearance'][key]=value
+            data=model.defaults();data['deck_preferences']['appearance'][key]=value
             with self.assertRaises(ValueError):model.validate(data)
 
     def test_invalid_settings_are_preserved_before_recovery(self):
@@ -115,26 +150,25 @@ class Configuration(unittest.TestCase):
 
     def test_recent_app_defaults_upgrade_existing_profiles_without_losing_data(self):
         data=model.defaults(); data['notes']='keep my note'
-        for profile in data['profiles'].values():
-            profile['appearance'].pop('recent_text_size')
-            profile['appearance'].pop('recent_icon_size')
+        appearance = data['deck_preferences']['appearance']
+        appearance.pop('recent_text_size')
+        appearance.pop('recent_icon_size')
         model.validate(data)
-        self.assertEqual(data['notes'],'keep my note')
-        for profile in data['profiles'].values():
-            self.assertEqual(profile['appearance']['recent_text_size'],14)
-            self.assertEqual(profile['appearance']['recent_icon_size'],40)
+        self.assertEqual(data['notes'], 'keep my note')
+        self.assertEqual(data['deck_preferences']['appearance']['recent_text_size'], 14)
+        self.assertEqual(data['deck_preferences']['appearance']['recent_icon_size'], 40)
 
     def test_validation_rejects_bad_intervals_coordinates_and_layouts(self):
         for mutate in [
-            lambda d:d['profiles']['Daily']['refresh'].update(cpu=0),
-            lambda d:d['profiles']['Daily']['refresh'].update(cpu=True),
-            lambda d:d['profiles']['Daily']['refresh'].update(cpu=100000),
-            lambda d:d['profiles']['Daily']['appearance'].update(opacity=float('nan')),
-            lambda d:d['profiles']['Daily']['appearance'].update(scale=0),
-            lambda d:d['profiles']['Daily']['appearance'].update(scale=3),
-            lambda d:d['profiles']['Daily']['appearance'].update(recent_text_size=8),
-            lambda d:d['profiles']['Daily']['appearance'].update(recent_icon_size=81),
-            lambda d:d['profiles']['Daily']['appearance'].update(recent_icon_size=True),
+            lambda d:d['deck_preferences']['refresh'].update(cpu=0),
+            lambda d:d['deck_preferences']['refresh'].update(cpu=True),
+            lambda d:d['deck_preferences']['refresh'].update(cpu=100000),
+            lambda d:d['deck_preferences']['appearance'].update(opacity=float('nan')),
+            lambda d:d['deck_preferences']['appearance'].update(scale=0),
+            lambda d:d['deck_preferences']['appearance'].update(scale=3),
+            lambda d:d['deck_preferences']['appearance'].update(recent_text_size=8),
+            lambda d:d['deck_preferences']['appearance'].update(recent_icon_size=81),
+            lambda d:d['deck_preferences']['appearance'].update(recent_icon_size=True),
             lambda d:d['profiles']['Daily']['layouts'].update(display={'arch':[.9,0,.5,.2]}),
             lambda d:d['integrations']['remote'].update(url='file:///etc/passwd'),
             lambda d:d['integrations']['weather'].update(latitude='200'),
@@ -160,10 +194,14 @@ class Configuration(unittest.TestCase):
         profile=data['profiles']['Daily']
         profile['layouts']['laptop']={'arch':[0,0,.3,.2]}
         profile['layouts']['monitor']={'arch':[0,0,.2,.3]}
-        profile['refresh']['cpu']=10
-        self.assertNotEqual(profile['layouts']['laptop'],profile['layouts']['monitor'])
-        self.assertEqual(data['profiles']['Monitoring']['refresh']['cpu'],2)
+        data['deck_preferences']['refresh']['cpu'] = 10
+        self.assertNotEqual(profile['layouts']['laptop'], profile['layouts']['monitor'])
+        data['active_profile'] = 'Monitoring'
         model.validate(data)
+        self.assertEqual(data['deck_preferences']['refresh']['cpu'], 10)
+        self.assertNotIn('refresh', data['profiles']['Monitoring'])
+        model.switch_deck(data, 'Dev')
+        self.assertEqual(data['deck_preferences']['refresh']['cpu'], 2)
 
 
 class Layout(unittest.TestCase):
@@ -315,7 +353,7 @@ class Scheduling(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             settings=model.defaults()
             settings['profiles']['Daily']['visible']=['performance']
-            settings['profiles']['Daily']['refresh'].update(cpu=60,cpu_temperature=60,ram=60,gpu=60,health=60,power=60)
+            settings['deck_preferences']['refresh'].update(cpu=60,cpu_temperature=60,ram=60,gpu=60,health=60,power=60)
             engine=collect.Engine(tmp,settings,lambda payload:None)
             engine.visibility_override=True
             calls=[]

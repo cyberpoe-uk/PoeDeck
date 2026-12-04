@@ -269,6 +269,10 @@ class Collectors:
         return value
 
 
+BATTERY_RETURN_DELAY = 1.0
+GRAPH_SOURCES = ('cpu', 'cpu_temperature', 'ram', 'network', 'power')
+
+
 class Engine:
     def __init__(self, root, settings, publish):
         self.root, self.settings, self.publish = Path(root), deepcopy(settings), publish
@@ -302,6 +306,8 @@ class Engine:
         pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='poedeck-read')
         media_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='poedeck-media')
         next_gate = 0
+        resume_after = 0
+        interrupted = set()
         try:
             while not self.stop_event.is_set():
                 now = time.monotonic()
@@ -311,7 +317,9 @@ class Engine:
                         self.settings = value
                         self.due.clear()
                     else: self.due[value] = 0
-                if now >= next_gate:
+                was_visible = self.visible
+                gate_due = now >= next_gate
+                if gate_due:
                     try:
                         self.on_battery = battery_reading(with_estimate=False).get('on_battery', False)
                         spec = importlib.util.spec_from_file_location('poedeck_workspace', self.root / 'scripts/workspace.py')
@@ -320,17 +328,28 @@ class Engine:
                         reading = workspace.query(self.root)
                         if reading is not None: self.visible = reading
                     except (OSError, ValueError, AttributeError, ImportError): pass
-                    if self.visibility_override is not None: self.visible = self.visibility_override
                     next_gate = now+2
+                if self.visibility_override is not None:
+                    self.visible = self.visibility_override
+                if gate_due:
                     self.publish({'_gate': {'visible': self.visible, 'on_battery': self.on_battery}})
-                paused = (self.root / 'disabled').exists() or (self.on_battery and not self.visible)
+                if self.on_battery and self.visible and not was_visible:
+                    resume_after = time.monotonic() + BATTERY_RETURN_DELAY
+                elif not self.on_battery or not self.visible:
+                    resume_after = 0
+                paused = (self.root / 'disabled').exists() or (
+                    self.on_battery and (not self.visible or time.monotonic() < resume_after))
                 if paused != self.paused:
                     self.paused = paused
                     self.collectors.paused = paused
                     if paused:
+                        interrupted.update(self.running)
                         self.collectors.cancel()
-                        for future in self.running.values(): future.cancel()
-                    else: self.due.clear()
+                        for future in self.running.values():
+                            future.cancel()
+                    else:
+                        # Refresh all enabled sources after collection resumes.
+                        self.due.clear()
                 state = self.root / 'state'
                 state.mkdir(parents=True, exist_ok=True)
                 for filename, content in [('home-visible', self.visible), ('refresh-paused', paused), ('on-battery', self.on_battery)]:
@@ -343,6 +362,9 @@ class Engine:
                 for source, future in list(self.running.items()):
                     if not future.done(): continue
                     del self.running[source]
+                    if source in interrupted:
+                        interrupted.remove(source)
+                        continue
                     try:
                         value = future.result()
                         self.samples[source] = {'value': value, 'updated': time.time(), 'error': ''}
@@ -360,9 +382,13 @@ class Engine:
                     for card in profile['visible']: enabled.update(SOURCES.get(card, ()))
                     # Source/profile information is also needed for battery awareness.
                     enabled.add('power')
-                    for source in enabled:
+                    refresh = self.settings.get('deck_preferences', profile)['refresh']
+                    # Let local graph samples start before slower card jobs occupy the pool.
+                    ordered = [source for source in GRAPH_SOURCES if source in enabled]
+                    ordered.extend(sorted(enabled.difference(GRAPH_SOURCES)))
+                    for source in ordered:
                         if source not in self.running and now >= self.due.get(source, 0):
-                            seconds = profile['refresh'].get(source, REFRESH[source])
+                            seconds = refresh.get(source, REFRESH[source])
                             self.running[source] = (media_pool if source == 'media' else pool).submit(self.collectors.collect, source, deepcopy(self.settings))
                             self.due[source] = now+seconds
                 self.stop_event.wait(.15)

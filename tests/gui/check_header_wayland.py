@@ -119,10 +119,10 @@ with tempfile.TemporaryDirectory(prefix='poedeck-header-wayland-') as temporary:
                 click(find(app.drawer,'Layouts'))
                 assert any(isinstance(w,native.Gtk.Label) and w.get_text()=='Layouts' for w in descendants(app.drawer))
                 click(find(app.drawer,'Cancel'))
-            before=app.profile['appearance']['scale']
+            before=app.deck_preferences['appearance']['scale']
             zoom = find(app.header_controls,'+')
             click(zoom)
-            zoomed=app.profile['appearance']['scale']>before
+            zoomed=app.deck_preferences['appearance']['scale']>before
             print('Zoom changed:',zoomed,flush=True)
             app.run.reset_mock()
             click(find(app.header_controls,'Packages'))

@@ -32,11 +32,14 @@ intact while layouts from older versions remain readable.
 Use the **Decks** and **Layouts** pickers in the header. Day-to-day starts with the general
 dashboard. Dev adds local Git projects, tasks, and containers. Homelab brings
 NAS and remote machine status, mounted shares, containers, and snapshots
-together. Each deck remembers the last layout you used.
-Existing saved layouts start in Day-to-day.
+together. Each deck remembers the last layout you used and shares its appearance,
+app rail, favourites and refresh intervals across its layouts. A layout controls
+card visibility, positions and sizes for each display. When older settings are
+opened, each deck uses its selected layout's settings and keeps every layout's
+card arrangement. PoeDeck backs up the old configuration on the first save.
 
-Use **Edit → Decks** to add a blank deck, start from a template, duplicate,
-rename, or remove a deck. Changes apply on Save. Configure local project folders
+Use **Edit → Decks** or **Edit → Layouts** to add, rename, duplicate or
+remove entries. Rename and Remove let you choose an inactive entry. Configure local project folders
 and NAS or server endpoints in each card’s **⋯ → Settings**. Dev displays the
 Git branch and working-tree status of the folders you choose and can open them
 in a terminal or supported editor.
@@ -92,8 +95,8 @@ Turn it off in the App rail settings if you prefer to show only apps.
 
 ## Edit
 
-Edit opens a centered menu with rows for **Cards**, **Appearance**, and
-**Decks & layouts**. Escape or × goes back one page. **Save** applies the
+Edit opens a centered menu with rows for **Appearance**, **Decks & layouts**, and
+**Cards**. Escape or × goes back one page. **Save** applies the
 entire draft and **Cancel** restores the saved settings. Open a card’s
 **⋯** menu for its settings. Useful details, such as source errors, appear above them.
 
@@ -145,19 +148,22 @@ The **Edit** button beside **Packages** provides:
   when the spacing matches. Invalid placements roll back. Use **Save**, **Cancel**,
   **Undo**, **Redo**, or **Reset layout**. Ctrl+Z and Ctrl+Shift+Z/Ctrl+Y work in
   layout mode; Escape cancels the editing session.
-- **Card refresh intervals**: each card lists its data sources with seconds and
-  increment/decrement controls. Performance has separate CPU, temperature, GPU
+- **Card refresh intervals**: choose a visible card to edit its data sources in
+  seconds. Intervals apply to all layouts in the active deck. Performance has separate CPU, temperature, GPU
   and RAM intervals. Intervals range from 1 second to 24 hours. Restore defaults
   is available. Changes take effect when saved.
 - **Appearance**: preview colours, transparency, fonts, card corners, spacing, history graphs,
   graph range and snap grid.
 - **App rail**: choose the view, position, dimensions and alignment, and preview changes
-  to the tiles. Rail settings are saved per layout.
+  to the tiles. Both rails use the active deck’s settings and favourites.
 - **Add / hide cards**: control which cards appear in the current layout.
   Configure optional data sources in each card’s settings.
-- **Profiles**: duplicate, rename, delete or reset profiles. Daily, Monitoring and
-  Minimal are supplied. Each profile has its own card selection, appearance,
-  intervals and separate layouts for each display/resolution.
+- **Layouts**: add, rename, duplicate or remove views. Daily, Monitoring and
+  Minimal are supplied. Each layout has its own card selection and positions for
+  each display and resolution.
+- **Reset dashboard to defaults**: restore the original appearance, decks and
+  layouts after confirming. PoeDeck backs up the old dashboard settings and
+  keeps notes, tasks and integrations.
 
 Adding cards fits them into the available space while preserving existing cards.
 If another card cannot fit, PoeDeck asks you to hide a card or reduce zoom.
@@ -349,9 +355,9 @@ list within the same authenticated operation. Cancelling authentication preserve
 the last successful list. No passwordless privilege rules or root services are
 installed. The normal dashboard continues to run as your user.
 
-Card titles are centred and emphasized. Use a card’s **⋯ → Settings** to preview its background colour. **Use layout background** restores the shared card colour. Save keeps changes and Cancel restores the previous appearance.
+Card titles are centred and emphasized. Use a card’s **⋯ → Settings** to preview its background colour. **Use deck background** restores the shared card colour. Save keeps changes and Cancel restores the previous appearance.
 
-Open **PoeDeck Settings** from your app launcher or **Edit → Appearance** for width, height and content size. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per profile. Use **Card edge spacing** to set separate left, right, and bottom margins for the cards and Recent Apps rail. Use **Fit cards to screen** to extend an existing saved layout into newly available space.
+Open **PoeDeck Settings** from your app launcher or **Edit → Appearance** for width, height and content size. The launcher switches to the dashboard workspace and opens the settings drawer there. Width and height range from 40–100% of the monitor; appearance and card colours are stored per deck. Use **Card edge spacing** to set separate left, right, and bottom margins for the cards and Recent Apps rail. Use **Fit cards to screen** to extend an existing saved layout into newly available space.
 
 Use **Edit → Appearance → Colours & transparency** to adjust background opacity and choose a colour for one card or all cards. Applying a colour to All cards replaces every individual override, including hidden cards. Later individual edits affect only that card. Opening the editor does not change colours, and Cancel restores the previous settings.
 

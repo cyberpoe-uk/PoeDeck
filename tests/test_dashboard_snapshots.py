@@ -67,7 +67,8 @@ class Snapshots(unittest.TestCase):
                                                           'items': admin.parse_list(LIST)})
         def run(argv, **kwargs):
             self.assertNotIn('pkexec', ' '.join(argv))
-            return subprocess.CompletedProcess(argv, 0, 'active\n' if argv[0]=='systemctl' else '{"filesystems":[]}', '')
+            return subprocess.CompletedProcess(argv, 0, ('Id=cronie.service\nLoadState=loaded\nActiveState=active\nUnitFileState=enabled\n'
+                                                            if argv[0]=='systemctl' else '{"filesystems":[]}'), '')
         with patch.object(snapshots.subprocess, 'run', side_effect=run):
             value = collect.Collectors(self.root).collect('snapshots', model.defaults())
         self.assertTrue(value['list_loaded']); self.assertTrue(value['stale'])
@@ -125,6 +126,28 @@ class Snapshots(unittest.TestCase):
         backups=list(self.root.glob('timeshift.json.poedeck-*.bak'))
         self.assertEqual(len(backups),1);self.assertEqual(backups[0].read_bytes(),original)
         self.assertEqual(list(self.root.glob('.poedeck-*')),[])
+
+    def test_scheduler_status_reports_the_installed_inactive_unit(self):
+        output = ('Id=cronie.service\nLoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n\n'
+                  'Id=cron.service\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n')
+        with patch.object(snapshots.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output)):
+            self.assertEqual(snapshots.scheduler_status(), {'scheduler': 'inactive',
+                                                            'scheduler_unit': 'cronie.service',
+                                                            'scheduler_enabled': False})
+
+    def test_repair_requires_a_schedule_and_does_not_change_it(self):
+        request = {'repository': self.repository}
+        with patch.object(admin, 'start_snapshot_scheduler', return_value='cronie.service') as start:
+            with self.assertRaisesRegex(RuntimeError, 'Enable an automatic'):
+                admin.execute('repair-scheduler', request)
+            start.assert_not_called()
+            self.data['schedule_hourly'] = 'true'
+            self.config.write_text(json.dumps(self.data))
+            original = self.config.read_bytes()
+            result = admin.execute('repair-scheduler', request)
+            start.assert_called_once_with()
+            self.assertIn('enabled at startup', result['message'])
+            self.assertEqual(self.config.read_bytes(), original)
 
     def test_scheduler_uses_the_installed_unit_and_verifies_it_started(self):
         for installed in admin.CRON_UNITS:

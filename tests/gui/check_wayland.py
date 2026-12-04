@@ -124,13 +124,13 @@ steps.append(lambda:click(app.edit_button))
 steps.append(lambda:click(app.edit_actions['Appearance']))
 def appearance_check():
  expect(app.drawer.get_mapped(),'Appearance panel is mapped')
- state['opacity_before']=app.profile['appearance']['opacity']
+ state['opacity_before']=app.deck_preferences['appearance']['opacity']
  spin=next(w for w in descendants(app.drawer) if isinstance(w,Gtk.SpinButton) and w.get_mapped())
  down(spin,.90,.5);GLib.timeout_add(50,lambda:(send('u'),False)[1])
 steps.append(appearance_check)
-steps.append(lambda:expect(app.profile['appearance']['opacity']!=state['opacity_before'],'Appearance increment applies a preview'))
+steps.append(lambda:expect(app.deck_preferences['appearance']['opacity']!=state['opacity_before'],'Appearance increment applies a preview'))
 steps.append(lambda:click(find_button(app.drawer,'Cancel')))
-steps.append(lambda:expect(app.profile['appearance']['opacity']==state['opacity_before'],'Appearance Cancel restores saved opacity'))
+steps.append(lambda:expect(app.deck_preferences['appearance']['opacity']==state['opacity_before'],'Appearance Cancel restores saved opacity'))
 steps.append(lambda:click(app.edit_button))
 steps.append(lambda:click(app.edit_actions['Move & resize cards']))
 steps.append(lambda:click(find_button(app.toolbar,'Save')))

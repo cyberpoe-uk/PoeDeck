@@ -24,6 +24,26 @@ def schedule_from_config(data):
     return values
 
 
+def scheduler_status():
+    try:
+        result = subprocess.run(
+            ['systemctl', 'show', '-p', 'Id', '-p', 'LoadState', '-p', 'ActiveState',
+             '-p', 'UnitFileState', *CRON_UNITS], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return {'scheduler': 'unknown'}
+    units = [dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
+             for block in result.stdout.strip().split('\n\n')]
+    installed = [unit for unit in units if unit.get('LoadState') == 'loaded']
+    active = next((unit for unit in installed if unit.get('ActiveState') == 'active'), None)
+    if not installed:
+        missing = units and all(unit.get('LoadState') == 'not-found' for unit in units)
+        return {'scheduler': 'missing' if missing else 'unknown'}
+    unit = active or installed[0]
+    return {'scheduler': 'active' if active else 'inactive',
+            'scheduler_unit': unit.get('Id'),
+            'scheduler_enabled': unit.get('UnitFileState') in ('enabled', 'static', 'alias')}
+
+
 def status(root):
     value = {'available': bool(shutil.which('timeshift')), 'configured': False,
              'items': [], 'checked': 0, 'list_loaded': False}
@@ -53,17 +73,7 @@ def status(root):
         if type(checked) in (int, float) and 0 < checked <= time.time() + 60:
             value.update(items=cache['items'], checked=checked, list_loaded=True,
                          stale=time.time() - checked > 300 or bool(cache.get('stale')))
-    try:
-        result = subprocess.run(['systemctl', 'is-active', *CRON_UNITS],
-                                capture_output=True, text=True, timeout=2)
-        states = result.stdout.splitlines()
-        if 'active' in states:
-            value['scheduler'] = 'active'
-        elif states and all(state in ('inactive', 'failed', 'unknown') for state in states):
-            value['scheduler'] = 'inactive'
-        else:
-            value['scheduler'] = 'unknown'
-    except (OSError, subprocess.SubprocessError): value['scheduler'] = 'unknown'
+    value.update(scheduler_status())
     # Resolve the configured snapshot device instead of assuming it is root.
     try:
         result = subprocess.run(['findmnt', '--json', '--output', 'TARGET,UUID'],
@@ -83,7 +93,7 @@ def status(root):
 
 def perform(root, action, payload):
     """Run only on an explicit click; never called by background collectors."""
-    if action not in ('list', 'create', 'delete', 'schedule'):
+    if action not in ('list', 'create', 'delete', 'schedule', 'repair-scheduler'):
         raise ValueError('Unsupported snapshot operation.')
     if action == 'schedule': validate_schedule(payload.get('schedule'))
     if not shutil.which('pkexec'):

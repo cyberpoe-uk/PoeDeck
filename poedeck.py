@@ -456,7 +456,7 @@ def install(args, root):
     atomic(root / 'dashboard-id', 'poedeck\n', 0o600)
     atomic(root / 'update-ref', 'stable\n', 0o600)
     (root / 'update-checkout').unlink(missing_ok=True)
-    for filename in ('colors.scss', 'dashboard-logo.png', 'settings.example.json'):
+    for filename in ('colors.scss', 'dashboard-logo.png', 'dashboard-logo-light.png', 'settings.example.json', 'first-install-layout.json'):
         shutil.copy2(assets / filename, root / filename)
     if 'colors.scss' in preserved:
         (root / 'colors.scss').write_bytes(preserved['colors.scss'])
@@ -486,15 +486,13 @@ def install(args, root):
     if 'dashboard.json' in preserved:
         atomic(root / 'dashboard.json', preserved['dashboard.json'].decode(), 0o600)
     elif not existing_install and not preserved:
-        model = runpy.run_path(os.fspath(root / 'scripts/dashboard_model.py'))
-        starter = json.loads((assets / 'first-install-layout.json').read_text())
-        data = model['defaults']()
-        daily = data['profiles'][data['active_profile']]
-        daily['appearance'].update(starter['appearance'])
-        daily['visible'] = starter['visible']
-        daily['starter_layout'] = starter['starter_layout']
-        model['validate'](data)
-        model['atomic_json'](root / 'dashboard.json', data)
+        sys.path.insert(0, os.fspath(root / 'scripts'))
+        try:
+            model = runpy.run_path(os.fspath(root / 'scripts/dashboard_model.py'))
+            data = model['first_install_settings'](root)
+            model['atomic_json'](root / 'dashboard.json', data)
+        finally:
+            sys.path.pop(0)
     shutil.copy2(SOURCE / 'poedeck.py', root / 'poedeck.py')
     shutil.copy2(SOURCE / 'pacman-packages.txt', root / 'pacman-packages.txt')
     show_install_progress(3, 'Configuring launchers and desktop integration')

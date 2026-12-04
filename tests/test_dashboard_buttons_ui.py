@@ -81,9 +81,9 @@ class ButtonRefresh(unittest.TestCase):
         self.assertTrue(self.app.drawer.get_mapped())
 
     def test_header_zoom_button_changes_zoom(self):
-        before = self.app.profile['appearance']['scale']
+        before = self.app.deck_preferences['appearance']['scale']
         self.click(self.button(self.app.header_controls, '+'))
-        self.assertGreater(self.app.profile['appearance']['scale'], before)
+        self.assertGreater(self.app.deck_preferences['appearance']['scale'], before)
 
     def test_media_click_survives_a_collector_refresh(self):
         card = self.app.cards['player']
@@ -101,10 +101,10 @@ class ButtonRefresh(unittest.TestCase):
         self.assertEqual(card.idle_entries['screen'].get_text(), '61')
         self.app.run.assert_not_called()
 
-    def test_seek_drag_survives_a_collector_refresh(self):
-        self.app.samples['media'] = {'value': {'available': True, 'length': '3:00', 'progress': 30}}
+    def test_waveform_seek_survives_a_collector_refresh(self):
+        self.app.samples['media'] = {'value': {'available': True, 'length': '3:00', 'length_seconds': 180, 'progress': 30}}
         card = self.app.cards['player']; card.render(); self.pump()
-        seek = next(w for w in self.descendants(card.player_controls) if isinstance(w, self.native.Gtk.Scale))
+        seek = card.wave_image
         self.press(seek)
         card.render(); self.pump()
         self.release()
@@ -134,8 +134,8 @@ class ButtonRefresh(unittest.TestCase):
 
     def assert_app_sizes(self, text_size, icon_size):
         self.pump()
-        image = next(w for w in self.descendants(self.app.rail_body) if isinstance(w, self.native.Gtk.Image))
-        text = next(w for w in self.descendants(self.app.rail_body)
+        image = next(w for w in self.descendants(self.app.dashboard_rail.rail_body) if isinstance(w, self.native.Gtk.Image))
+        text = next(w for w in self.descendants(self.app.dashboard_rail.rail_body)
                     if isinstance(w, self.native.Gtk.Label) and w.get_text() == 'Test app')
         self.assertEqual(image.get_pixel_size(), icon_size)
         font = text.get_style_context().get_font(self.native.Gtk.StateFlags.NORMAL)
@@ -151,12 +151,12 @@ class ButtonRefresh(unittest.TestCase):
         self.appearance_control('App text size').set_value(20)
         self.appearance_control('App icon size').set_value(64)
         self.assert_app_sizes(20, 64)
-        self.assertEqual(self.app.profile['appearance']['font_size'], 14)
-        self.assertEqual(self.app.profile['appearance']['scale'], 1)
+        self.assertEqual(self.app.deck_preferences['appearance']['font_size'], 14)
+        self.assertEqual(self.app.deck_preferences['appearance']['scale'], 1)
         self.app.save()
-        saved = self.native.Settings(self.app.root).profile['appearance']
+        saved = self.native.Settings(self.app.root).deck_preferences['appearance']
         self.assertEqual((saved['recent_text_size'], saved['recent_icon_size']), (20, 64))
-        self.assertGreaterEqual(self.app.rail.get_allocated_width(), 100)
+        self.assertGreaterEqual(self.app.dashboard_rail.rail.get_allocated_width(), 100)
 
     def test_recent_app_sizes_can_be_reduced_and_cancel_restores_them(self):
         self.populate_recent_apps()
@@ -167,17 +167,19 @@ class ButtonRefresh(unittest.TestCase):
         self.assert_app_sizes(11, 24)
         self.app.cancel()
         self.assert_app_sizes(14, 40)
-        self.assertEqual(self.native.Settings(self.app.root).profile['appearance']['recent_icon_size'], 40)
+        self.assertEqual(self.native.Settings(self.app.root).deck_preferences['appearance']['recent_icon_size'], 40)
 
-    def test_recent_app_sizes_are_independent_between_profiles(self):
+    def test_recent_app_sizes_follow_deck_across_layouts(self):
         self.populate_recent_apps()
         self.app.open_settings('App rail')
         self.appearance_control('App icon size').set_value(64)
         self.app.save()
-        self.app.profile_combo.set_active(1)
-        self.assert_app_sizes(14, 40)
-        self.app.profile_combo.set_active(0)
+        for choice in self.app.layout_picker_choices.get_children():
+            if choice.get_label() == 'Monitoring':
+                choice.clicked()
+                break
         self.assert_app_sizes(14, 64)
+        self.assertEqual(self.app.data['active_profile'], 'Monitoring')
 
     def tearDown(self):
         self.release()

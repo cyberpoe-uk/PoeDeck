@@ -22,7 +22,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.root=Path(self.temporary.name)
         settings=native.Settings(self.root)
         settings.profile['visible']=['power','system','connectivity','performance','calendar','player']
-        settings.profile['appearance'].update(spacing=6,graphs=False)
+        settings.deck_preferences['appearance'].update(spacing=6,graphs=False)
         settings.save()
         with patch.object(native.Engine,'start'), patch.object(native.Dashboard,'spawn_listener'), \
                 patch.object(native.Dashboard,'start_ipc'), patch.object(native.Dashboard,'smoke_test',return_value=False):
@@ -107,16 +107,16 @@ class EditLayoutGeometry(unittest.TestCase):
     def test_left_rail_begins_below_header_and_right_rail_reaches_top(self):
         app = self.app
         for side in ('left', 'right', 'left'):
-            app.profile['appearance']['app_rail_position'] = side
+            app.deck_preferences['appearance']['app_rail_position'] = side
             app.position_app_rail()
             self.pump()
-            rail_x, rail_y = app.rail.translate_coordinates(app.window, 0, 0)
+            rail_x, rail_y = app.dashboard_rail.rail.translate_coordinates(app.window, 0, 0)
             header_x, header_y = app.header.translate_coordinates(app.window, 0, 0)
             health_x, health_y = app.health_summary.translate_coordinates(app.window, 0, 0)
             if side == 'left':
                 self.assertEqual(rail_y, health_y)
                 self.assertGreaterEqual(rail_y, header_y + app.header.get_allocated_height())
-                self.assertGreaterEqual(health_x, rail_x + app.rail.get_allocated_width())
+                self.assertGreaterEqual(health_x, rail_x + app.dashboard_rail.rail.get_allocated_width())
             else:
                 self.assertEqual(rail_y, 0)
                 self.assertLessEqual(header_x + app.header.get_allocated_width(), rail_x)
@@ -247,7 +247,7 @@ class EditLayoutGeometry(unittest.TestCase):
 
         app = self.app
         before = app.canvas_size
-        rail_before = app.rail.translate_coordinates(app.window, 0, 0)
+        rail_before = app.dashboard_rail.rail.translate_coordinates(app.window, 0, 0)
         app.open_settings('Appearance')
         controls = {widget.get_accessible().get_name(): widget for widget in descendants(app.drawer)
                     if isinstance(widget, Gtk.SpinButton)}
@@ -255,7 +255,7 @@ class EditLayoutGeometry(unittest.TestCase):
             controls[edge + ' edge (px)'].set_value(0)
         self.pump()
         self.assertEqual(app.canvas_size, (before[0] + 24, before[1] + 8))
-        self.assertEqual(app.rail.translate_coordinates(app.window, 0, 0),
+        self.assertEqual(app.dashboard_rail.rail.translate_coordinates(app.window, 0, 0),
                          (rail_before[0] - 12, rail_before[1]))
         self.assertTrue(app.fit_cards_to_screen())
         self.pump()
@@ -319,19 +319,19 @@ class EditLayoutGeometry(unittest.TestCase):
 
         actions['Appearance'].clicked()
         self.assertEqual(app.drawer_route[0], 'Appearance')
-        app.profile['appearance']['opacity'] = .49
+        app.deck_preferences['appearance']['opacity'] = .49
         self.assertTrue(app.key_press(None, SimpleNamespace(keyval=Gdk.KEY_Escape)))
         self.assertTrue(app.drawer.get_visible())
         self.assertEqual(app.drawer_route[0], 'Edit dashboard')
-        self.assertEqual(app.profile['appearance']['opacity'], .49)
+        self.assertEqual(app.deck_preferences['appearance']['opacity'], .49)
         app.edit_actions['Clock & date'].clicked()
         header = app.drawer.get_children()[0]
         close = next(control for control in header.get_children() if isinstance(control, Gtk.Button))
         close.clicked()
         self.assertEqual(app.drawer_route[0], 'Edit dashboard')
-        self.assertEqual(app.profile['appearance']['opacity'], .49)
+        self.assertEqual(app.deck_preferences['appearance']['opacity'], .49)
         app.cancel()
-        self.assertNotEqual(app.profile['appearance']['opacity'], .49)
+        self.assertNotEqual(app.deck_preferences['appearance']['opacity'], .49)
 
     def test_weather_configuration_lives_in_the_centered_card_settings(self):
         app, Gtk = self.app, self.native.Gtk
@@ -385,15 +385,15 @@ class EditLayoutGeometry(unittest.TestCase):
                           if isinstance(widget, Gtk.SpinButton)
                           and widget.get_accessible().get_name() == 'Card corner radius')
             radius.set_value(value)
-            self.assertEqual(app.profile['appearance']['card_radius'], value)
+            self.assertEqual(app.deck_preferences['appearance']['card_radius'], value)
 
         edit_radius(0)
         app.cancel()
-        self.assertEqual(app.profile['appearance']['card_radius'], 10)
+        self.assertEqual(app.deck_preferences['appearance']['card_radius'], 10)
         edit_radius(26)
         app.save()
         app.reload()
-        self.assertEqual(app.profile['appearance']['card_radius'], 26)
+        self.assertEqual(app.deck_preferences['appearance']['card_radius'], 26)
 
     def test_process_highlight_follows_selection_and_drawer(self):
         app = self.app
@@ -453,7 +453,7 @@ class EditLayoutGeometry(unittest.TestCase):
         catalog = [{'id': f'app-{i}.desktop', 'name': f'App {i}', 'icon': ''} for i in range(6)]
         app.receive_apps({'catalog': catalog})
         app.profile['visible'] = ['favorites']
-        app.profile['favorite_apps'] = [item['id'] for item in catalog]
+        app.deck_preferences['favorite_apps'] = [item['id'] for item in catalog]
         app.profile['layouts'] = {}
         app.build_cards()
         card = app.cards['favorites']
@@ -491,21 +491,21 @@ class EditLayoutGeometry(unittest.TestCase):
         effects = next(widget for widget in controls if isinstance(widget, Gtk.ComboBoxText)
                        and widget.get_accessible().get_name() == 'Favorite Apps icon effect')
         effects.set_active_id('wiggle')
-        self.assertEqual(app.profile['appearance']['favorite_icon_effect'], 'wiggle')
+        self.assertEqual(app.deck_preferences['appearance']['favorite_icon_effect'], 'wiggle')
         opacity = next(widget for widget in controls if isinstance(widget, Gtk.SpinButton)
                        and widget.get_accessible().get_name() == 'Card opacity')
         opacity.set_value(.35)
-        self.assertEqual(app.profile['card_opacity']['favorites'], .35)
+        self.assertEqual(app.deck_preferences['card_opacity']['favorites'], .35)
         next(widget for widget in controls if isinstance(widget, Gtk.Button)
              and widget.get_label() == 'Add apps').clicked()
         favorite = next(widget for widget in descendants(app.drawer)
                         if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'App 0')
         favorite.set_active(False)
-        self.assertNotIn('app-0.desktop', app.profile['favorite_apps'])
+        self.assertNotIn('app-0.desktop', app.deck_preferences['favorite_apps'])
         app.cancel()
-        self.assertIn('app-0.desktop', app.profile['favorite_apps'])
-        self.assertNotIn('favorites', app.profile.get('card_opacity', {}))
-        self.assertEqual(app.profile['appearance']['favorite_icon_effect'], 'none')
+        self.assertIn('app-0.desktop', app.deck_preferences['favorite_apps'])
+        self.assertNotIn('favorites', app.deck_preferences.get('card_opacity', {}))
+        self.assertEqual(app.deck_preferences['appearance']['favorite_icon_effect'], 'none')
 
     def test_favorites_order_and_named_rows_survive_reload(self):
         app, Gtk = self.app, self.native.Gtk
@@ -513,7 +513,8 @@ class EditLayoutGeometry(unittest.TestCase):
         app.receive_apps({'catalog': [
             {'id': chrome, 'name': 'Browser', 'icon': ''}, {'id': editor, 'name': 'Editor', 'icon': ''},
             {'id': terminal, 'name': 'Terminal', 'icon': ''}], 'usage': {editor: 5}})
-        app.profile.update(visible=['favorites'], favorite_apps=[terminal, chrome, editor], layouts={})
+        app.profile.update(visible=['favorites'], layouts={})
+        app.deck_preferences['favorite_apps'] = [terminal, chrome, editor]
         app.build_cards()
         app.cards['favorites'].menu_button.clicked()
 
@@ -549,15 +550,15 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertEqual(tile_names(), [['Terminal'], ['Browser', 'Editor']])
         app.save()
         self.assertFalse(app.move_favorite(editor, 'Development', 'absent.desktop'))
-        self.assertEqual(app.profile['favorite_sort'], 'alphabetical')
+        self.assertEqual(app.deck_preferences['favorite_sort'], 'alphabetical')
         self.assertTrue(app.move_favorite(editor, 'Development', terminal))
         self.pump()
-        self.assertEqual(app.profile['favorite_sort'], 'manual')
+        self.assertEqual(app.deck_preferences['favorite_sort'], 'manual')
         self.assertEqual(tile_names(), [['Editor'], ['Browser', 'Terminal']])
         app.reload()
         self.pump()
         self.assertEqual(tile_names(), [['Editor'], ['Browser', 'Terminal']])
-        self.assertEqual(app.profile['favorite_apps'], [terminal, chrome, editor])
+        self.assertEqual(app.deck_preferences['favorite_apps'], [terminal, chrome, editor])
 
         app.cards['favorites'].menu_button.clicked()
         next(widget for widget in widgets(Gtk.Button) if widget.get_label() == 'Add apps').clicked()
@@ -567,26 +568,27 @@ class EditLayoutGeometry(unittest.TestCase):
         move_up = next(widget for widget in widgets(Gtk.Button)
                        if widget.get_accessible().get_name() == 'Move Reference up')
         move_up.clicked()
-        self.assertEqual(app.profile['favorite_rows'], ['Reference', 'Development'])
+        self.assertEqual(app.deck_preferences['favorite_rows'], ['Reference', 'Development'])
         app.save()
         app.reload()
-        self.assertEqual(app.profile['favorite_rows'], ['Reference', 'Development'])
+        self.assertEqual(app.deck_preferences['favorite_rows'], ['Reference', 'Development'])
 
     def test_app_rail_recent_and_favourites_have_different_controls(self):
         app, Gtk = self.app, self.native.Gtk
         recent = {'id': 'recent.desktop', 'name': 'Recent fixture', 'icon': ''}
         pinned = {'id': 'pinned.desktop', 'name': 'Favourite fixture', 'icon': ''}
         other = {'id': 'other.desktop', 'name': 'Other favourite', 'icon': ''}
+        app.deck_preferences['rail_pins'] = [pinned['id'], other['id']]
         app.receive_apps({'history': [recent, pinned], 'pinned': [pinned, other],
                           'catalog': [recent, pinned, other], 'running': ['recent.desktop']})
 
         def names():
-            return [item.get_accessible().get_name() for item in app.rail_body.get_children()
+            return [item.get_accessible().get_name() for item in app.dashboard_rail.rail_body.get_children()
                     if isinstance(item, Gtk.Button)]
 
-        self.assertEqual(app.profile['appearance']['app_rail_mode'], 'recent')
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'recent')
         self.assertEqual(names(), ['Recent fixture', 'Favourite fixture'])
-        tile = app.rail_body.get_children()[0].get_child()
+        tile = app.dashboard_rail.rail_body.get_children()[0].get_child()
         icon_frame, title = tile.get_children()
         indicator = next(child for child in icon_frame.get_children()
                          if child.get_accessible().get_name() == 'App is open')
@@ -594,7 +596,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertEqual(indicator.get_valign(), Gtk.Align.END)
         self.assertEqual(title.get_text(), 'Recent fixture')
         with patch.object(app, 'run') as run:
-            app.rail_body.get_children()[0].clicked()
+            app.dashboard_rail.rail_body.get_children()[0].clicked()
             run.assert_called_once_with('desktop.py', 'launch', 'recent.desktop')
         self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
         with patch.object(app, 'change_rail_favourites') as change:
@@ -603,13 +605,13 @@ class EditLayoutGeometry(unittest.TestCase):
             actions['Clean recent apps']()
             change.assert_called_once_with('recent-clean')
         self.pump()
-        recent_width = app.rail.get_allocated_width()
+        recent_width = app.dashboard_rail.rail.get_allocated_width()
         dict(app.app_rail_actions())['Edit card']()
         self.app_rail_controls()['Show apps'].set_active_id('favorites')
         self.pump()
-        self.assertEqual(app.rail.get_allocated_width(), recent_width)
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), recent_width)
         self.assertEqual(names(), ['Favourite fixture', 'Other favourite'])
-        self.assertEqual(app.profile['appearance']['app_rail_mode'], 'favorites')
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'favorites')
         app.save()
         with patch.object(app, 'change_rail_favourites', return_value=True) as change:
             self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'pinned.desktop'))
@@ -617,9 +619,9 @@ class EditLayoutGeometry(unittest.TestCase):
             self.assertTrue(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
             change.assert_called_once_with('pin-swap', 'pinned.desktop', 'other.desktop')
         with patch.object(app, 'change_rail_favourites') as change:
-            tile = app.rail_targets['pinned.desktop']
-            point = tile.translate_coordinates(app.rail, 1, 1)
-            actions = dict(app.app_rail_actions(app.rail_target_at(*point)))
+            tile = app.dashboard_rail.rail_targets['pinned.desktop']
+            point = tile.translate_coordinates(app.dashboard_rail.rail, 1, 1)
+            actions = dict(app.app_rail_actions(app.rail_target_at(app.dashboard_rail, *point)))
             self.assertEqual(list(actions), ['Remove from Favourites'])
             actions['Remove from Favourites']()
             change.assert_called_once_with('pin-remove', 'pinned.desktop')
@@ -634,7 +636,7 @@ class EditLayoutGeometry(unittest.TestCase):
             change.assert_called_once_with('pin-add', 'recent.desktop')
         app.close_panel()
         app.reload()
-        self.assertEqual(app.profile['appearance']['app_rail_mode'], 'favorites')
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'favorites')
         self.assertEqual(names(), ['Favourite fixture', 'Other favourite'])
         dict(app.app_rail_actions())['Edit card']()
         self.app_rail_controls()['Show apps'].set_active_id('recent')
@@ -658,43 +660,44 @@ class EditLayoutGeometry(unittest.TestCase):
         app.edit_actions['App rail'].clicked()
         controls = self.app_rail_controls()
         recent = {'id': 'fixture.desktop', 'name': 'A long application label', 'icon': ''}
-        app.receive_apps({'history': [recent], 'pinned': [recent], 'running': ['fixture.desktop']})
+        app.deck_preferences['rail_pins'] = [recent['id']]
+        app.receive_apps({'history': [recent], 'pinned': [recent], 'catalog': [recent], 'running': ['fixture.desktop']})
         controls['Side rail width'].set_value(64)
         self.pump()
-        recent_width = app.rail.get_allocated_width()
-        self.assertEqual(app.rail.get_size_request().width, 64)
+        recent_width = app.dashboard_rail.rail.get_allocated_width()
+        self.assertEqual(app.dashboard_rail.rail.get_size_request().width, 64)
         self.assertLessEqual(recent_width, 64)
         controls['Show apps'].set_active_id('favorites')
         self.pump()
-        self.assertEqual(app.rail.get_allocated_width(), recent_width)
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), recent_width)
         controls['Side rail width'].set_value(90)
-        self.assertEqual(app.rail.get_size_request().width, 90)
+        self.assertEqual(app.dashboard_rail.rail.get_size_request().width, 90)
         controls['App box rounding'].set_value(3)
         controls['Position'].set_active_id('right')
         controls['Alignment'].set_active_id('end')
         self.pump()
-        viewport = app.rail_scroll.get_child()
-        _, tile_y = app.rail_body.translate_coordinates(viewport, 0, 0)
+        viewport = app.dashboard_rail.rail_scroll.get_child()
+        _, tile_y = app.dashboard_rail.rail_body.translate_coordinates(viewport, 0, 0)
         self.assertGreater(tile_y, viewport.get_allocated_height() / 2)
-        self.assertIs(app.main.get_children()[-1], app.rail)
+        self.assertIs(app.main.get_children()[-1], app.dashboard_rail.rail)
         self.assertEqual(app.main.get_orientation(), Gtk.Orientation.HORIZONTAL)
         controls['Position'].set_active_id('bottom')
         self.assertEqual(app.main.get_orientation(), Gtk.Orientation.VERTICAL)
-        self.assertEqual(app.rail_body.get_orientation(), Gtk.Orientation.HORIZONTAL)
+        self.assertEqual(app.dashboard_rail.rail_body.get_orientation(), Gtk.Orientation.HORIZONTAL)
         controls['Bottom rail width (%)'].set_value(35)
         self.pump()
-        self.assertAlmostEqual(app.rail.get_allocated_width(), app.main.get_allocated_width() * .35, delta=1)
+        self.assertAlmostEqual(app.dashboard_rail.rail.get_allocated_width(), app.main.get_allocated_width() * .35, delta=1)
         controls['Bottom rail width (%)'].set_value(60)
         controls['Bottom rail height (px)'].set_value(130)
         controls['Alignment'].set_active_id('center')
         controls['App text size'].set_value(18)
         controls['App icon size'].set_value(48)
         self.pump()
-        self.assertAlmostEqual(app.rail.get_allocated_width(), app.main.get_allocated_width() * .6, delta=1)
+        self.assertAlmostEqual(app.dashboard_rail.rail.get_allocated_width(), app.main.get_allocated_width() * .6, delta=1)
         bottom_height = controls['Bottom rail height (px)'].get_value_as_int()
         self.assertGreater(bottom_height, 130)
-        self.assertEqual(app.rail.get_allocated_height(), bottom_height)
-        icon_frame, title = app.rail_body.get_children()[0].get_child().get_children()
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), bottom_height)
+        icon_frame, title = app.dashboard_rail.rail_body.get_children()[0].get_child().get_children()
         indicator = next(child for child in icon_frame.get_children()
                          if child.get_accessible().get_name() == 'App is open')
         dot_x, dot_y = indicator.translate_coordinates(icon_frame, 0, 0)
@@ -703,22 +706,23 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertEqual(dot_y + indicator.get_allocated_height(), icon_frame.get_allocated_height())
         _, title_y = title.translate_coordinates(icon_frame, 0, 0)
         self.assertGreaterEqual(title_y, icon_frame.get_allocated_height())
-        tile_x, _ = app.rail_body.translate_coordinates(app.rail, 0, 0)
-        self.assertAlmostEqual(tile_x + app.rail_body.get_allocated_width() / 2,
-                               app.rail.get_allocated_width() / 2, delta=1)
+        tile_x, _ = app.dashboard_rail.rail_body.translate_coordinates(app.dashboard_rail.rail, 0, 0)
+        self.assertAlmostEqual(tile_x + app.dashboard_rail.rail_body.get_allocated_width() / 2,
+                               app.dashboard_rail.rail.get_allocated_width() / 2, delta=1)
         pinned = [{'id': f'app-{index}.desktop', 'name': f'App {index}', 'icon': ''}
                   for index in range(24)]
-        app.receive_apps({'history': [recent], 'pinned': pinned})
+        app.deck_preferences['rail_pins'] = [item['id'] for item in pinned]
+        app.receive_apps({'history': [recent], 'pinned': pinned, 'catalog': [recent, *pinned]})
         self.pump()
-        scrollbar = app.rail_scroll.get_hadjustment()
+        scrollbar = app.dashboard_rail.rail_scroll.get_hadjustment()
         self.assertGreater(scrollbar.get_upper(), scrollbar.get_page_size())
         scrollbar.set_value(scrollbar.get_upper() - scrollbar.get_page_size())
-        last_tile = app.rail_body.get_children()[-1]
-        tile_x, _ = last_tile.translate_coordinates(app.rail_scroll, 0, 0)
+        last_tile = app.dashboard_rail.rail_body.get_children()[-1]
+        tile_x, _ = last_tile.translate_coordinates(app.dashboard_rail.rail_scroll, 0, 0)
         self.assertGreaterEqual(tile_x, 0)
-        self.assertLessEqual(tile_x + last_tile.get_allocated_width(), app.rail_scroll.get_allocated_width())
+        self.assertLessEqual(tile_x + last_tile.get_allocated_width(), app.dashboard_rail.rail_scroll.get_allocated_width())
         controls['Show app names'].set_active(False)
-        first_tile = app.rail_body.get_children()[0]
+        first_tile = app.dashboard_rail.rail_body.get_children()[0]
         icon_box = first_tile.get_child()
         self.assertFalse(any(isinstance(widget, Gtk.Label) for widget in icon_box.get_children()))
         self.assertEqual(first_tile.get_accessible().get_name(), 'App 0')
@@ -728,18 +732,18 @@ class EditLayoutGeometry(unittest.TestCase):
         controls['App animation'].set_active_id('wiggle')
         app.save()
         app.reload()
-        self.assertEqual(app.profile['appearance']['app_rail_position'], 'bottom')
-        self.assertEqual(app.profile['appearance']['app_rail_width'], 90)
-        self.assertAlmostEqual(app.profile['appearance']['app_rail_opacity'], .24)
-        self.assertEqual(app.profile['appearance']['app_rail_bottom_width'], 60)
-        self.assertEqual(app.profile['appearance']['app_rail_bottom_height'], bottom_height)
-        self.assertEqual(app.profile['appearance']['app_rail_alignment'], 'center')
-        self.assertEqual(app.profile['appearance']['recent_text_size'], 18)
-        self.assertEqual(app.profile['appearance']['recent_icon_size'], 48)
-        self.assertFalse(app.profile['appearance']['app_rail_show_names'])
-        self.assertEqual(app.profile['appearance']['app_tile_radius'], 3)
-        self.assertEqual(app.profile['appearance']['app_tile_opacity'], .35)
-        self.assertEqual(app.profile['appearance']['app_rail_effect'], 'wiggle')
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_position'], 'bottom')
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_width'], 90)
+        self.assertAlmostEqual(app.deck_preferences['appearance']['app_rail_opacity'], .24)
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_bottom_width'], 60)
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_bottom_height'], bottom_height)
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_alignment'], 'center')
+        self.assertEqual(app.deck_preferences['appearance']['recent_text_size'], 18)
+        self.assertEqual(app.deck_preferences['appearance']['recent_icon_size'], 48)
+        self.assertFalse(app.deck_preferences['appearance']['app_rail_show_names'])
+        self.assertEqual(app.deck_preferences['appearance']['app_tile_radius'], 3)
+        self.assertEqual(app.deck_preferences['appearance']['app_tile_opacity'], .35)
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_effect'], 'wiggle')
 
     def test_bottom_rail_fits_selected_icon_size_with_labels_and_animation(self):
         app, Gtk = self.app, self.native.Gtk
@@ -753,7 +757,7 @@ class EditLayoutGeometry(unittest.TestCase):
         controls['App icon size'].set_value(40)
 
         def tile_parts():
-            content = app.rail_body.get_children()[0].get_child()
+            content = app.dashboard_rail.rail_body.get_children()[0].get_child()
             frame = content.get_children()[0]
             image = next(child for child in frame.get_children() if isinstance(child, Gtk.Image))
             indicator = next(child for child in frame.get_children()
@@ -775,11 +779,11 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertEqual(tile_parts()[2].get_pixel_size(), 70)
         controls['App animation'].set_active_id('bounce')
         self.pump()
-        self.assertGreater(app.rail.get_allocated_height(), 75)
-        tile = app.rail_body.get_children()[0]
-        _, tile_y = tile.translate_coordinates(app.rail_scroll, 0, 0)
+        self.assertGreater(app.dashboard_rail.rail.get_allocated_height(), 75)
+        tile = app.dashboard_rail.rail_body.get_children()[0]
+        _, tile_y = tile.translate_coordinates(app.dashboard_rail.rail_scroll, 0, 0)
         self.assertGreaterEqual(tile_y, 0)
-        self.assertLessEqual(tile_y + tile.get_allocated_height(), app.rail_scroll.get_allocated_height())
+        self.assertLessEqual(tile_y + tile.get_allocated_height(), app.dashboard_rail.rail_scroll.get_allocated_height())
 
     def test_compact_bottom_rail_scales_icons_when_shrunk(self):
         app, Gtk = self.app, self.native.Gtk
@@ -795,29 +799,29 @@ class EditLayoutGeometry(unittest.TestCase):
         for height, expected_icon in ((40, 24), (32, 20), (40, 24), (48, 24), (80, 24)):
             controls['Bottom rail height (px)'].set_value(height)
             self.pump()
-            self.assertEqual(app.rail.get_allocated_height(), height)
-            tile = app.rail_body.get_children()[0].get_child()
+            self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), height)
+            tile = app.dashboard_rail.rail_body.get_children()[0].get_child()
             image = tile.get_children()[0].get_children()[0]
             self.assertIsInstance(image, Gtk.Image)
             self.assertEqual(image.get_pixel_size(), expected_icon)
-            self.assertEqual(app.profile['appearance']['recent_icon_size'], 24)
+            self.assertEqual(app.deck_preferences['appearance']['recent_icon_size'], 24)
 
         controls['Bottom rail height (px)'].set_value(40)
         controls['App icon size'].set_value(28)
         self.pump()
-        self.assertEqual(app.rail.get_allocated_height(), 40)
-        app_tile = app.rail_body.get_children()[0]
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), 40)
+        app_tile = app.dashboard_rail.rail_body.get_children()[0]
         image = app_tile.get_child().get_children()[0].get_children()[0]
         self.assertEqual(image.get_pixel_size(), 28)
-        _, tile_y = app_tile.translate_coordinates(app.rail, 0, 0)
-        gap = app.rail.get_allocated_height() - tile_y - app_tile.get_allocated_height()
+        _, tile_y = app_tile.translate_coordinates(app.dashboard_rail.rail, 0, 0)
+        gap = app.dashboard_rail.rail.get_allocated_height() - tile_y - app_tile.get_allocated_height()
         self.assertEqual(gap, 4)
 
         controls['Bottom rail height (px)'].set_value(80)
         controls['App icon size'].set_value(40)
         self.pump()
         self.assertEqual(controls['Bottom rail height (px)'].get_value_as_int(), 92)
-        self.assertEqual(app.rail.get_allocated_height(), 92)
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), 92)
 
     def test_side_rail_width_and_icon_size_are_linked(self):
         app = self.app
@@ -831,14 +835,14 @@ class EditLayoutGeometry(unittest.TestCase):
         app.receive_apps({'history': [fixture], 'running': ['fixture.desktop'], 'workspaces': {
             'active': '1', 'items': [{'key': '1', 'name': '1', 'apps': [fixture]}]}})
         self.pump()
-        self.assertEqual(app.rail.get_allocated_width(), 64)
-        icon_frame = app.rail_body.get_children()[0].get_child().get_children()[0]
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), 64)
+        icon_frame = app.dashboard_rail.rail_body.get_children()[0].get_child().get_children()[0]
         icon = icon_frame.get_child().get_children()[0]
         self.assertEqual(icon.get_pixel_size(), 36)
         controls['Side rail width'].set_value(44)
         self.pump()
-        self.assertEqual(app.rail.get_allocated_width(), 44)
-        icon_frame = app.rail_body.get_children()[0].get_child().get_children()[0]
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), 44)
+        icon_frame = app.dashboard_rail.rail_body.get_children()[0].get_child().get_children()[0]
         self.assertLess(icon_frame.get_child().get_children()[0].get_pixel_size(), 36)
         self.assertEqual(controls['App icon size'].get_value_as_int(), 36)
         controls['App icon size'].set_value(42)
@@ -900,26 +904,26 @@ class EditLayoutGeometry(unittest.TestCase):
             {'id': 'firefox.desktop', 'name': 'Firefox', 'icon': 'firefox'},
         ]})
         self.pump()
-        first, second = app.workspace_buttons.get_children()
+        first, second = app.dashboard_rail.workspace_buttons.get_children()
         self.assertTrue(second.get_style_context().has_class('rail-workspace-current'))
         self.assertIn('Firefox', first.get_tooltip_text())
         with patch.object(app, 'run') as run:
             first.clicked()
             run.assert_called_once_with('desktop.py', 'workspace', '2')
         app.receive_apps({**app.app_lists, 'workspaces': {**workspaces, 'active': '2'}})
-        self.assertTrue(app.workspace_buttons.get_children()[0].get_style_context().has_class('rail-workspace-current'))
+        self.assertTrue(app.dashboard_rail.workspace_buttons.get_children()[0].get_style_context().has_class('rail-workspace-current'))
         app.open_settings('App rail')
         controls = self.app_rail_controls()
         controls['Position'].set_active_id('left')
         controls['Side rail width'].set_value(80)
         self.pump()
-        first = app.workspace_buttons.get_children()[0]
+        first = app.dashboard_rail.workspace_buttons.get_children()[0]
         icons = [child for child in first.get_child().get_children() if isinstance(child, Gtk.Image)]
         self.assertEqual(len(icons), 2)
-        self.assertEqual(app.rail.get_allocated_width(), 80)
-        self.assertEqual(len(app.workspace_buttons.get_children()), 1)
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), 80)
+        self.assertEqual(len(app.dashboard_rail.workspace_buttons.get_children()), 1)
         controls['Show empty workspaces'].set_active(True)
-        buttons = app.workspace_buttons.get_children()
+        buttons = app.dashboard_rail.workspace_buttons.get_children()
         self.assertEqual(len(buttons), 5)
         self.assertEqual(buttons[0].get_accessible().get_name(), 'Workspace 1')
         self.assertEqual(buttons[-1].get_accessible().get_name(), 'Workspace 5')
@@ -932,26 +936,26 @@ class EditLayoutGeometry(unittest.TestCase):
         ]
         app.receive_apps({**app.app_lists, 'workspaces': {**workspaces, 'active': '2',
                                                            'items': workspaces['items'] + extra}})
-        buttons = app.workspace_buttons.get_children()
+        buttons = app.dashboard_rail.workspace_buttons.get_children()
         self.assertEqual(len(buttons), 6)
         self.assertEqual(buttons[-1].get_accessible().get_name(), 'Workspace 6')
         controls['Show empty workspaces'].set_active(False)
-        self.assertEqual(len(app.workspace_buttons.get_children()), 2)
+        self.assertEqual(len(app.dashboard_rail.workspace_buttons.get_children()), 2)
         controls['Position'].set_active_id('bottom')
         self.pump()
-        self.assertEqual(app.workspace_buttons.get_orientation(), Gtk.Orientation.HORIZONTAL)
-        self.assertFalse(app.workspace_divider.get_visible())
+        self.assertEqual(app.dashboard_rail.workspace_buttons.get_orientation(), Gtk.Orientation.HORIZONTAL)
+        self.assertFalse(app.dashboard_rail.workspace_divider.get_visible())
 
         def center(widget):
-            x, y = widget.translate_coordinates(app.rail_layout, 0, 0)
+            x, y = widget.translate_coordinates(app.dashboard_rail.rail_layout, 0, 0)
             return x + widget.get_allocated_width() / 2, y + widget.get_allocated_height()
 
         for alignment in ('start', 'center', 'end'):
             controls['Alignment'].set_active_id(alignment)
             self.pump()
-            apps_x, apps_y = center(app.rail_scroll)
-            workspaces_x, workspaces_y = center(app.workspace_strip)
-            middle = app.rail_layout.get_allocated_width() / 2
+            apps_x, apps_y = center(app.dashboard_rail.rail_scroll)
+            workspaces_x, workspaces_y = center(app.dashboard_rail.workspace_strip)
+            middle = app.dashboard_rail.rail_layout.get_allocated_width() / 2
             midpoint = apps_x if alignment == 'center' else workspaces_x
             self.assertAlmostEqual(midpoint, middle, delta=9)
             self.assertAlmostEqual(apps_y, workspaces_y, delta=1)
@@ -966,11 +970,11 @@ class EditLayoutGeometry(unittest.TestCase):
         for alignment in ('start', 'center', 'end'):
             controls['Alignment'].set_active_id(alignment)
             self.pump()
-            scrollbar = app.rail_scroll.get_hadjustment()
+            scrollbar = app.dashboard_rail.rail_scroll.get_hadjustment()
             self.assertGreater(scrollbar.get_upper(), scrollbar.get_page_size())
-            self.assertGreaterEqual(app.workspace_strip.get_allocated_width(), 35)
+            self.assertGreaterEqual(app.dashboard_rail.workspace_strip.get_allocated_width(), 35)
         controls['Show workspace strip'].set_active(False)
-        self.assertFalse(app.workspace_strip.get_visible())
+        self.assertFalse(app.dashboard_rail.workspace_strip.get_visible())
 
     def test_recent_apps_rail_can_be_hidden_and_restored(self):
         app, Gtk = self.app, self.native.Gtk
@@ -985,17 +989,17 @@ class EditLayoutGeometry(unittest.TestCase):
                            if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'Show app rail')
         rail_toggle.set_active(False)
         self.pump()
-        self.assertFalse(app.rail.get_visible())
+        self.assertFalse(app.dashboard_rail.rail.get_visible())
         self.assertGreater(app.canvas_size[0], previous[0])
         app.cancel()
         self.pump()
-        self.assertTrue(app.rail.get_visible())
+        self.assertTrue(app.dashboard_rail.rail.get_visible())
         self.assertEqual(app.canvas_size, previous)
 
     def test_header_labels_and_status_leave_health_bar_full_width(self):
         app = self.app
-        self.assertEqual(app.deck_combo.get_accessible().get_name(), 'Decks')
-        self.assertEqual(app.profile_combo.get_accessible().get_name(), 'Layouts')
+        self.assertEqual(app.deck_picker.get_accessible().get_name(), 'Decks')
+        self.assertEqual(app.layout_picker.get_accessible().get_name(), 'Layouts')
         app.message('Layout saved')
         self.pump()
         _, buttons_y = app.header_controls.translate_coordinates(app.window, 0, 0)
