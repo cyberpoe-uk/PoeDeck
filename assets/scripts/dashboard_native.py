@@ -933,8 +933,19 @@ class Card(Gtk.EventBox):
             self.update_wave()
             self.player_controls.pack_start(label(f"{data.get('position','0:00')} / {data.get('length','0:00')}",'freshness'),False,False,0)
             controls=box(False,7)
-            for text,action in [('⏮','previous'),('⏸' if data.get('status')=='Playing' else '▶','play-pause'),('⏭','next'),('Open','open')]:
-                controls.pack_start(button(text,lambda a=action: self.app.run('media-control.sh',a)),True,True,0)
+            playing = data.get('status') == 'Playing'
+            transport = (
+                ('▮◀', 'Previous track', 'previous'),
+                ('▮▮' if playing else '▶', 'Pause' if playing else 'Play', 'play-pause'),
+                ('▶▮', 'Next track', 'next'),
+            )
+            for symbol, name, action in transport:
+                control = button(symbol, lambda action=action: self.app.run('media-control.sh', action), name)
+                control.get_style_context().add_class('player-transport')
+                control.get_accessible().set_name(name)
+                controls.pack_start(control, True, True, 0)
+            controls.pack_start(button('Open', lambda: self.app.run('media-control.sh', 'open')),
+                                True, True, 0)
             track = spotify_track_uri(data.get('player', ''), data.get('uri', ''))
             if track:
                 like = button('♡ Like', lambda: self.app.like_spotify_track(track), 'Add to Spotify Liked Songs')
@@ -1857,6 +1868,7 @@ class Dashboard:
         window {{ background: transparent; color: {colors['foreground']}; }}
         window.dashboard-tint {{ background: {rgba('background', layout_opacity)}; }}
         * {{ font-family: {dashboard_font}, monospace; font-weight: {dashboard_weight}; font-size: {font}px; }}
+        .player-transport label {{ font-family: "DejaVu Sans"; font-weight: 400; }}
         .card {{ background: {rgba('layout_card', layout_opacity)}; border: 1px solid {colors['border']}; border-radius: {appearance['card_radius']}px; }}
         .rail {{ background: {rgba('layout_card', rail_opacity)}; border: 1px solid {rgba('border', rail_opacity)}; border-radius: {appearance['card_radius']}px; }}
         .edit-cover {{ background: rgba(180,150,240,.035); border-radius: {appearance['card_radius']}px; }}

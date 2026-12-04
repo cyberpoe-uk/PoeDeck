@@ -25,6 +25,7 @@ python-cairo
 gtk-layer-shell
 gtk3
 fontconfig
+ttf-dejavu
 adwaita-icon-theme
 hicolor-icon-theme
 noto-fonts-emoji
