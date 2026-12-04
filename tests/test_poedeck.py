@@ -121,6 +121,7 @@ class Installation(unittest.TestCase):
             self.assertEqual(command, [str(launcher), '--session', 'quickshell'])
             self.assertEqual(env['WAYLAND_DISPLAY'], display.name)
             self.assertEqual(env['GDK_BACKEND'], 'wayland')
+            self.assertEqual(env['XDG_SESSION_TYPE'], 'wayland')
             self.assertNotIn('HYPRLAND_INSTANCE_SIGNATURE', env)
             launcher.unlink()
             return subprocess.CompletedProcess(command, 0)

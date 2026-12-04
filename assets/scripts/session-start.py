@@ -47,7 +47,8 @@ def main():
             identity = display.stat().st_ino
         except FileNotFoundError:
             continue
-        environment = dict(os.environ, WAYLAND_DISPLAY=display.name, GDK_BACKEND='wayland')
+        environment = dict(os.environ, WAYLAND_DISPLAY=display.name,
+                           XDG_SESSION_TYPE='wayland', GDK_BACKEND='wayland')
         environment.pop('HYPRLAND_INSTANCE_SIGNATURE', None)
         instance = hyprland_instance(runtime, display.name)
         if instance:
