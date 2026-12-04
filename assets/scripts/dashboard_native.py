@@ -45,7 +45,8 @@ from weather_visual import condition as weather_condition, icon_svg as weather_i
 from spotify_library import REDIRECT_URI, authorization as spotify_authorization, spotify_track_uri
 from snapshots import status as snapshot_status, perform as snapshot_perform
 from snapshots_admin import LEVELS as SNAPSHOT_LEVELS
-from sddm_wallpaper import MAX_IMAGE_BYTES, save_wallpaper, wallpaper_status
+from sddm_wallpaper import (MAX_IMAGE_BYTES, profile_picture_path, save_profile_picture,
+                            save_wallpaper, wallpaper_status)
 from boot_options import boot_options, restart_as_admin
 from system_settings import LID_CHOICES, LID_KEYS, LID_LABELS, apply_system_setting, mount_request
 
@@ -168,6 +169,20 @@ def wallpaper_already_in_use(content, images):
         return all(prepare_wallpaper_image(path) == content for path in set(images))
     except (OSError, ValueError, GLib.Error):
         return False
+
+
+def wallpaper_share_paths():
+    paths = set()
+    types = 'cifs,smb3,nfs,nfs4,fuse.sshfs,fuse.rclone,davfs,fuse.davfs,ceph,fuse.ceph,9p'
+    for table in ('--kernel', '--fstab'):
+        try:
+            result = subprocess.run(['findmnt', table, '--list', '--json', '--types', types,
+                                     '--output', 'TARGET'], capture_output=True, text=True, timeout=2)
+            entries = json.loads(result.stdout or '{}').get('filesystems', [])
+            paths.update(entry['target'] for entry in entries if (entry.get('target') or '').startswith('/'))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    return sorted(paths)
 
 
 def row(parent, name, value, style='', action=None, *, wrap=False):
@@ -1461,6 +1476,7 @@ class Dashboard:
         result = read_json(self.mount_result_path, {})
         self.mount_result = result if isinstance(result, dict) else {}
         self.close_wallpaper_picker = None
+        self.wallpaper_location_entry = None
         self.paused=False
         self.home_visible = True
         self.visible = preview or smoke or not (self.root / 'disabled').exists()
@@ -2189,6 +2205,10 @@ class Dashboard:
             color: {colors['foreground']}; text-shadow: none;
         }}
         menu menuitem:hover, popover modelbutton:hover {{ background: {button_hover}; }}
+        .wallpaper-file-chooser .path-bar button {{
+            background: transparent; border-color: transparent; box-shadow: none;
+        }}
+        .wallpaper-file-chooser .path-bar button:hover {{ background: {button_hover}; }}
         popover {{ padding: 8px; }}
         menu menuitem {{ padding: 6px 12px; }}
         scrollbar slider {{ min-width: 5px; min-height: 20px; background: {colors['border']}; border-radius: 3px; }}
@@ -3007,9 +3027,13 @@ class Dashboard:
             if self.transaction:
                 self.cancel()
                 return True
+        ctrl=bool(event.state&Gdk.ModifierType.CONTROL_MASK)
+        if ctrl and event.keyval in (Gdk.KEY_l, Gdk.KEY_L) and self.wallpaper_location_entry is not None:
+            self.wallpaper_location_entry.grab_focus()
+            self.wallpaper_location_entry.select_region(0, -1)
+            return True
         if not self.transaction or not self.editing:
             return False
-        ctrl=bool(event.state&Gdk.ModifierType.CONTROL_MASK)
         if ctrl and event.keyval in (Gdk.KEY_z,Gdk.KEY_Z):
             self.redo() if event.state&Gdk.ModifierType.SHIFT_MASK else self.undo()
             return True
@@ -3463,28 +3487,30 @@ class Dashboard:
         parent.pack_start(button('Restore appearance defaults',self.reset_appearance),False,False,0)
 
     def appearance_tabs(self, parent, current_tab):
-        apply_wallpaper = None
-        can_save_wallpaper = None
+        image_tabs = {}
 
         def refresh_save(*_):
-            on_sddm_tab = stack.get_visible_child_name() == 'sddm'
-            save.set_sensitive(not on_sddm_tab or bool(can_save_wallpaper and can_save_wallpaper()))
+            action = image_tabs.get(stack.get_visible_child_name())
+            save.set_sensitive(action is None or bool(action[1] and action[1]()))
 
         def save_selected_tab():
-            if stack.get_visible_child_name() == 'sddm':
-                if apply_wallpaper is not None:
-                    apply_wallpaper()
-            else:
+            action = image_tabs.get(stack.get_visible_child_name())
+            if action is None:
                 self.save()
+            elif action[0] is not None:
+                action[0]()
 
         def build_sddm(panel):
-            nonlocal apply_wallpaper, can_save_wallpaper
-            apply_wallpaper, can_save_wallpaper = self.sddm_appearance_settings(panel, refresh_save)
+            image_tabs['sddm'] = self.sddm_appearance_settings(panel, refresh_save)
+
+        def build_profile_picture(panel):
+            image_tabs['profile-picture'] = self.sddm_appearance_settings(panel, refresh_save, profile_picture=True)
 
         stack = self.settings_tabs(parent, (
             ('general', 'General', self.appearance_settings),
             ('colours', 'Colours & transparency', self.card_colour_settings),
             ('sddm', 'SDDM login', build_sddm),
+            ('profile-picture', 'Profile picture', build_profile_picture),
         ), current_tab, spacing=8)
         save = self.add_drawer_footer(save_action=save_selected_tab)
         stack.connect('notify::visible-child-name', refresh_save)
@@ -3492,10 +3518,14 @@ class Dashboard:
         self.remember_settings_tab('Appearance', stack, current_tab,
                                    lambda selected: self.open_settings('Appearance', selected))
 
-    def sddm_appearance_settings(self, parent, refresh_save):
+    def sddm_appearance_settings(self, parent, refresh_save, *, profile_picture=False):
+        image_name = 'profile picture' if profile_picture else 'wallpaper'
         try:
-            theme, preset, override, images = wallpaper_status()
-        except (OSError, ValueError, configparser.Error) as exc:
+            if profile_picture:
+                avatar = profile_picture_path(os.getuid())
+            else:
+                theme, preset, override, images = wallpaper_status()
+        except (OSError, ValueError, KeyError, configparser.Error) as exc:
             parent.pack_start(label(str(exc), 'muted', wrap=True), False, False, 0)
             return None, None
 
@@ -3506,12 +3536,19 @@ class Dashboard:
             parent.pack_start(field, False, False, 0)
             return field
 
-        parent.pack_start(label(f'SDDM theme · {theme}', 'heading'), False, False, 0)
-        path_field('Current login wallpaper', images['LoginScreen'] or 'Solid colour')
-        if images['LockScreen'] != images['LoginScreen']:
-            path_field('Current welcome wallpaper', images['LockScreen'] or 'Solid colour')
-        path_field('Settings file', override if override.exists() else preset)
-        selected = path_field('New wallpaper', 'Choose a PNG or JPEG image.')
+        if profile_picture:
+            path_field('Current SDDM profile picture', avatar if avatar.is_file() else 'Default picture')
+            current_images = (avatar,)
+            write_image = save_profile_picture
+        else:
+            parent.pack_start(label(f'SDDM theme · {theme}', 'heading'), False, False, 0)
+            path_field('Current login wallpaper', images['LoginScreen'] or 'Solid colour')
+            if images['LockScreen'] != images['LoginScreen']:
+                path_field('Current welcome wallpaper', images['LockScreen'] or 'Solid colour')
+            path_field('Settings file', override if override.exists() else preset)
+            current_images = tuple(images.values())
+            write_image = lambda content: save_wallpaper(preset, content)
+        selected = path_field(f'New {image_name}', 'Choose a PNG or JPEG image.')
         notice = label('', 'muted', wrap=True)
         replacement = None
         generation = self.drawer_generation
@@ -3523,7 +3560,7 @@ class Dashboard:
                 selected.set_text(str(replacement))
                 refresh_save()
 
-            self.show_wallpaper_picker(replacement, select_path)
+            self.show_wallpaper_picker(replacement, select_path, title=f'Choose SDDM {image_name}')
 
         def apply():
             if replacement is None or self.sddm_wallpaper_busy:
@@ -3533,14 +3570,13 @@ class Dashboard:
             select.set_sensitive(False)
             refresh_save()
             notice.set_text('Preparing image…')
-            current_images = tuple(images.values())
             restore_panel = None
 
             def work():
                 try:
                     content = prepare_wallpaper_image(source)
                     if wallpaper_already_in_use(content, current_images):
-                        raise ValueError('This picture is already the SDDM wallpaper. Choose a different image.')
+                        raise ValueError(f'This image is already the SDDM {image_name}. Choose a different image.')
                     GLib.idle_add(authenticate, content)
                 except (OSError, ValueError, RuntimeError, GLib.Error) as exc:
                     GLib.idle_add(finished, None, str(exc))
@@ -3552,12 +3588,12 @@ class Dashboard:
                 if self.drawer_generation != generation or not self.drawer.get_visible():
                     self.sddm_wallpaper_busy = False
                     return False
-                self.message('Authenticate in the system prompt to save the SDDM wallpaper.')
+                self.message(f'Authenticate in the system prompt to save the SDDM {image_name}.')
                 restore_panel = self.suspend_settings_panel()
 
                 def authorize():
                     try:
-                        destination = save_wallpaper(preset, content)
+                        destination = write_image(content)
                         GLib.idle_add(finished, destination, '')
                     except (OSError, RuntimeError) as exc:
                         GLib.idle_add(finished, None, str(exc))
@@ -3571,7 +3607,7 @@ class Dashboard:
                     return False
                 if restore_panel is not None:
                     restore_panel()
-                message = error or 'Wallpaper saved. SDDM will show it next time the login screen opens.'
+                message = error or f'{image_name.capitalize()} saved. SDDM will show it next time the login screen opens.'
                 if self.drawer_generation == generation and self.drawer.get_visible():
                     if destination:
                         if self.drawer_history and self.drawer_history[-1] == self.edit_menu:
@@ -3591,7 +3627,9 @@ class Dashboard:
         select = button('Choose image…', choose)
         select.set_halign(Gtk.Align.START)
         parent.pack_start(select, False, False, 0)
-        parent.pack_start(label('Updates the SDDM welcome and login screens. Saving requires administrator authentication.',
+        description = ('Updates your picture on the SDDM login screen.' if profile_picture else
+                       'Updates the SDDM welcome and login screens.')
+        parent.pack_start(label(description + ' Saving requires administrator authentication.',
                                 'muted', wrap=True), False, False, 0)
         parent.pack_start(notice, False, False, 0)
         return apply, lambda: replacement is not None and not self.sddm_wallpaper_busy
@@ -3617,7 +3655,7 @@ class Dashboard:
                     self.overlay.set_overlay_pass_through(drawer, pass_through)
         return restore
 
-    def show_wallpaper_picker(self, initial, on_selected):
+    def show_wallpaper_picker(self, initial, on_selected, *, title='Choose SDDM wallpaper'):
         drawer = self.drawer
         previous_size = drawer.get_size_request()
         previous_alignment = drawer.get_halign(), drawer.get_valign()
@@ -3634,13 +3672,31 @@ class Dashboard:
         else:
             available = host.get_allocated_width(), host.get_allocated_height()
         width, height = (min(preferred, max(1, space - 24))
-                         for preferred, space in zip((800, 560), available))
+                         for preferred, space in zip((1040, 660), available))
 
         picker = box(True, 10)
-        title = label('Choose SDDM wallpaper', 'card-title')
-        title.get_style_context().add_class('panel-title')
-        title.set_xalign(.5)
-        picker.pack_start(title, False, False, 0)
+        heading = label(title, 'card-title')
+        heading.get_style_context().add_class('panel-title')
+        heading.set_xalign(.5)
+        picker.pack_start(heading, False, False, 0)
+
+        location_row = box(False, 8)
+        location_label = Gtk.Label.new_with_mnemonic('_Location')
+        location = Gtk.Entry()
+        location.set_placeholder_text('Enter a folder or image path')
+        location.set_tooltip_text('Go to a path (Ctrl+L)')
+        location_label.set_mnemonic_widget(location)
+        location_row.pack_start(location_label, False, False, 0)
+        location_row.pack_start(location, True, True, 0)
+        shares = Gtk.ComboBoxText()
+        shares.set_tooltip_text('Browse a mounted or configured network share')
+        for renderer in shares.get_cells():
+            renderer.set_property('ellipsize', Pango.EllipsizeMode.MIDDLE)
+            renderer.set_property('max-width-chars', 24)
+        picker.pack_start(location_row, False, False, 0)
+        location_error = label('', 'warning', wrap=True)
+        location_error.set_no_show_all(True)
+        picker.pack_start(location_error, False, False, 0)
 
         chooser = Gtk.FileChooserWidget.new(Gtk.FileChooserAction.OPEN)
         images_filter = Gtk.FileFilter()
@@ -3649,10 +3705,26 @@ class Dashboard:
             images_filter.add_mime_type(mime)
         chooser.add_filter(images_filter)
         chooser.set_local_only(True)
-        picker.pack_start(chooser, True, True, 0)
+        chooser.get_style_context().add_class('wallpaper-file-chooser')
+        browser = box(width < 780, 12)
+        browser.pack_start(chooser, True, True, 0)
+        preview = Gtk.Image()
+        preview_width, preview_height = (min(260, width // 4), 360) if width >= 780 else (240, 110)
+        preview.set_size_request(preview_width, preview_height)
+        preview_notice = label('Select an image to preview', 'muted', wrap=True)
+        preview_notice.set_xalign(.5)
+        preview_panel = box(True, 4)
+        preview_panel.pack_start(preview, True, True, 0)
+        preview_panel.pack_start(preview_notice, False, False, 0)
+        browser.pack_start(preview_panel, False, False, 0)
+        picker.pack_start(browser, True, True, 0)
+        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='poedeck-wallpaper-picker')
+        preview_job = None
 
         def dismiss():
             self.close_wallpaper_picker = None
+            self.wallpaper_location_entry = None
+            worker.shutdown(wait=False, cancel_futures=True)
             picker.destroy()
             drawer.set_size_request(*previous_size)
             drawer.set_halign(previous_alignment[0])
@@ -3667,23 +3739,103 @@ class Dashboard:
                 host.set_size_request(*previous_window_size)
                 host.resize(*previous_window_size)
 
-        def accept():
-            filename = chooser.get_filename()
+        def accept(filename):
             if filename and Path(filename).is_file():
                 dismiss()
                 on_selected(filename)
+                return True
+            return False
+
+        def open_location():
+            try:
+                path = Path(location.get_text().strip()).expanduser()
+                if path.is_absolute():
+                    if path.is_dir() and chooser.set_current_folder(str(path)):
+                        chooser.grab_focus()
+                        return
+                    if path.is_file():
+                        image_format, _, _ = GdkPixbuf.Pixbuf.get_file_info(str(path))
+                        if image_format and image_format.get_name() in ('png', 'jpeg') and chooser.set_filename(str(path)):
+                            chooser.grab_focus()
+                            return
+                        location_error.set_text('Choose a readable PNG or JPEG image.')
+                        location_error.show()
+                        return
+            except (OSError, RuntimeError, GLib.Error):
+                pass
+            location_error.set_text('Enter an accessible folder or image path.')
+            location_error.show()
+
+        location.connect('activate', lambda *_: open_location())
+        location.connect('changed', lambda *_: location_error.hide())
+        chooser.connect('current-folder-changed', lambda widget: location.set_text(widget.get_current_folder() or ''))
+        location_row.pack_end(button('Go', open_location), False, False, 0)
+        location_row.pack_end(shares, False, False, 0)
+
+        def populate_shares(paths):
+            if self.close_wallpaper_picker is dismiss:
+                for path in paths:
+                    shares.append(path, path)
+                shares.set_sensitive(bool(paths))
+            return False
+
+        def open_share(widget):
+            path = widget.get_active_id()
+            if path:
+                location.set_text(path)
+                open_location()
+                widget.set_active(0)
+
+        shares.append('', 'Shares')
+        shares.set_active(0)
+        shares.set_sensitive(False)
+        shares.connect('changed', open_share)
+
+        def load_preview(filename):
+            try:
+                if Path(filename).stat().st_size > MAX_IMAGE_BYTES:
+                    return None
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(filename, preview_width, preview_height, True)
+                return pixbuf.apply_embedded_orientation()
+            except (OSError, GLib.Error):
+                return None
+
+        def show_preview(job):
+            if self.close_wallpaper_picker is dismiss and job is preview_job and not job.cancelled():
+                pixbuf = job.result()
+                preview.set_from_pixbuf(pixbuf)
+                preview_notice.set_text('' if pixbuf else 'Preview unavailable')
+            return False
+
+        def update_selection(widget):
+            nonlocal preview_job
+            if self.close_wallpaper_picker is not dismiss:
+                return
+            if preview_job is not None:
+                preview_job.cancel()
+                preview_job = None
+            filename = widget.get_filename()
+            can_choose = bool(filename and Path(filename).is_file())
+            confirm.set_sensitive(can_choose)
+            preview.clear()
+            preview_notice.set_text('Loading preview…' if can_choose else 'Select an image to preview')
+            if can_choose:
+                preview_job = worker.submit(load_preview, filename)
+                preview_job.add_done_callback(lambda job: GLib.idle_add(show_preview, job))
 
         controls = box(False, 8)
-        confirm = button('Choose', accept)
+        confirm = button('Choose', lambda: accept(chooser.get_filename()))
         confirm.set_sensitive(False)
-        chooser.connect('selection-changed', lambda widget: confirm.set_sensitive(
-            bool(widget.get_filename() and Path(widget.get_filename()).is_file())))
-        chooser.connect('file-activated', lambda *_: accept())
+        chooser.connect('selection-changed', update_selection)
+        chooser.connect('file-activated', lambda *_: accept(chooser.get_filename()))
         controls.pack_end(confirm, False, False, 0)
         controls.pack_end(button('Cancel', dismiss), False, False, 0)
         picker.pack_end(controls, False, False, 0)
 
         self.close_wallpaper_picker = dismiss
+        self.wallpaper_location_entry = location
+        share_job = worker.submit(wallpaper_share_paths)
+        share_job.add_done_callback(lambda job: None if job.cancelled() else GLib.idle_add(populate_shares, job.result()))
         for child in previous_children:
             child.hide()
         drawer.set_size_request(width, height)
@@ -3704,7 +3856,7 @@ class Dashboard:
         chooser.set_current_folder(str(folder if folder.is_dir() else Path.home()))
         if initial and initial.is_file():
             chooser.set_filename(str(initial))
-        chooser.grab_focus()
+        location.grab_focus()
 
     def reset_appearance(self):
         self.transaction.checkpoint(); self.deck_preferences['appearance']=deepcopy(DEFAULT_APPEARANCE)
@@ -4660,6 +4812,10 @@ class Dashboard:
             self.snapshot_action('list'); return
         if key == 'poedeck':
             self.cards[key].render(); return
+        if key == 'shares' and self.mount_result.get('failed'):
+            if self.status.get_text() == self.mount_result.get('message'):
+                self.status.set_text('')
+            self.show_mount_result('')
         for source in SOURCES.get(key,()): self.engine.request(source)
 
     def snapshot_page(self, title, reopen):

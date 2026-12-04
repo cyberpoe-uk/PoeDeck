@@ -141,7 +141,7 @@ def atomic(path, text, mode=None):
 
 def session_service_paths():
     directory = session_autostart_path().parent.parent / 'systemd/user'
-    return directory / SESSION_SERVICE, directory / 'default.target.wants' / SESSION_SERVICE
+    return directory / SESSION_SERVICE, directory / 'graphical-session.target.wants' / SESSION_SERVICE
 
 
 def session_autostart_path():
@@ -190,9 +190,10 @@ def configure_session_autostart(root, *, quickshell=False, start=False, remove=F
         if quickshell:
             command += ' quickshell'
         contents = (SERVICE_HEADER + '[Unit]\nDescription=PoeDeck Wayland dashboard launcher\n'
+                    'PartOf=graphical-session.target\nAfter=graphical-session-pre.target\n'
                     '[Service]\nType=simple\n'
                     f'ExecStart=:{command}\nRestart=on-failure\nRestartSec=5\n'
-                    '[Install]\nWantedBy=default.target\n')
+                    '[Install]\nWantedBy=graphical-session.target\n')
         if not owned_unit or unit.read_text() != contents:
             atomic(unit, contents, 0o644)
             changed = True
@@ -200,6 +201,10 @@ def configure_session_autostart(root, *, quickshell=False, start=False, remove=F
             link.parent.mkdir(parents=True, exist_ok=True)
             link.symlink_to(Path('..') / unit.name)
             changed = True
+    old_link = unit.parent / 'default.target.wants' / unit.name
+    if (remove or owned_unit) and old_link.is_symlink() and old_link.resolve() == unit.resolve():
+        old_link.unlink()
+        changed = True
     try:
         if changed:
             run(['systemctl', '--user', 'daemon-reload'], capture_output=True, timeout=5)

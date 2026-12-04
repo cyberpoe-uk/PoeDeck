@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
+import pwd
 import re
 import stat
 import subprocess
@@ -33,11 +34,29 @@ def setting(parser, section, key, default=''):
     return parser.get(section, key, fallback=default).strip().strip('"')
 
 
-def theme_files():
+def system_config():
     system = config()
     system.read([*sorted(VENDOR_CONFIG.glob('*.conf')),
                  *sorted((SYSTEM_CONFIG / 'sddm.conf.d').glob('*.conf')),
                  SYSTEM_CONFIG / 'sddm.conf'], encoding='utf-8')
+    return system
+
+
+def profile_picture_path(uid):
+    system = system_config()
+    if not system.getboolean('Theme', 'EnableAvatars', fallback=True):
+        raise ValueError('Profile pictures are disabled in the SDDM configuration.')
+    directory = Path(setting(system, 'Theme', 'FacesDir', '/usr/share/sddm/faces'))
+    if not directory.is_absolute() or not directory.is_dir():
+        raise ValueError('The configured SDDM faces directory is unavailable.')
+    username = pwd.getpwuid(uid).pw_name
+    if not username or username in ('.', '..') or Path(username).name != username:
+        raise ValueError('The current user has an invalid account name.')
+    return directory / (username + '.face.icon')
+
+
+def theme_files():
+    system = system_config()
     name = setting(system, 'Theme', 'Current')
     if not name or name in ('.', '..') or Path(name).name != name:
         raise ValueError('No external SDDM theme is configured.')
@@ -145,13 +164,30 @@ def install_wallpaper(expected_preset, content):
         os.close(descriptor)
 
 
+def install_profile_picture(content, uid):
+    if len(content) > MAX_IMAGE_BYTES or not content.startswith(PNG_SIGNATURE):
+        raise ValueError('Choose a supported profile picture.')
+    path = profile_picture_path(uid)
+    destination = secure_directory(path.parent) / path.name
+    atomic_write(destination, content)
+    return destination
+
+
 def save_wallpaper(preset, content):
+    return save_sddm_image(str(preset), content, 'SDDM wallpaper')
+
+
+def save_profile_picture(content):
+    return save_sddm_image('--profile-picture', content, 'SDDM profile picture')
+
+
+def save_sddm_image(target, content, description):
     if not Path('/usr/bin/pkexec').is_file():
-        raise RuntimeError('Administrator authentication is unavailable. Install pkexec to save the SDDM wallpaper.')
+        raise RuntimeError(f'Administrator authentication is unavailable. Install pkexec to save the {description}.')
     source = Path(__file__).read_text(encoding='utf-8')
     try:
         result = subprocess.run(['/usr/bin/pkexec', '--disable-internal-agent',
-                                 '/usr/bin/python3', '-I', '-c', source, str(preset)],
+                                 '/usr/bin/python3', '-I', '-c', source, target],
                                 input=content, capture_output=True, timeout=120)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError('Administrator authentication timed out. Click Save to try again.') from exc
@@ -159,7 +195,7 @@ def save_wallpaper(preset, content):
         raise RuntimeError('Administrator authentication was cancelled or unavailable.')
     if result.returncode:
         detail = result.stderr.decode(errors='replace').strip()
-        raise RuntimeError(detail[-800:] or 'Could not save the SDDM wallpaper.')
+        raise RuntimeError(detail[-800:] or f'Could not save the {description}.')
     return Path(os.fsdecode(result.stdout).strip())
 
 
@@ -167,6 +203,13 @@ if __name__ == '__main__':
     try:
         if os.geteuid() != 0 or len(sys.argv) != 2:
             raise ValueError('Administrator authentication is required.')
-        print(install_wallpaper(sys.argv[1], sys.stdin.buffer.read(MAX_IMAGE_BYTES + 1)))
-    except (OSError, ValueError, configparser.Error) as exc:
+        content = sys.stdin.buffer.read(MAX_IMAGE_BYTES + 1)
+        if sys.argv[1] == '--profile-picture':
+            uid = int(os.environ['PKEXEC_UID'])
+            if uid <= 0:
+                raise ValueError('A desktop user is required to save the profile picture.')
+            print(install_profile_picture(content, uid))
+        else:
+            print(install_wallpaper(sys.argv[1], content))
+    except (OSError, ValueError, KeyError, configparser.Error) as exc:
         sys.exit(str(exc))
