@@ -421,7 +421,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertTrue(app.health_summary.get_style_context().has_class('health-summary'))
         self.assertEqual(app.healthbar.get_children(), [app.health_summary])
 
-    def test_poedeck_card_can_choose_palette_without_the_ml4w_menu_switch(self):
+    def test_header_can_choose_palette_without_the_ml4w_menu_switch(self):
         app, Gtk = self.app, self.native.Gtk
         manifest = {'package_backend': 'apt', 'installation': {
             'version': 'v1.0.3', 'source': 'GitHub release',
@@ -447,9 +447,38 @@ class EditLayoutGeometry(unittest.TestCase):
             self.assertIn('#ee0f2c → #f0f2f5', labels)
             actions = {widget.get_label(): widget for widget in children(body)
                        if isinstance(widget, Gtk.Button)}
-            for label, mode in [('Classic', 'classic'), ('Two-color', 'faithful'), ('Repair & reload', 'repair')]:
-                actions[label].clicked()
+            self.assertEqual(set(actions), {'Repair & reload'})
+            actions['Repair & reload'].clicked()
+            action.assert_called_with('repair')
+
+            app.refresh_palette_picker(palette)
+            header = app.header_controls.get_children()
+            position = header.index(app.palette_picker.get_parent())
+            self.assertIs(header[position - 1], app.layout_picker.get_parent())
+            self.assertIs(header[position + 1], app.boot_picker.get_parent())
+            self.assertEqual(app.palette_picker_caption.get_text(), 'Two colour')
+            for label, mode in [('Classic', 'classic'), ('Two colour', 'faithful')]:
+                control = next(item for item in app.palette_picker_choices.get_children()
+                               if item.get_label() == label)
+                control.clicked()
                 action.assert_called_with(mode)
+
+            app.profile['visible'] = []
+            app.build_cards()
+            app.engine.on_battery = True
+            app.check_palette()
+            palette['mode'] = 'Classic'
+            app.tick()
+            self.assertEqual(app.palette_picker_caption.get_text(), 'Two colour')
+
+            app.palette_checked_at -= 3600
+            app.engine.paused = True
+            app.tick()
+            self.assertEqual(app.palette_picker_caption.get_text(), 'Two colour')
+
+            app.engine.paused = False
+            app.tick()
+            self.assertEqual(app.palette_picker_caption.get_text(), 'Classic')
 
     def test_favorites_grid_uses_fixed_tiles_and_has_a_launcher(self):
         app, Gtk = self.app, self.native.Gtk

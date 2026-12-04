@@ -1264,17 +1264,12 @@ class Card(Gtk.EventBox):
         notice = getattr(self.app, 'palette_notice', '')
         if notice:
             self.text(notice, 'muted')
-        choices = box(False, 6)
-        busy = getattr(self.app, 'palette_busy', False)
-        for caption, mode in (('Classic', 'classic'), ('Two-color', 'faithful')):
-            control = button(caption, lambda action=mode: self.app.palette_action(action))
-            control.set_sensitive(not busy)
-            choices.pack_start(control, True, True, 0)
-        self.body.pack_start(choices, False, False, 0)
         repair = button('Repair & reload', lambda: self.app.palette_action('repair'),
                         'Restore the wallpaper palette controls and reload this dashboard')
-        repair.set_sensitive(not busy)
+        repair.set_sensitive(not getattr(self.app, 'palette_busy', False))
         self.body.pack_start(repair, False, False, 0)
+        self.text('Use after an ML4W update to restore palette support, reapply your saved palette, '
+                  'and reload PoeDeck.', 'muted')
 
     def render_favorites(self):
         self.favorite_targets = []
@@ -1542,6 +1537,11 @@ class Dashboard:
         self.header_controls.pack_start(self.theme_button, False, False, 0)
         self.deck_picker, self.deck_picker_caption, self.deck_picker_choices = self.header_picker('Decks')
         self.layout_picker, self.layout_picker_caption, self.layout_picker_choices = self.header_picker('Layouts')
+        self.palette_picker, self.palette_picker_caption, self.palette_picker_choices = self.header_picker('Palette')
+        self.palette_picker.get_parent().set_no_show_all(True)
+        self.palette_checked_at = None
+        self.palette_picker.get_popover().connect('show', lambda *_: self.check_palette())
+        self.refresh_palette_picker(self.read_installation()[1])
         self.boot_picker, self.boot_picker_caption, self.boot_picker_choices = self.header_picker('Boot')
         self.boot_picker.get_parent().set_no_show_all(True)
         self.boot_picker.get_popover().connect('show', lambda *_: self.refresh_boot_options())
@@ -1807,6 +1807,32 @@ class Dashboard:
                 control.get_style_context().add_class('picker-current')
             choices.pack_start(control, False, False, 0)
         picker.get_popover().get_child().show_all()
+
+    def check_palette(self):
+        installation = self.read_installation()
+        self.palette_checked_at = time.monotonic()
+        self.refresh_palette_picker(installation[1])
+        if 'poedeck' in self.cards and installation != getattr(self, 'installation_state', None):
+            self.cards['poedeck'].render()
+
+    def refresh_palette_picker(self, palette):
+        group = self.palette_picker.get_parent()
+        if not palette['available']:
+            if group.get_visible():
+                self.palette_picker.get_popover().popdown()
+                group.hide()
+            return
+
+        modes = {'Classic': 'classic', 'Two colour': 'faithful'}
+        active = 'Two colour' if palette['engine'] and palette['mode'] == 'Two-color' else 'Classic'
+        if self.palette_picker_caption.get_text() != active:
+            self.populate_picker(self.palette_picker, self.palette_picker_caption, self.palette_picker_choices,
+                                 modes, active, lambda choice: self.palette_action(modes[choice]))
+        self.palette_picker.set_sensitive(not getattr(self, 'palette_busy', False))
+        if not group.get_visible():
+            for child in group.get_children():
+                child.show_all()
+            group.show()
 
     def refresh_boot_options(self):
         if self.closing or self.boot_discovering:
@@ -4779,6 +4805,7 @@ class Dashboard:
             return
         self.palette_busy = True
         self.palette_notice = 'Applying wallpaper palette…'
+        self.palette_picker.set_sensitive(False)
         if 'poedeck' in self.cards:
             self.cards['poedeck'].render()
 
@@ -4797,6 +4824,7 @@ class Dashboard:
             if self.closing:
                 return False
             self.palette_busy = False
+            self.refresh_palette_picker(self.read_installation()[1])
             self.palette_notice = error or ('Palette integration checked.' if action == 'repair' else 'Palette applied.')
             self.message(self.palette_notice)
             if not error and action == 'repair':
@@ -6135,9 +6163,12 @@ class Dashboard:
                 card.update_freshness()
                 for widget in card.body.get_children():
                     if isinstance(widget,Graph): widget.queue_draw()
-            if (now.second % 3 == 0 and 'poedeck' in self.cards and
-                    self.read_installation() != getattr(self, 'installation_state', None)):
-                self.cards['poedeck'].render()
+            interval = 3600 if self.engine.on_battery else 3
+            if not self.engine.paused and (self.palette_checked_at is None or
+                                          time.monotonic() - self.palette_checked_at >= interval):
+                self.check_palette()
+        else:
+            self.palette_checked_at = None
         if self.visible or (self.rail_window is not None and self.rail_window.get_visible()):
             theme_stamps = []
             for path in (self.root / 'colors.scss', self.root.parent / 'ml4w/colors/colors.json'):

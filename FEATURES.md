@@ -114,12 +114,16 @@ A theme can set `$wallpaper_gradient_start` and `$wallpaper_gradient_end` in
 `colors.scss` to supply a specific pair.
 
 Add the **PoeDeck** card from **Edit → Add / hide cards** to see the installed
-version, source, package backend, and wallpaper palette. The **Classic** and
-**Two-color** buttons repair compatible ML4W wallpaper scripts before applying
-the selected mode. The choice is saved with PoeDeck and reapplied by
-`poedeck reload`. **Repair & reload** also restores the palette after an ML4W
-update. The controls live in PoeDeck. Compatible older package installs can
-recover their release details from the matching updater log.
+version, source, package backend, and wallpaper palette. On ML4W, the toolbar
+menu between **Layouts** and **Boot** shows **Classic** or **Two colour** and
+checks the mode every few seconds on mains power and hourly on battery while
+PoeDeck is visible. On battery, it also checks after the dashboard's refresh
+pause ends when you return. Opening the menu checks immediately. Selecting a mode
+repairs compatible ML4W wallpaper scripts before applying it. PoeDeck saves
+the choice and reapplies it with `poedeck reload`. The card's
+**Repair & reload** button restores the palette integration after an ML4W
+update. Compatible older package installs can recover their release details
+from the matching updater log.
 
 The **Edit** menu shows a description when you hover over each option. Under
 **Appearance**, choose one installed font for the dashboard. Under **Clock & date**,
