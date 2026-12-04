@@ -59,28 +59,45 @@ class Installation(unittest.TestCase):
         run.assert_any_call([sys.executable, self.root / 'scripts/dashboard-control.py',
                              '--root', self.root, 'quickshell'])
 
-    def test_session_service_is_installed_repaired_and_removed(self):
+    def test_session_autostart_replaces_legacy_service_and_repairs_on_reload(self):
         unit, link = poedeck.session_service_paths()
-        unit.parent.mkdir(parents=True)
-        (unit.parent / poedeck.SESSION_TARGET).touch()
+        link.parent.mkdir(parents=True)
+        unit.write_text(poedeck.SERVICE_HEADER + '[Service]\n')
+        link.symlink_to(Path('..') / unit.name)
         self.install()
-        original = unit.read_text()
-        self.assertIn('PartOf=hyprland-session.target', original)
-        self.assertIn(f'ExecStartPre=-/usr/bin/env python3 "{self.root}/scripts/dashboard-control.py" '
-                      f'--root "{self.root}" quickshell', original)
-        self.assertIn(f'ExecStart="{self.root}/scripts/start.sh"', original)
-        self.assertEqual(link.resolve(), unit)
-        link.unlink()
-        unit.write_text(poedeck.SERVICE_HEADER + 'incomplete\n')
+        entry = poedeck.session_autostart_path()
+        original = entry.read_text()
+        self.assertIn(f'Exec="{self.root}/scripts/start.sh" --session quickshell', original)
+        self.assertFalse(unit.exists())
+        self.assertFalse(link.is_symlink())
+        lua = (self.root / 'hyprland.lua').read_text()
+        self.assertIn('--session quickshell', lua)
+        self.assertNotIn('hyprland-session.target', lua)
+        entry.unlink()
         with patch.object(poedeck, 'native_control'), patch.object(poedeck.subprocess, 'Popen'), \
              patch.object(poedeck, 'restore_ml4w_palette'), patch.object(poedeck, 'run'), \
              patch.object(sys, 'argv', ['poedeck', '--root', str(self.root), 'reload']):
             self.assertEqual(poedeck.main(), 0)
-        self.assertEqual(unit.read_text(), original)
-        self.assertEqual(link.resolve(), unit)
-        poedeck.configure_session_service(self.root, remove=True)
-        self.assertFalse(unit.exists())
-        self.assertFalse(link.is_symlink())
+        self.assertEqual(entry.read_text(), original)
+        poedeck.configure_session_autostart(self.root, remove=True)
+        self.assertFalse(entry.exists())
+
+    def test_apt_autostart_without_hyprland_integration(self):
+        self.args.no_integrate = True
+        self.args.autostart = True
+        self.hypr.unlink()
+        with patch.object(poedeck, 'apt_platform', return_value=True):
+            self.install()
+        entry = poedeck.session_autostart_path().read_text()
+        self.assertIn(f'Exec="{self.root}/scripts/start.sh" --session\n', entry)
+        self.assertNotIn('quickshell', entry)
+        manifest = json.loads((self.root / 'install.json').read_text())
+        self.assertTrue(manifest['session_autostart'])
+        self.assertNotIn('hyprland_config', manifest)
+        self.args.autostart = False
+        with patch.object(poedeck, 'apt_platform', return_value=True):
+            self.install()
+        self.assertEqual(poedeck.session_autostart_path().read_text(), entry)
 
     def test_ml4w_palette_restores_a_replaced_file_and_preserves_preferences(self):
         config = self.root.parent

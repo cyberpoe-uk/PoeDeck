@@ -5,10 +5,6 @@ local function dashboard_disabled()
 end
 -- PoeDeck startup and reserved home workspace (Hyprland Lua).
 hl.on("hyprland.start", function()
-    if not os.getenv("HYPRLAND_NO_SD_TARGET") then
-        local service = io.open(@@SESSION_SERVICE@@, "r")
-        if service then service:close() return end
-    end
     hl.exec_cmd(@@START@@)
 end)
 

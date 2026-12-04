@@ -106,10 +106,15 @@ install and reload. If needed, it installs Kora under your user icon directory.
 The dashboard uses it for app icons and falls back to your desktop theme when an
 icon is missing.
 
-Automatic startup integration requires Hyprland 0.55+ and a user-owned Lua
-configuration at `~/.config/hypr/hyprland.lua`. Use `--hyprland-config PATH` to
-select another Lua configuration. ML4W is optional. PoeDeck can integrate with
-supported QuickShell or Waybar setups already on the system.
+PoeDeck uses XDG Autostart on UWSM and other desktop sessions that support it.
+On bare Hyprland, PoeDeck also provides a Lua startup hook. Hyprland workspace
+integration requires Hyprland 0.55+ and a user-owned Lua configuration at
+`~/.config/hypr/hyprland.lua`. Use `--hyprland-config PATH` to select another Lua
+configuration. ML4W is optional.
+
+On Arch or APT-based distributions, use `--no-integrate --autostart` to enable
+login startup without Hyprland or ML4W integration. The dashboard needs a
+compatible Wayland compositor with layer-shell support to run as a desktop layer.
 
 For manual startup on a compatible Wayland compositor with layer-shell support:
 
