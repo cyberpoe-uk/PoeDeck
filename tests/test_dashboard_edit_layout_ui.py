@@ -106,18 +106,21 @@ class EditLayoutGeometry(unittest.TestCase):
 
     def test_left_rail_begins_below_header_and_right_rail_reaches_top(self):
         app = self.app
-        for side in ('left', 'right', 'left'):
+        for side in ('left', 'right', 'bottom', 'left'):
             app.deck_preferences['appearance']['app_rail_position'] = side
             app.position_app_rail()
             self.pump()
             rail_x, rail_y = app.dashboard_rail.rail.translate_coordinates(app.window, 0, 0)
             header_x, header_y = app.header.translate_coordinates(app.window, 0, 0)
             health_x, health_y = app.health_summary.translate_coordinates(app.window, 0, 0)
+            cards_x, _ = app.board_view.translate_coordinates(app.window, 0, 0)
+            self.assertEqual(health_x + app.health_summary.get_allocated_width(),
+                             cards_x + app.board_view.get_allocated_width())
             if side == 'left':
                 self.assertEqual(rail_y, health_y)
                 self.assertGreaterEqual(rail_y, header_y + app.header.get_allocated_height())
                 self.assertGreaterEqual(health_x, rail_x + app.dashboard_rail.rail.get_allocated_width())
-            else:
+            elif side == 'right':
                 self.assertEqual(rail_y, 0)
                 self.assertLessEqual(header_x + app.header.get_allocated_width(), rail_x)
                 self.assertLessEqual(health_x + app.health_summary.get_allocated_width(), rail_x)
@@ -945,7 +948,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertIn('PoeDeck', home.get_tooltip_text())
         icon = next(child for child in home.get_child().get_children() if isinstance(child, Gtk.Image))
         size = icon.get_pixbuf().get_width()
-        self.assertLessEqual(size, 32)
+        self.assertLessEqual(size, 22)
         light = self.native.application_icon(str(self.root / 'workspace-logo-light.png'), size)
         self.assertEqual(icon.get_pixbuf().get_pixels(), light.get_pixbuf().get_pixels())
         workspaces['active'] = '1'
@@ -1080,11 +1083,16 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertEqual(app.layout_picker.get_accessible().get_name(), 'Layouts')
         app.message('Layout saved')
         self.pump()
-        _, buttons_y = app.header_controls.translate_coordinates(app.window, 0, 0)
-        _, status_y = app.status.translate_coordinates(app.window, 0, 0)
+        theme_x, _ = app.theme_button.translate_coordinates(app.window, 0, 0)
+        _, edit_y = app.edit_button.translate_coordinates(app.window, 0, 0)
+        status_x, status_y = app.status.translate_coordinates(app.window, 0, 0)
         _, health_y = app.healthbar.translate_coordinates(app.window, 0, 0)
-        self.assertLessEqual(buttons_y + app.header_controls.get_allocated_height(), status_y)
-        self.assertLessEqual(status_y + app.status.get_allocated_height(), health_y)
+        self.assertEqual(status_x, theme_x)
+        edit_bottom = edit_y + app.edit_button.get_allocated_height()
+        self.assertLess(edit_bottom, status_y)
+        self.assertLess(status_y + app.status.get_allocated_height(), health_y)
+        self.assertAlmostEqual(status_y + app.status.get_allocated_height() / 2,
+                               (edit_bottom + health_y) / 2, delta=4)
         self.assertEqual(app.health_summary.get_allocated_width(), app.healthbar.get_allocated_width())
 
     def test_status_messages_do_not_change_the_canvas(self):

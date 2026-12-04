@@ -11,6 +11,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -87,10 +88,22 @@ def restore_ml4w_palette(root, *, activate=True):
     command = [sys.executable, script, '--root', root, '--config', config]
     if activate and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') and os.environ.get('WAYLAND_DISPLAY'):
         command.append('--activate')
+    log_path = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'poedeck/palette.log'
     try:
-        result = subprocess.run(command, check=False)
-        if result.returncode:
-            print('WARNING: PoeDeck is available. The ML4W palette needs attention.', file=sys.stderr)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        # A blocked network mount can hold both the helper and its output descriptors open.
+        with log_path.open('w') as log:
+            process = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
+                                       stdout=log, stderr=subprocess.STDOUT)
+        try:
+            if process.wait(timeout=15):
+                print(f'WARNING: ML4W palette refresh failed. Details: {log_path}', file=sys.stderr)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            print(f'WARNING: Skipped ML4W palette refresh after 15 seconds. Details: {log_path}', file=sys.stderr)
     except OSError as exc:
         print(f'WARNING: Could not check the ML4W palette integration: {exc}', file=sys.stderr)
 

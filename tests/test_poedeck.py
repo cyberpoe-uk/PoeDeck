@@ -99,6 +99,22 @@ class Installation(unittest.TestCase):
             self.install()
         self.assertEqual(poedeck.session_autostart_path().read_text(), entry)
 
+    def test_blocked_ml4w_palette_refresh_does_not_hold_up_installer(self):
+        helper = self.root / 'scripts/ml4w-palette.py'
+        helper.parent.mkdir(parents=True)
+        helper.touch()
+        with patch.object(poedeck.subprocess, 'Popen') as launch, \
+             patch.object(poedeck.os, 'killpg') as stop, patch('sys.stderr') as errors:
+            process = launch.return_value
+            process.pid = 123
+            process.wait.side_effect = subprocess.TimeoutExpired('ml4w-palette.py', 15)
+            poedeck.restore_ml4w_palette(self.root)
+        process.wait.assert_called_once_with(timeout=15)
+        stop.assert_called_once_with(process.pid, poedeck.signal.SIGKILL)
+        self.assertTrue(launch.call_args.kwargs['start_new_session'])
+        self.assertTrue(launch.call_args.kwargs['stdout'].closed)
+        self.assertIn('Skipped ML4W palette refresh after 15 seconds', str(errors.write.call_args_list))
+
     def test_ml4w_palette_restores_a_replaced_file_and_preserves_preferences(self):
         config = self.root.parent
         sidebar = config / 'quickshell/SidebarApp/SidebarWindow.qml'

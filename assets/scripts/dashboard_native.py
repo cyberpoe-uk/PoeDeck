@@ -174,7 +174,7 @@ def snapshot_scheduler_message(data):
     if scheduler == 'active' and data.get('scheduler_enabled') is False:
         return f'{unit} is running but disabled at startup.', True
     if scheduler == 'active':
-        return f'Scheduler running ({unit}).', False
+        return f'Running ({unit})', False
     if scheduler == 'inactive':
         return f'{unit} is stopped.', True
     if scheduler == 'missing':
@@ -1059,13 +1059,15 @@ class Card(Gtk.EventBox):
         if data.get('list_loaded'):
             row(self.body, 'Snapshots', len(items) if items else 'None found')
             checked=datetime.datetime.fromtimestamp(data['checked']).strftime('%d %b %H:%M')
-            self.text('List checked '+checked+(' · refresh needed' if data.get('stale') else ''),'freshness')
+            row(self.body, 'List checked', checked + (' · refresh needed' if data.get('stale') else ''), wrap=True)
         else: self.text('Use Refresh to load the snapshot list.','muted')
         enabled=[level.title() for level,item in data.get('schedule',{}).items() if item['enabled']]
-        self.text('Scheduled: '+(', '.join(enabled) if enabled else 'Off'),'muted')
+        row(self.body, 'Scheduled', ', '.join(enabled) if enabled else 'Off', wrap=True)
         if enabled:
             message, warning = snapshot_scheduler_message(data)
-            self.text(message, 'warning' if warning else 'muted')
+            status = row(self.body, 'Scheduler', message, wrap=True)
+            if warning:
+                status.get_style_context().add_class('warning')
         if data.get('error'): self.text(data['error'],'warning')
         busy=getattr(self.app,'snapshot_busy',False)
         message='Snapshot operation in progress…' if busy else getattr(self.app,'snapshot_notice','')
@@ -1079,11 +1081,13 @@ class Card(Gtk.EventBox):
                 entries.append((created, details or '—', tooltip))
             view = Gtk.TreeView(model=entries)
             view.get_style_context().add_class('snapshot-list')
+            view.set_margin_top(8)
             view.set_tooltip_column(2)
             view.get_selection().set_mode(Gtk.SelectionMode.NONE)
             for title, index in (('Created', 0), ('Type / description', 1)):
-                cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END)
+                cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=index)
                 column = Gtk.TreeViewColumn(title, cell, text=index)
+                column.set_alignment(index)
                 column.set_sizing(Gtk.TreeViewColumnSizing.FIXED)
                 column.set_expand(True)
                 column.set_min_width(145 if index == 0 else 70)
@@ -1431,8 +1435,8 @@ class Dashboard:
         self.header.set_margin_start(24)
         self.header.set_margin_end(24)
         self.header.get_style_context().add_class('dashboard-header')
-        right_header = box(True, 3)
-        right_header.set_valign(Gtk.Align.CENTER)
+        right_header = box(True, 5)
+        right_header.set_valign(Gtk.Align.END)
         self.header.pack_end(right_header, False, False, 0)
         self.header_controls = box(False, 8)
         self.header_controls.set_valign(Gtk.Align.CENTER)
@@ -1461,8 +1465,8 @@ class Dashboard:
         self.edit_button.set_valign(Gtk.Align.END)
         self.header_controls.pack_start(self.edit_button,False,False,0)
         self.status = label('', 'header-status')
-        self.status.set_xalign(1)
-        self.status.set_max_width_chars(55)
+        self.status.set_valign(Gtk.Align.CENTER)
+        self.status.set_max_width_chars(1)
         self.status.connect('notify::label', lambda widget, _: widget.set_tooltip_text(widget.get_text() or None))
         right_header.pack_start(self.status, False, False, 0)
         self.clock = box(True, 3)
@@ -1514,7 +1518,6 @@ class Dashboard:
         self.control_stack.add_named(self.healthbar,'health')
         self.control_row = control_row = box(False, 10)
         control_row.set_margin_start(24)
-        control_row.set_margin_end(24)
         control_row.pack_start(self.control_stack, True, True, 0)
         self.dashboard_content.pack_start(control_row, False, False, 0)
         self.toolbar=box(False,6)
@@ -1864,12 +1867,12 @@ class Dashboard:
             border-color: transparent;
             box-shadow: none;
             border-radius: 0;
-            color: {colors['muted']};
             font-weight: bold;
             min-height: 0;
             padding: 3px 4px;
             text-shadow: none;
         }}
+        treeview.snapshot-list header button label {{ color: {'#9e460c' if light else '#ffad66'}; }}
         .heading {{ color: {colors['accent']}; font-weight: bold; }}
         .card-title {{
             color: {mix('accent', 'foreground', .22)};
@@ -1879,8 +1882,13 @@ class Dashboard:
         }}
         .panel-title {{ font-size: {round((appearance['font_size']+5)*zoom)}px; }}
         .dashboard-header * {{ font-size: {appearance['font_size']}px; }}
-        .dashboard-header .header-picker-title, .dashboard-header .header-status {{
+        .dashboard-header .header-picker-title {{
             color: {colors['muted']}; font-size: {max(9, appearance['font_size'] - 3)}px;
+        }}
+        .dashboard-header .header-status {{
+            color: {readable_color(colors['foreground'], colors['background'])};
+            font-size: {max(14, appearance['font_size'] + 1)}px;
+            font-weight: 600;
         }}
         .dashboard-header .clock-time, .dashboard-header .clock-date {{
             font-family: {clock_font}, monospace; font-weight: {clock_weight};
@@ -2163,7 +2171,6 @@ class Dashboard:
         self.header.set_margin_start(24 if left_rail else left_margin)
         self.header.set_margin_end(24 if left_rail else 0 if side_rail else right_margin)
         self.control_row.set_margin_start(0 if left_rail else left_margin)
-        self.control_row.set_margin_end(0 if side_rail and not left_rail else right_margin)
         if parent is self.main:
             self.main.reorder_child(view.rail, 0 if position == 'left' else -1)
         embedded_bottom = bottom and appearance['show_recent_apps']
@@ -4283,7 +4290,7 @@ class Dashboard:
             parent.pack_start(line,False,False,0);controls[level]=(enabled,keep)
         if any(item['enabled'] for item in data['schedule'].values()):
             message, warning = snapshot_scheduler_message(data)
-            parent.pack_start(label(message, 'warning' if warning else 'muted', True), False, False, 0)
+            parent.pack_start(label('Scheduler: ' + message, 'warning' if warning else 'muted', True), False, False, 0)
             if warning and data.get('scheduler') in ('active', 'inactive'):
                 parent.pack_start(button('Enable and start scheduler', lambda: self.snapshot_action('repair-scheduler'),
                                          'Start the cron service and enable it at startup'), False, False, 0)
@@ -4949,7 +4956,7 @@ class Dashboard:
             items = [item for item in items if item['apps'] or item['key'] == current]
         side_width = view.rail.get_size_request().width
         strip_margins = view.workspace_strip.get_margin_start() + view.workspace_strip.get_margin_end()
-        logo_size = 32 if bottom else min(32, max(13, side_width - strip_margins - 24))
+        logo_size = round(.7 * (32 if bottom else min(32, max(13, side_width - strip_margins - 24))))
         signature = (items, current, bottom, side_width)
         if signature == view.workspace_strip_signature:
             return

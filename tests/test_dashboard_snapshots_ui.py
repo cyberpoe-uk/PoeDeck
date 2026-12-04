@@ -53,6 +53,13 @@ class SnapshotControls(unittest.TestCase):
         card=self.app.cards['snapshots']
         texts=[item.get_text() for item in self.descendants(card) if isinstance(item,self.native.Gtk.Label)]
         self.assertIn('Timeshift · Btrfs',texts);self.assertIn('90 GiB free',texts)
+        for caption, value in (('List checked', None), ('Scheduled', 'Daily'), ('Scheduler', 'Running (Cron)')):
+            key = next(item for item in self.descendants(card.body)
+                       if isinstance(item, self.native.Gtk.Label) and item.get_text() == caption)
+            result = key.get_parent().get_children()[1]
+            self.assertEqual(result.get_xalign(), 1)
+            if value:
+                self.assertEqual(result.get_text(), value)
         self.button('Manage snapshots',card).clicked()
         self.assertIsNotNone(self.button('Delete snapshot'))
         self.assertIsNone(self.app.transaction)
@@ -65,6 +72,11 @@ class SnapshotControls(unittest.TestCase):
         self.pump()
         card = self.app.cards['snapshots']
         view = next(item for item in self.descendants(card) if isinstance(item, self.native.Gtk.TreeView))
+        self.assertGreaterEqual(view.get_margin_top(), 8)
+        created, details = view.get_columns()
+        self.assertEqual(created.get_alignment(), 0)
+        self.assertEqual(details.get_alignment(), 1)
+        self.assertEqual(details.get_cells()[0].get_property('xalign'), 1)
         self.assertEqual([(item[0], item[1]) for item in view.get_model()], [
             ('17 Nov 2026 · 09:05:00', 'Daily · After update'),
             ('16 Nov 2026 · 11:00:00', 'Manual · Before update'),
