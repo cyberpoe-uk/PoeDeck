@@ -2192,9 +2192,18 @@ class Dashboard:
             box-shadow: inset 0 -1px 0 {rgba('foreground', .18)};
         }}
         .rail.rail-compact button.rail-tile {{ min-height: 0; padding-top: 0; padding-bottom: 0; }}
-        button.rail-tile:focus, button.rail-tile.favorite-drop {{ box-shadow: inset 0 0 0 2px {colors['accent']}; }}
-        button.rail-tile:hover {{ background: {rail_gradient(.63, .28)}; }}
-        button.rail-tile:active {{ background: {rail_gradient(.70, .34)}; }}
+        button.rail-tile.favorite-drop {{ box-shadow: inset 0 0 0 2px {colors['accent']}; }}
+        button.rail-tile:not(.rail-highlight):hover {{ background: {rail_gradient(.63, .28)}; }}
+        button.rail-tile:not(.rail-highlight):active {{ background: {rail_gradient(.70, .34)}; }}
+        button.rail-tile.rail-icon-hovered {{
+            background-image: linear-gradient({rgba('accent', .45)}, {rgba('accent', .30)});
+        }}
+        button.rail-tile.rail-icon-activated {{
+            background-image: linear-gradient({rgba('accent', .9)}, {rgba('accent', .65)});
+        }}
+        button.rail-tile.rail-icon-hovered image, button.rail-tile.rail-icon-activated image {{
+            -gtk-icon-shadow: 0 0 5px #fff;
+        }}
         .rail-running {{
             color: {colors['foreground']}; font-size: 12px;
             text-shadow: {indicator_shadow};
@@ -4230,7 +4239,8 @@ class Dashboard:
         position.connect('changed', update_dimensions)
         update_dimensions(position)
         spin('App text size', 'recent_text_size', (9, 24))
-        choice('App animation', 'app_rail_effect', (('none', 'Off'), ('bounce', 'Bounce'), ('wiggle', 'Wiggle')))
+        choice('App animation', 'app_rail_effect',
+               (('highlight', 'Highlight'), ('bounce', 'Bounce'), ('wiggle', 'Wiggle'), ('none', 'Off')))
 
         section('Rail appearance')
         opacity = Gtk.SpinButton.new_with_range(0, 1, .05)
@@ -5597,7 +5607,7 @@ class Dashboard:
             waiting = getattr(self, 'waiting_for_favorite_catalog', None)
             if waiting is not None and waiting == self.drawer_generation and self.drawer.get_visible():
                 self.open_settings('Favorite Apps')
-            self.refresh_rail_favourites_picker()
+            self.refresh_rail_favourites_picker(catalog_changed=True)
         self.app_lists = payload
         self.render_app_rail()
         return False
@@ -5642,6 +5652,9 @@ class Dashboard:
     def app_rail_context_menu(self, view, gesture, _presses, x, y):
         event = gesture.get_last_event(gesture.get_last_updated_sequence())
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self.show_rail_context_menu(view.rail, event, self.app_rail_actions(self.rail_target_at(view, x, y)))
+
+    def show_rail_context_menu(self, widget, event, actions):
         menu = Gtk.Menu()
         menu.get_style_context().add_class('rail-context')
         def run_action(callback):
@@ -5649,17 +5662,32 @@ class Dashboard:
                 callback()
             return False
 
-        for title, action in self.app_rail_actions(self.rail_target_at(view, x, y)):
+        for title, action in actions:
             item = Gtk.MenuItem(label=title)
-            item.connect('activate', lambda _item, callback=action: GLib.idle_add(run_action, callback))
+            item.set_sensitive(action is not None)
+            if action is not None:
+                item.connect('activate', lambda _item, callback=action: GLib.idle_add(run_action, callback))
             menu.append(item)
-        menu.attach_to_widget(view.rail, None)
+        menu.attach_to_widget(widget, None)
         menu.connect('selection-done', lambda popup: popup.destroy())
         menu.show_all()
         menu.popup_at_pointer(event)
 
-    def animated_app_icon(self, tile, icon, size, effect, *, travel=8):
+    def app_picker_context_menu(self, widget, event, identifier):
+        if event.button != 3:
+            return False
+        if identifier in self.deck_preferences['rail_pins']:
+            actions = [('Already on rail', None)]
+        else:
+            actions = [('Add to rail', lambda: self.change_rail_favourites('pin-add', identifier))]
+        self.show_rail_context_menu(widget, event, actions)
+        return True
+
+    def animated_app_icon(self, tile, icon, size, effect, *, travel=8, on_activation=False):
         if effect == 'none':
+            return icon
+        if effect == 'highlight':
+            self.highlight_rail_icon(tile)
             return icon
         frame = Gtk.Fixed()
         frame.set_size_request(size + 8, size + travel + 1)
@@ -5673,10 +5701,11 @@ class Dashboard:
                 GLib.source_remove(timer)
                 timer = 0
 
-        def play(widget, event):
+        def play(widget, event=None):
             nonlocal timer
             if (getattr(event, 'detail', None) == Gdk.NotifyType.INFERIOR or
                     getattr(event, 'button', 1) != 1 or
+                    getattr(widget, 'app_dragged', False) or
                     not widget.get_settings().get_property('gtk-enable-animations')):
                 return False
             stop()
@@ -5699,11 +5728,51 @@ class Dashboard:
             timer = GLib.timeout_add(16, advance)
             return False
 
-        tile.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.BUTTON_PRESS_MASK)
+        tile.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK)
         tile.connect('enter-notify-event', play)
-        tile.connect('button-press-event', play)
+        if on_activation:
+            tile.connect('clicked', play)
+        else:
+            tile.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+            tile.connect('button-press-event', play)
         tile.connect('destroy', stop)
         return frame
+
+    @staticmethod
+    def highlight_rail_icon(tile):
+        style = tile.get_style_context()
+        style.add_class('rail-highlight')
+        timer = 0
+
+        def clear_highlight():
+            nonlocal timer
+            timer = 0
+            style.remove_class('rail-icon-hovered')
+            style.remove_class('rail-icon-activated')
+            return GLib.SOURCE_REMOVE
+
+        def cancel(*_):
+            if timer:
+                GLib.source_remove(timer)
+                clear_highlight()
+
+        def flash(effect_class, duration):
+            nonlocal timer
+            if getattr(tile, 'app_dragged', False):
+                return
+            cancel()
+            style.add_class(effect_class)
+            timer = GLib.timeout_add(duration, clear_highlight)
+
+        def hover(_widget, event):
+            if event.detail != Gdk.NotifyType.INFERIOR and not style.has_class('rail-icon-activated'):
+                flash('rail-icon-hovered', 250)
+            return False
+
+        tile.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK)
+        tile.connect('enter-notify-event', hover)
+        tile.connect('clicked', lambda _widget: flash('rail-icon-activated', 350))
+        tile.connect('destroy', cancel)
 
     def arrange_rail_contents(self, view):
         appearance = self.deck_preferences['appearance']
@@ -5808,11 +5877,11 @@ class Dashboard:
     @staticmethod
     def side_rail_icon_overhead(appearance):
         # Rail and tile borders, 3 px outer insets, 4 px tile padding and animation travel.
-        return 18 + (8 if appearance['app_rail_effect'] != 'none' else 0)
+        return 18 + (8 if appearance['app_rail_effect'] in ('bounce', 'wiggle') else 0)
 
     def compact_rail_overhead(self, view, appearance):
         # Two borders and the 4 px inset at the bottom of the rail.
-        overhead = 8 + (4 if appearance['app_rail_effect'] != 'none' else 0)
+        overhead = 8 + (4 if appearance['app_rail_effect'] in ('bounce', 'wiggle') else 0)
         if appearance['app_rail_show_names']:
             text = view.rail_body.create_pango_layout('Ag')
             font = text.get_context().get_font_description().copy()
@@ -5860,27 +5929,20 @@ class Dashboard:
         view.rail_signature = signature
         clear(view.rail_body)
         view.rail_targets = {}
-        if not items:
-            if favourites:
-                empty = box(True, 4)
-                add = button('Add apps', self.open_add_rail_favourites)
-                if not bottom:
-                    add.get_child().set_line_wrap(True)
-                    add.get_child().set_width_chars(1)
-                empty.pack_start(add, False, False, 0)
-                empty.pack_start(label('Right-click to add apps', 'muted', True), False, False, 0)
-                view.rail_body.pack_start(empty, False, False, 0)
-            else:
-                view.rail_body.pack_start(label('Open an app to start', 'muted', True), False, False, 0)
+        if favourites:
+            items = [{'id': None, 'name': 'Search apps', 'icon': 'system-search-symbolic'}, *items]
+        elif not items:
+            view.rail_body.pack_start(label('Open an app to start', 'muted', True), False, False, 0)
         for app in items:
             identifier = app['id']
             action = Gtk.Button()
+            action.set_focus_on_click(False)
             action.get_style_context().add_class('rail-tile')
             if bottom:
                 action.set_size_request(max(68, icon_size + 26), -1)
             content = box(True, 2 if compact else 4)
             icon = application_icon(app.get('icon'), icon_size)
-            icon = self.animated_app_icon(action, icon, icon_size, effect, travel=travel)
+            icon = self.animated_app_icon(action, icon, icon_size, effect, travel=travel, on_activation=True)
             if identifier in running:
                 icon_frame = Gtk.Overlay()
                 icon_frame.set_halign(Gtk.Align.CENTER)
@@ -5905,14 +5967,17 @@ class Dashboard:
             action.add(content)
             action.get_accessible().set_name(app.get('name', 'App'))
             tip = app.get('name', '') + (' · Open' if identifier in running else '')
-            if favourites:
+            if identifier is None:
+                action.connect('clicked', lambda _widget: self.open_add_rail_favourites(browse=True))
+            elif favourites:
                 tip += ' · Drag to swap · Right-click to remove'
             else:
                 tip += ' · Right-click to add to Favourites'
-            view.rail_targets[identifier] = action
             action.set_tooltip_text(tip)
-            action.connect('clicked', lambda widget, app_id=identifier:
-                           self.run('desktop.py', 'launch', app_id) if not getattr(widget, 'app_dragged', False) else None)
+            if identifier is not None:
+                view.rail_targets[identifier] = action
+                action.connect('clicked', lambda widget, app_id=identifier:
+                               self.run('desktop.py', 'launch', app_id) if not getattr(widget, 'app_dragged', False) else None)
             view.rail_body.pack_start(action, False, False, 0)
         view.rail_body.show_all()
         if bottom:
@@ -5993,14 +6058,19 @@ class Dashboard:
             return False
         return self.change_rail_favourites('pin-swap', source, target)
 
-    def refresh_rail_favourites_picker(self):
+    def refresh_rail_favourites_picker(self, *, catalog_changed=False):
         window = self.rail_favourites_window
         if window is not None and window.get_visible():
-            self.open_add_rail_favourites(self.standalone_favourites_search.get_text())
-        elif self.visible and self.drawer.get_visible() and self.drawer_route and self.drawer_route[0] == 'Add favourites':
-            self.open_add_rail_favourites(self.rail_favourites_search.get_text())
+            search = self.standalone_favourites_search
+        elif (self.visible and self.drawer.get_visible() and self.drawer_route
+              and self.drawer_route[0] in ('Add favourites', 'Search apps')):
+            search = self.rail_favourites_search
+        else:
+            return
+        if catalog_changed or not search.browse_apps:
+            self.open_add_rail_favourites(search.get_text(), browse=search.browse_apps)
 
-    def standalone_favourites_page(self, search):
+    def standalone_favourites_page(self, search, title):
         window = self.rail_favourites_window
         if window is None:
             window = self.create_rail_surface('poedeck-rail-favourites', GtkLayerShell.Layer.TOP)
@@ -6019,8 +6089,17 @@ class Dashboard:
         panel.set_border_width(24)
         panel.get_style_context().add_class('drawer')
         heading = box(False, 8)
-        heading.pack_start(label('Add favourites', 'card-title'), True, True, 0)
-        heading.pack_end(button('×', window.hide, 'Close'), False, False, 0)
+        caption = label(title, 'card-title')
+        caption.get_style_context().add_class('panel-title')
+        caption.set_xalign(.5)
+        heading.set_center_widget(caption)
+        close = button('×', window.hide, 'Close')
+        spacer = box(False, 0)
+        balance = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        balance.add_widget(spacer)
+        balance.add_widget(close)
+        heading.pack_start(spacer, False, False, 0)
+        heading.pack_end(close, False, False, 0)
         panel.pack_start(heading, False, False, 0)
         panel.pack_start(search, False, False, 0)
         content = box(True)
@@ -6029,25 +6108,33 @@ class Dashboard:
         self.standalone_favourites_search = search
         return content
 
-    def open_add_rail_favourites(self, query=''):
+    def open_add_rail_favourites(self, query='', *, browse=False):
+        title = 'Search apps' if browse else 'Add favourites'
         search = Gtk.SearchEntry(placeholder_text='Find an installed app')
         search.set_text(query)
+        search.browse_apps = browse
         standalone = not self.visible and self.rail_window is not None
         if standalone:
-            parent = self.standalone_favourites_page(search)
+            parent = self.standalone_favourites_page(search, title)
         else:
-            parent = self.drawer_page('Add favourites', editable=False, search=search,
-                                      reopen=lambda: self.open_add_rail_favourites(search.get_text()))
+            parent = self.drawer_page(title, editable=False, search=search,
+                                      fixed_size=(710, 580) if browse else None, footer=not browse,
+                                      reopen=lambda: self.open_add_rail_favourites(search.get_text(), browse=browse))
             self.rail_favourites_search = search
         entries = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         catalog = getattr(self, 'app_catalog', {})
         saved = set(self.deck_preferences['rail_pins'])
         for app in sorted(catalog.values(), key=lambda entry: entry['name'].casefold()):
-            if app['id'] in saved:
+            if not browse and app['id'] in saved:
                 continue
             entry = Gtk.ListBoxRow()
             entry.search_text = (app['name'] + ' ' + app['id']).casefold()
-            control = button(app['name'], lambda identifier=app['id']: self.change_rail_favourites('pin-add', identifier))
+            identifier = app['id']
+            if browse:
+                control = button(app['name'], lambda app_id=identifier: self.run('desktop.py', 'launch', app_id))
+                control.connect('button-press-event', self.app_picker_context_menu, identifier)
+            else:
+                control = button(app['name'], lambda app_id=identifier: self.change_rail_favourites('pin-add', app_id))
             control.get_accessible().set_name(app['name'])
             caption = control.get_child()
             control.remove(caption)

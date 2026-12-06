@@ -126,7 +126,7 @@ DEFAULT_APPEARANCE = {'theme_mode': 'dark', 'text_colour': 'auto', 'card_radius'
                       'recent_text_size': 14, 'recent_icon_size': 40, 'show_recent_apps': True, 'app_rail_mode': 'recent',
                       'app_rail_position': 'left', 'app_rail_width': 116, 'app_rail_position_sizes': {},
                       'app_rail_bottom_width': 100, 'app_rail_bottom_height': 104, 'app_rail_alignment': 'start',
-                      'app_rail_show_names': True, 'app_rail_show_workspaces': True, 'app_rail_show_empty_workspaces': False, 'app_rail_standalone': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'none',
+                      'app_rail_show_names': True, 'app_rail_show_workspaces': True, 'app_rail_show_empty_workspaces': False, 'app_rail_standalone': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'highlight',
                       'app_rail_heading_radius': 11, 'app_tile_radius': 6, 'favorite_icon_effect': 'none', 'app_rail_opacity': None,
                       'font_family': DEFAULT_FONT, 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
 
@@ -435,9 +435,10 @@ def validate_profiles(data, legacy_rail_pins=()):
             radius = appearance.setdefault(key, DEFAULT_APPEARANCE[key])
             if type(radius) is not int or not 0 <= radius <= CARD_RADIUS_LIMIT:
                 raise ValueError(f'App rail rounding must be from 0 to {CARD_RADIUS_LIMIT} pixels')
-        for key in ('app_rail_effect', 'favorite_icon_effect'):
-            if appearance.setdefault(key, 'none') not in ('none', 'bounce', 'wiggle'):
-                raise ValueError('Unknown app icon animation')
+        if (appearance.setdefault('app_rail_effect', DEFAULT_APPEARANCE['app_rail_effect'])
+                not in ('highlight', 'none', 'bounce', 'wiggle')
+                or appearance.setdefault('favorite_icon_effect', 'none') not in ('none', 'bounce', 'wiggle')):
+            raise ValueError('Unknown app icon animation')
         if not number(appearance.setdefault('app_tile_opacity', 1.0), 0, 1):
             raise ValueError('App tile opacity must be between 0 and 1')
         rail_opacity = appearance.setdefault('app_rail_opacity', None)

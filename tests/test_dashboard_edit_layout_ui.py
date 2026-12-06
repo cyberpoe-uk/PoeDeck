@@ -627,9 +627,39 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertEqual(indicator.get_halign(), Gtk.Align.END)
         self.assertEqual(indicator.get_valign(), Gtk.Align.END)
         self.assertEqual(title.get_text(), 'Recent fixture')
+        recent_tile, pinned_tile = app.dashboard_rail.rail_body.get_children()
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_effect'], 'highlight')
+        self.assertFalse(recent_tile.get_focus_on_click())
+        self.assertTrue(recent_tile.get_can_focus())
+        style = recent_tile.get_style_context()
+        self.assertTrue(style.has_class('rail-highlight'))
+
+        def tile_background(state):
+            surface = self.native.cairo.ImageSurface(self.native.cairo.FORMAT_ARGB32, 24, 24)
+            style.save()
+            style.set_state(state)
+            Gtk.render_background(style, self.native.cairo.Context(surface), 0, 0, 24, 24)
+            style.restore()
+            return bytes(surface.get_data())
+
+        normal = tile_background(Gtk.StateFlags.PRELIGHT)
+        enter = self.native.Gdk.Event.new(self.native.Gdk.EventType.ENTER_NOTIFY)
+        enter.detail = self.native.Gdk.NotifyType.NONLINEAR
+        recent_tile.emit('enter-notify-event', enter)
+        self.assertTrue(style.has_class('rail-icon-hovered'))
+        hovered = tile_background(Gtk.StateFlags.PRELIGHT)
+        self.assertNotEqual(normal, hovered)
+        self.pump(.3)
+        self.assertFalse(style.has_class('rail-icon-hovered'))
+        self.assertEqual(normal, tile_background(Gtk.StateFlags.PRELIGHT))
         with patch.object(app, 'run') as run:
-            app.dashboard_rail.rail_body.get_children()[0].clicked()
+            recent_tile.clicked()
             run.assert_called_once_with('desktop.py', 'launch', 'recent.desktop')
+            self.assertTrue(style.has_class('rail-icon-activated'))
+            self.assertNotEqual(hovered, tile_background(Gtk.StateFlags.PRELIGHT))
+            self.assertFalse(pinned_tile.get_style_context().has_class('rail-icon-activated'))
+            self.pump(.4)
+            self.assertFalse(style.has_class('rail-icon-activated'))
         self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
         with patch.object(app, 'change_rail_favourites') as change:
             actions = dict(app.app_rail_actions())
@@ -648,8 +678,13 @@ class EditLayoutGeometry(unittest.TestCase):
         dict(app.app_rail_actions())['Switch to Favourites']()
         self.pump()
         self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), recent_width)
-        self.assertEqual(names(), ['Favourite fixture', 'Other favourite'])
+        self.assertEqual(names(), ['Search apps', 'Favourite fixture', 'Other favourite'])
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'favorites')
+        find, first, _ = app.dashboard_rail.rail_body.get_children()
+        self.assertEqual(find.get_child().get_children()[0].get_pixel_size(),
+                         first.get_child().get_children()[0].get_pixel_size())
+        self.assertEqual(find.get_allocated_width(), first.get_allocated_width())
+        self.assertEqual(find.get_allocated_height(), first.get_allocated_height())
         with patch.object(app, 'change_rail_favourites', return_value=True) as change:
             self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'pinned.desktop'))
             self.assertFalse(app.swap_rail_favourites('recent.desktop', 'pinned.desktop'))
@@ -674,7 +709,7 @@ class EditLayoutGeometry(unittest.TestCase):
         app.close_panel()
         app.reload()
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'favorites')
-        self.assertEqual(names(), ['Favourite fixture', 'Other favourite'])
+        self.assertEqual(names(), ['Search apps', 'Favourite fixture', 'Other favourite'])
         dict(app.app_rail_actions())['Switch to Recent']()
         app.reload()
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'recent')
@@ -686,14 +721,13 @@ class EditLayoutGeometry(unittest.TestCase):
         long_name = {'id': 'long.desktop', 'name': 'Long application name ' * 20, 'icon': ''}
         app.receive_apps({'catalog': [editor, long_name], 'pinned': []})
         dict(app.app_rail_actions())['Switch to Favourites']()
-        empty = app.dashboard_rail.rail_body.get_children()[0]
-        add, hint = empty.get_children()
-        self.assertEqual(add.get_label(), 'Add apps')
-        self.assertEqual(hint.get_text(), 'Right-click to add apps')
-        add.clicked()
+        find, = app.dashboard_rail.rail_body.get_children()
+        self.assertEqual(find.get_accessible().get_name(), 'Search apps')
+        find.clicked()
         search = app.rail_favourites_search
         self.pump()
         width = search.get_allocated_width()
+        height = app.drawer.get_allocated_height()
         x, _ = search.translate_coordinates(app.overlay, 0, 0)
         self.assertAlmostEqual(x + width / 2, app.overlay.get_allocated_width() / 2, delta=1)
         self.assertLessEqual(app.drawer.get_allocated_width(), app.drawer.get_size_request().width)
@@ -703,6 +737,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertTrue(search.get_mapped())
         self.assertGreater(search.get_allocated_height(), 1)
         self.assertEqual(search.get_allocated_width(), width)
+        self.assertEqual(app.drawer.get_allocated_height(), height)
         entries = app.drawer.get_children()[2].get_child().get_child().get_children()[-1]
         self.assertFalse(entries.get_children()[0].get_child_visible())
         children = []
@@ -714,8 +749,21 @@ class EditLayoutGeometry(unittest.TestCase):
         self.pump(.35)
         self.assertTrue(entries.get_children()[0].get_child_visible())
         self.assertEqual(search.get_allocated_width(), width)
-        self.assertTrue(app.change_rail_favourites('pin-add', editor['id']))
-        self.assertEqual(app.dashboard_rail.rail_body.get_children(), [app.dashboard_rail.rail_targets['editor.desktop']])
+        control = entries.get_children()[0].get_child()
+        with patch.object(app, 'show_rail_context_menu') as menu:
+            event = self.native.Gdk.Event.new(self.native.Gdk.EventType.BUTTON_PRESS)
+            event.button = 3
+            self.assertTrue(control.emit('button-press-event', event))
+            actions = dict(menu.call_args.args[2])
+            actions['Add to rail']()
+            control.emit('button-press-event', event)
+            self.assertEqual(dict(menu.call_args.args[2]), {'Already on rail': None})
+        find, tile = app.dashboard_rail.rail_body.get_children()
+        self.assertEqual(find.get_accessible().get_name(), 'Search apps')
+        self.assertIs(tile, app.dashboard_rail.rail_targets[editor['id']])
+        self.assertTrue(entries.get_children()[0].get_child_visible())
+        app.reload()
+        self.assertEqual(app.deck_preferences['rail_pins'], [editor['id']])
 
     def app_rail_controls(self):
         app, Gtk = self.app, self.native.Gtk
@@ -772,7 +820,12 @@ class EditLayoutGeometry(unittest.TestCase):
         bottom_height = controls['Bottom rail height (px)'].get_value_as_int()
         self.assertGreater(bottom_height, 130)
         self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), bottom_height)
-        icon_frame, title = app.dashboard_rail.rail_body.get_children()[0].get_child().get_children()
+        tile = app.dashboard_rail.rail_targets[recent['id']]
+        icon_frame, title = tile.get_child().get_children()
+        find = app.dashboard_rail.rail_body.get_children()[0]
+        self.assertEqual(find.get_allocated_width(), tile.get_allocated_width())
+        self.assertEqual(find.get_child().get_children()[0].get_pixel_size(),
+                         icon_frame.get_child().get_pixel_size())
         indicator = next(child for child in icon_frame.get_children()
                          if child.get_accessible().get_name() == 'App is open')
         dot_x, dot_y = indicator.translate_coordinates(icon_frame, 0, 0)
@@ -797,7 +850,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertGreaterEqual(tile_x, 0)
         self.assertLessEqual(tile_x + last_tile.get_allocated_width(), app.dashboard_rail.rail_scroll.get_allocated_width())
         controls['Show app names'].set_active(False)
-        first_tile = app.dashboard_rail.rail_body.get_children()[0]
+        first_tile = app.dashboard_rail.rail_targets[pinned[0]['id']]
         icon_box = first_tile.get_child()
         self.assertFalse(any(isinstance(widget, Gtk.Label) for widget in icon_box.get_children()))
         self.assertEqual(first_tile.get_accessible().get_name(), 'App 0')
