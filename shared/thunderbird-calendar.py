@@ -469,7 +469,12 @@ def cache_setup(selected, enabled, observed):
     return result
 
 
-def reading(home=None, now=None, selected_date=None, profile_id=None, *, details=False):
+def month_bounds(now):
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return start, (start + timedelta(days=32)).replace(day=1)
+
+
+def reading(home=None, now=None, selected_date=None, profile_id=None, *, details=False, include_month=False):
     home = Path.home() if home is None else home
     local = local_zone()
     now = datetime.now(local) if now is None else now.astimezone(local)
@@ -477,6 +482,9 @@ def reading(home=None, now=None, selected_date=None, profile_id=None, *, details
     if selected_date is not None:
         lower = datetime.combine(selected_date, datetime.min.time(), tzinfo=local)
         window = (lower, lower + timedelta(days=1))
+    elif include_month:
+        first, last = month_bounds(now)
+        window = (first, max(last, now + timedelta(days=14)))
     selected = profile(home, profile_id)
     enabled = calendars(selected) if selected else {}
     choices = profiles(home) if selected is None else {}
@@ -530,6 +538,7 @@ if __name__ == '__main__':
                         help='opt in to remote calendar caching on the next Thunderbird restart')
     parser.add_argument('--profile')
     parser.add_argument('--restart-thunderbird', action='store_true')
+    parser.add_argument('--include-month', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--details', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--now', type=datetime.fromisoformat, help=argparse.SUPPRESS)
     parser.add_argument('--date', type=lambda value: datetime.strptime(value, '%Y-%m-%d').date(),
@@ -556,7 +565,8 @@ if __name__ == '__main__':
         elif args.enable_offline_cache:
             print(json.dumps({'accepted': True}))
         else:
-            print(json.dumps(reading(now=args.now, selected_date=args.date, profile_id=args.profile, details=args.details)))
+            print(json.dumps(reading(now=args.now, selected_date=args.date, profile_id=args.profile, details=args.details,
+                                     include_month=args.include_month)))
     except (OSError, ValueError, sqlite3.Error, TimeoutError):
         if args.enable_offline_cache or args.restart_thunderbird:
             print(json.dumps({'setup_error': 'Could not enable Thunderbird offline support in this profile.'}))

@@ -986,6 +986,8 @@ class Card(Gtk.EventBox):
             today=datetime.date.today()
             self.calendar_date=today
             selected=self.app.calendar_selection or today
+            agenda = self.value('calendar', {})
+            event_days = set(agenda.get('event_days', []))
             month_title=label(today.strftime('%B %Y'),'heading')
             month_title.set_xalign(.5)
             self.body.pack_start(month_title,False,False,0)
@@ -1010,11 +1012,32 @@ class Card(Gtk.EventBox):
                             cell.get_style_context().add_class('calendar-today')
                             description='Today · '+description
                         if date==selected: cell.get_style_context().add_class('calendar-selected')
+                        if date.isoformat() in event_days:
+                            description += ' · Has events'
+                            indicator = Gtk.DrawingArea()
+                            dot_size = max(3, round(5 * self.app.deck_preferences['appearance'].get('scale', 1)))
+                            indicator.set_size_request(dot_size, dot_size)
+                            indicator.set_halign(Gtk.Align.START)
+                            indicator.set_valign(Gtk.Align.END)
+                            indicator.set_margin_start(dot_size)
+                            indicator.set_margin_bottom(dot_size)
+                            indicator.get_style_context().add_class('calendar-event-dot')
+                            indicator.connect('draw', lambda widget, context: Gtk.render_background(
+                                widget.get_style_context(), context, 0, 0,
+                                widget.get_allocated_width(), widget.get_allocated_height()))
+                        else:
+                            indicator = None
                         cell.set_tooltip_text(description)
                         cell.get_accessible().set_name(description)
+                        if indicator is not None:
+                            overlay = Gtk.Overlay()
+                            overlay.add(cell)
+                            overlay.add_overlay(indicator)
+                            overlay.set_overlay_pass_through(indicator, True)
+                            cell = overlay
                     month.attach(cell,column,week,1,1)
             self.body.pack_start(month,False,False,0)
-            data=self.app.calendar_day_data if self.app.calendar_selection else self.value('calendar',{})
+            data=self.app.calendar_day_data if self.app.calendar_selection else agenda
             self.text(selected.strftime('%a %d %b %Y') if self.app.calendar_selection else 'UPCOMING · NEXT 14 DAYS','freshness',False)
             calendar_error = self.source_error('calendar') if not self.app.calendar_selection else ''
             status = calendar_error or data.get('status', 'Reading calendars')
@@ -2216,6 +2239,7 @@ class Dashboard:
         .rail .app-name {{ font-size: {round(recent_text*zoom)}px; }}
         .rail .freshness {{ font-size: {max(8,round((recent_text-3)*zoom))}px; }}
         .calendar-day {{ min-height: {round(24*zoom)}px; padding: {max(1,round(2*zoom))}px 0; }}
+        .calendar-event-dot {{ background-color: {colors['accent']}; border-radius: 50%; }}
         button.calendar-day, button.process-row {{
             background: {calendar_day};
             border-color: transparent; box-shadow: none; text-shadow: none;

@@ -65,6 +65,18 @@ class CalendarCard(unittest.TestCase):
         button = widget_with_text(native.Gtk.Button, 'Enable Thunderbird offline support')
         self.assertIsNotNone(button)
         self.assertFalse((fixture.profile / 'user.js').exists())
+        first = native.datetime.date.today().replace(day=1)
+        app.samples['calendar']['value']['event_days'] = [first.isoformat()]
+        card.render()
+        dot = next(widget for widget in children(card.body)
+                   if widget.get_style_context().has_class('calendar-event-dot'))
+        self.assertTrue(dot.get_parent().get_overlay_pass_through(dot))
+        cell = dot.get_parent().get_child()
+        self.assertIn('Has events', cell.get_accessible().get_name())
+        with patch.object(app, 'select_calendar_date') as select:
+            cell.clicked()
+        select.assert_called_once_with(first)
+        button = widget_with_text(native.Gtk.Button, 'Enable Thunderbird offline support')
         with patch.object(app, 'refresh_card', side_effect=lambda key: load()), \
              patch.dict(os.environ, {'WAYLAND_DISPLAY': '', 'DISPLAY': ''}):
             button.clicked()

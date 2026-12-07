@@ -85,13 +85,19 @@ def duration(value):
     return timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
 
 
-def agenda_bounds(now, date):
+def agenda_bounds(now, date, include_month=False):
     midnight = datetime.combine(date or now.date(), datetime.min.time(), tzinfo=now.tzinfo)
-    return (midnight, midnight + timedelta(days=1)) if date else (now, now + timedelta(days=14))
+    if date:
+        return midnight, midnight + timedelta(days=1)
+    upper = now + timedelta(days=14)
+    if include_month:
+        first, last = thunderbird.month_bounds(now)
+        return first, max(last, upper)
+    return now, upper
 
 
-def ical_events(texts, source_id, now, date):
-    lower, upper = agenda_bounds(now, date)
+def ical_events(texts, source_id, now, date, include_month=False):
+    lower, upper = agenda_bounds(now, date, include_month)
     local = now.tzinfo
     components = [fields for text in texts for fields in parse_events(text)]
     detached, events = set(), []
@@ -147,7 +153,7 @@ def ical_events(texts, source_id, now, date):
     return {'events': events, 'partial': partial}
 
 
-def evolution(calendar_id=None, now=None, date=None):
+def evolution(calendar_id=None, now=None, date=None, include_month=False):
     try:
         import gi
         gi.require_version('EDataServer', '1.2')
@@ -169,7 +175,7 @@ def evolution(calendar_id=None, now=None, date=None):
     if not found:
         return {'partial': True}
     result = ical_events((component.as_ical_string() for component in (objects or [])[:4000]),
-                         'evolution:' + calendar_id, now, date)
+                         'evolution:' + calendar_id, now, date, include_month)
     result['partial'] |= len(objects or []) > 4000
     return result
 
@@ -210,6 +216,32 @@ def combined_events(sources, batches, limit):
     return events[:limit] if limit is not None else events
 
 
+def month_agenda(sources, batches, now):
+    first, last = thunderbird.month_bounds(now)
+    enabled = {source['id'] for source in sources if source['enabled']}
+    marked = set()
+    upcoming = []
+    for batch in batches:
+        for event in batch.get('events', []):
+            if event['source_id'] not in enabled:
+                continue
+            start, end = (datetime.fromisoformat(event[key]) for key in ('start', 'end'))
+            if event['all_day']:
+                start, end = (value.replace(tzinfo=now.tzinfo) for value in (start, end))
+            else:
+                start, end = (value.astimezone(now.tzinfo) for value in (start, end))
+            if (start < now + timedelta(days=14)
+                    and (end > now or start >= now)):
+                upcoming.append(event)
+            # End timestamps are exclusive. A zero-duration event still marks its start date.
+            end_day = (end - timedelta(microseconds=1)).date() if end > start else start.date()
+            day = max(start.date(), first.date())
+            while day < last.date() and day <= end_day:
+                marked.add(day.isoformat())
+                day += timedelta(days=1)
+    return [{'events': upcoming}], sorted(marked)
+
+
 def collect(root, date=None, now=None):
     now = now or datetime.now(thunderbird.local_zone())
     config = settings(root)
@@ -217,7 +249,7 @@ def collect(root, date=None, now=None):
     disabled = set(item for item in disabled if isinstance(item, str)) if isinstance(disabled, list) else set()
     files = config.get('files', [])
     files = list(dict.fromkeys(item for item in files if isinstance(item, str))) if isinstance(files, list) else []
-    window = ['--now', now.isoformat()] + (['--date', date.isoformat()] if date else [])
+    window = ['--now', now.isoformat()] + (['--date', date.isoformat()] if date else ['--include-month'])
     profile = config.get('profile')
     if profile is None:
         try:
@@ -246,7 +278,12 @@ def collect(root, date=None, now=None):
         for source in sources:
             source['enabled'] = source['id'] not in disabled
         batches = [thunderbird_data, *(request.result() for request in reads)]
-    events = combined_events(sources, batches, None if date else 8)
+    marked = []
+    if not date:
+        batches_for_agenda, marked = month_agenda(sources, batches, now)
+    else:
+        batches_for_agenda = batches
+    events = combined_events(sources, batches_for_agenda, None if date else 8)
     partial = (registry.get('partial') or any(batch.get('partial') for batch in batches)
                or len(files) > 16 or len(registry.get('sources', [])) > 16)
     status = (('No events for this day' if date else 'No events in the next 14 days') if sources
@@ -256,13 +293,14 @@ def collect(root, date=None, now=None):
     if partial:
         status = 'Some calendar sources are unavailable or incomplete'
     return {**{key: thunderbird_data[key] for key in ('profiles', 'profile_id', 'needs_offline', 'setup_pending', 'setup_error')
-               if key in thunderbird_data}, 'sources': sources, 'status': status, 'events': events,
+               if key in thunderbird_data}, 'sources': sources, 'status': status, 'events': events, 'event_days': marked,
             'available': thunderbird_data.get('available', False)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=SCRIPT.parents[1])
+    parser.add_argument('--include-month', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--date', type=lambda value: datetime.fromisoformat(value).date())
     parser.add_argument('--now', type=datetime.fromisoformat, help=argparse.SUPPRESS)
     parser.add_argument('--worker', choices=['evolution-list', 'evolution', 'ics'], help=argparse.SUPPRESS)
@@ -272,9 +310,9 @@ def main():
     try:
         if args.worker == 'ics':
             source_id = 'ics:' + sha256(os.fsencode(args.target)).hexdigest()
-            result = ical_events([read_file(Path(args.target))], source_id, now, args.date)
+            result = ical_events([read_file(Path(args.target))], source_id, now, args.date, args.include_month)
         elif args.worker:
-            result = evolution(args.target, now, args.date)
+            result = evolution(args.target, now, args.date, args.include_month)
         else:
             result = collect(args.root, args.date, now)
     except Exception:

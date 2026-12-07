@@ -73,6 +73,22 @@ class CalendarSources(unittest.TestCase):
         day = sources.collect(self.root, NOW.date().replace(day=2), NOW)['events']
         self.assertEqual([item['title'] for item in day], ['All-day', 'Moved'])
 
+    def test_month_marks_past_and_late_events_without_expanding_the_agenda(self):
+        now = datetime(2026, 12, 12, 8, tzinfo=timezone.utc)
+        self.fixture.event(now.replace(day=2, hour=10))
+        self.configure([
+            event('UID:overlap', 'DTSTART;VALUE=DATE:20261130', 'DTEND;VALUE=DATE:20261203',
+                  'SUMMARY:Month boundary'),
+            event('UID:future', 'DTSTART:20261213T090000Z', 'SUMMARY:Upcoming'),
+            event('UID:late', 'DTSTART:20261229T090000Z', 'SUMMARY:Outside the agenda'),
+            event('UID:next', 'DTSTART:20270101T090000Z', 'SUMMARY:Next month'),
+        ])
+        data = sources.collect(self.root, now=now)
+        self.assertEqual(data['event_days'], ['2026-12-01', '2026-12-02', '2026-12-13', '2026-12-29'])
+        self.assertEqual([item['title'] for item in data['events']], ['Upcoming'])
+        chosen = sources.collect(self.root, now.date().replace(day=29), now)
+        self.assertEqual([item['title'] for item in chosen['events']], ['Outside the agenda'])
+
     def test_disabling_and_missing_file_leave_other_sources_readable(self):
         self.fixture.event(NOW.replace(hour=10))
         content = [event('UID:other', 'DTSTART:20261101T090000Z', 'SUMMARY:Other')]
@@ -84,6 +100,7 @@ class CalendarSources(unittest.TestCase):
         data = sources.collect(self.root, now=NOW)
         self.assertEqual([item['title'] for item in data['events']], ['Planning'])
         self.assertFalse(next(item for item in data['sources'] if item['id'] == file['id'])['enabled'])
+        self.assertEqual(data['event_days'], [NOW.date().isoformat()])
         self.assertNotIn('unavailable', data['status'])
         self.configure(content)
         self.calendar.unlink()
