@@ -1,0 +1,178 @@
+<Window
+    x:Class="PoeDeck.Windows.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="PoeDeck">
+    <Grid RequestedTheme="Dark" Background="{ThemeResource DeckCanvas}">
+        <Grid.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="Default">
+                        <SolidColorBrush x:Key="DeckCanvas" Color="#100E17" />
+                        <SolidColorBrush x:Key="DeckCard" Color="#1C1926" />
+                        <SolidColorBrush x:Key="DeckRail" Color="#181522" />
+                        <SolidColorBrush x:Key="DeckStroke" Color="#3C354A" />
+                        <SolidColorBrush x:Key="DeckText" Color="#F3EDF8" />
+                        <SolidColorBrush x:Key="DeckSecondary" Color="#C6BBD4" />
+                        <SolidColorBrush x:Key="DeckAccent" Color="#D3BBFC" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="HighContrast">
+                        <SolidColorBrush x:Key="DeckCanvas" Color="{ThemeResource SystemColorWindowColor}" />
+                        <SolidColorBrush x:Key="DeckCard" Color="{ThemeResource SystemColorWindowColor}" />
+                        <SolidColorBrush x:Key="DeckRail" Color="{ThemeResource SystemColorWindowColor}" />
+                        <SolidColorBrush x:Key="DeckStroke" Color="{ThemeResource SystemColorWindowTextColor}" />
+                        <SolidColorBrush x:Key="DeckText" Color="{ThemeResource SystemColorWindowTextColor}" />
+                        <SolidColorBrush x:Key="DeckSecondary" Color="{ThemeResource SystemColorWindowTextColor}" />
+                        <SolidColorBrush x:Key="DeckAccent" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+                <Style x:Key="Card" TargetType="Border">
+                    <Setter Property="Background" Value="{ThemeResource DeckCard}" />
+                    <Setter Property="BorderBrush" Value="{ThemeResource DeckStroke}" />
+                    <Setter Property="BorderThickness" Value="1" />
+                    <Setter Property="CornerRadius" Value="14" />
+                    <Setter Property="Padding" Value="22" />
+                </Style>
+                <Style x:Key="Heading" TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{ThemeResource DeckAccent}" />
+                    <Setter Property="FontSize" Value="16" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </Style>
+                <Style x:Key="Metric" TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{ThemeResource DeckText}" />
+                    <Setter Property="FontSize" Value="23" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                    <Setter Property="TextWrapping" Value="Wrap" />
+                </Style>
+                <Style x:Key="Detail" TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{ThemeResource DeckSecondary}" />
+                    <Setter Property="FontSize" Value="13" />
+                    <Setter Property="TextWrapping" Value="Wrap" />
+                </Style>
+                <Style x:Key="Shortcut" TargetType="Button">
+                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                    <Setter Property="HorizontalContentAlignment" Value="Left" />
+                    <Setter Property="Padding" Value="12,10" />
+                </Style>
+            </ResourceDictionary>
+        </Grid.Resources>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
+            <StackPanel MaxWidth="1480" Padding="28,24,28,30" Spacing="23">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="6">
+                        <Image Source="ms-appx:///Assets/PoeDeck.png" Stretch="Uniform"
+                               Width="164" Height="55" HorizontalAlignment="Left"
+                               AutomationProperties.Name="PoeDeck" />
+                        <TextBlock Text="Main deck" FontSize="29" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource DeckText}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="4" HorizontalAlignment="Right">
+                        <Button HorizontalAlignment="Right" Content="Settings">
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight">
+                                    <StackPanel Width="248" Spacing="12">
+                                        <TextBlock Text="Main deck settings" Style="{StaticResource Heading}" />
+                                        <ComboBox x:Name="RefreshOptions" Header="Refresh interval"
+                                                  HorizontalAlignment="Stretch" SelectionChanged="ChangeRefreshInterval" />
+                                        <ToggleSwitch x:Name="SecondsSetting" Header="Clock seconds" Toggled="ChangeClockSeconds" />
+                                        <TextBlock x:Name="SettingsNotice" Style="{StaticResource Detail}"
+                                                   AutomationProperties.LiveSetting="Polite" />
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                        <TextBlock x:Name="Clock" FontSize="21" HorizontalAlignment="Right"
+                                   Foreground="{ThemeResource DeckText}" />
+                        <TextBlock x:Name="Today" Style="{StaticResource Detail}" HorizontalAlignment="Right" />
+                    </StackPanel>
+                </Grid>
+
+                <Grid x:Name="Deck" ColumnSpacing="14" RowSpacing="14" SizeChanged="ArrangeDeck">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="FirstColumn" Width="180" />
+                        <ColumnDefinition x:Name="SecondColumn" Width="*" />
+                        <ColumnDefinition x:Name="ThirdColumn" Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Border x:Name="ShortcutsCard" Style="{StaticResource Card}" Background="{ThemeResource DeckRail}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="Apps" Style="{StaticResource Heading}" Margin="0,0,0,5" />
+                            <Button Style="{StaticResource Shortcut}" Tag="Explorer" Click="LaunchShortcut">
+                                <StackPanel Orientation="Horizontal" Spacing="9"><SymbolIcon Symbol="Folder" /><TextBlock Text="File Explorer" /></StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Shortcut}" Tag="Notepad" Click="LaunchShortcut">
+                                <StackPanel Orientation="Horizontal" Spacing="9"><SymbolIcon Symbol="Edit" /><TextBlock Text="Notepad" /></StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Shortcut}" Tag="Calculator" Click="LaunchShortcut">
+                                <StackPanel Orientation="Horizontal" Spacing="9"><SymbolIcon Symbol="Calculator" /><TextBlock Text="Calculator" /></StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Shortcut}" Tag="TaskManager" Click="LaunchShortcut">
+                                <StackPanel Orientation="Horizontal" Spacing="9"><SymbolIcon Symbol="View" /><TextBlock Text="Task Manager" /></StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Shortcut}" Tag="Settings" Click="LaunchShortcut">
+                                <StackPanel Orientation="Horizontal" Spacing="9"><SymbolIcon Symbol="Setting" /><TextBlock Text="Windows Settings" /></StackPanel>
+                            </Button>
+                            <TextBlock x:Name="ShortcutNotice" Style="{StaticResource Detail}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="SystemCard" Grid.Column="1" Style="{StaticResource Card}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="System overview" Style="{StaticResource Heading}" />
+                            <TextBlock x:Name="Device" Text="Reading this PC…" Style="{StaticResource Metric}" />
+                            <TextBlock x:Name="OperatingSystem" Style="{StaticResource Detail}" />
+                            <TextBlock x:Name="Processor" Style="{StaticResource Detail}" />
+                            <TextBlock x:Name="Architecture" Style="{StaticResource Detail}" />
+                            <Button Content="Windows Update" Tag="Updates" Click="LaunchShortcut" Margin="0,5,0,0" />
+                            <TextBlock x:Name="SystemNotice" Style="{StaticResource Detail}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="PerformanceCard" Grid.Column="2" Style="{StaticResource Card}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="Performance" Style="{StaticResource Heading}" />
+                            <TextBlock Text="CPU" Style="{StaticResource Detail}" />
+                            <TextBlock x:Name="CpuValue" Text="Collecting samples…" Style="{StaticResource Metric}" />
+                            <ProgressBar x:Name="CpuMeter" Minimum="0" Maximum="100" Foreground="{ThemeResource DeckAccent}"
+                                         AutomationProperties.Name="CPU utilisation" />
+                            <TextBlock Text="Memory" Style="{StaticResource Detail}" Margin="0,7,0,0" />
+                            <TextBlock x:Name="MemoryValue" Text="Reading memory…" Style="{StaticResource Metric}" />
+                            <ProgressBar x:Name="MemoryMeter" Minimum="0" Maximum="100" Foreground="{ThemeResource DeckAccent}"
+                                         AutomationProperties.Name="Memory utilisation" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="NetworkCard" Grid.Row="1" Grid.Column="1" Style="{StaticResource Card}">
+                        <StackPanel Spacing="9">
+                            <TextBlock Text="Connectivity" Style="{StaticResource Heading}" />
+                            <TextBlock x:Name="NetworkValue" Text="Checking adapters…" Style="{StaticResource Metric}" />
+                            <TextBlock x:Name="NetworkDetail" Style="{StaticResource Detail}" />
+                            <Button Content="Network settings" Tag="Network" Click="LaunchShortcut" Margin="0,5,0,0" />
+                            <TextBlock x:Name="NetworkNotice" Style="{StaticResource Detail}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="PowerCard" Grid.Row="1" Grid.Column="2" Style="{StaticResource Card}">
+                        <StackPanel Spacing="9">
+                            <TextBlock Text="Power" Style="{StaticResource Heading}" />
+                            <TextBlock x:Name="PowerValue" Text="Reading power status…" Style="{StaticResource Metric}" />
+                            <TextBlock x:Name="PowerDetail" Style="{StaticResource Detail}" />
+                            <Button Content="Power settings" Tag="Power" Click="LaunchShortcut" Margin="0,5,0,0" />
+                            <TextBlock x:Name="PowerNotice" Style="{StaticResource Detail}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>

@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <PoeDeckVersion Condition="'$(PoeDeckVersion)' == ''">0.1.0</PoeDeckVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>
