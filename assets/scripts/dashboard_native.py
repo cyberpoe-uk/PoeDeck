@@ -1019,6 +1019,22 @@ class Card(Gtk.EventBox):
             calendar_error = self.source_error('calendar') if not self.app.calendar_selection else ''
             self.text(calendar_error or data.get('status','Reading Thunderbird calendars'),
                       'warning' if calendar_error else 'muted')
+            if data.get('profiles'):
+                choices = Gtk.ComboBoxText()
+                choices.append('', 'Choose a Thunderbird profile')
+                for profile in data['profiles']:
+                    choices.append(profile['id'], profile['label'])
+                choices.set_active(0)
+                choices.connect('changed', lambda widget: self.app.choose_calendar_profile(widget.get_active_id()))
+                self.body.pack_start(choices, False, False, 0)
+            if data.get('needs_offline'):
+                self.text('Allow Thunderbird to cache remote events for this agenda.', 'muted')
+                enable = button('Enable Thunderbird offline support', self.app.enable_calendar_offline)
+                enable.set_sensitive(not self.app.calendar_setup_busy)
+                self.body.pack_start(enable, False, False, 0)
+            setup = self.app.calendar_setup_error or data.get('setup_error') or data.get('setup_pending')
+            if setup:
+                self.text(setup, 'warning')
             for event in data.get('events',[]):
                 self.text(event.get('when',''),'freshness',False)
                 self.text(event.get('title','Untitled event'))
@@ -1505,6 +1521,8 @@ class Dashboard:
         self.wave={}
         self.calendar_selection=None
         self.calendar_day_data={}
+        self.calendar_setup_busy = False
+        self.calendar_setup_error = ''
         self.calendar_generation=0
         self.calendar_future=None
         self.calendar_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='poedeck-calendar')
@@ -5608,6 +5626,52 @@ class Dashboard:
             threading.Thread(target=read,daemon=True,name='poedeck-'+name).start()
         except OSError: pass
 
+    def choose_calendar_profile(self, identifier):
+        if not identifier:
+            return
+        try:
+            atomic_json(self.root / 'state/calendar-profile.json', {'profile': identifier})
+        except OSError:
+            self.calendar_setup_error = 'Could not save the Thunderbird profile selection.'
+            self.cards['calendar'].render()
+            return
+        self.refresh_card('calendar')
+
+    def calendar_command(self, *args):
+        profile = read_json(self.root / 'state/calendar-profile.json', {}).get('profile')
+        options = ['--profile', profile] if isinstance(profile, str) and profile else []
+        result = subprocess.run([sys.executable, str(self.root / 'scripts/thunderbird-calendar.py'),
+                                 *options, *args], capture_output=True, text=True, timeout=5, check=True)
+        return json.loads(result.stdout)
+
+    def enable_calendar_offline(self):
+        if self.calendar_setup_busy:
+            return
+        self.calendar_setup_busy = True
+        self.calendar_setup_error = ''
+        self.cards['calendar'].render()
+
+        def enable():
+            try:
+                return self.calendar_command('--enable-offline-cache')
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return {'setup_error': 'Could not enable Thunderbird offline support in this profile.'}
+
+        def done(future):
+            if not future.cancelled():
+                GLib.idle_add(self.receive_calendar_setup, future.result())
+
+        self.calendar_pool.submit(enable).add_done_callback(done)
+
+    def receive_calendar_setup(self, result):
+        if self.closing:
+            return False
+        self.calendar_setup_busy = False
+        self.calendar_setup_error = result.get('setup_error', '')
+        self.refresh_card('calendar')
+        self.cards['calendar'].render()
+        return False
+
     def select_calendar_date(self,day):
         if self.closing: return
         self.calendar_generation+=1
@@ -5619,9 +5683,7 @@ class Dashboard:
         if self.calendar_selection is None: return
         def read_day():
             try:
-                result=subprocess.run([sys.executable,str(self.root/'scripts/thunderbird-calendar.py'),'--date',day.isoformat()],
-                                      capture_output=True,text=True,timeout=5,check=True)
-                return json.loads(result.stdout)
+                return self.calendar_command('--date', day.isoformat())
             except (OSError,ValueError,subprocess.SubprocessError):
                 return {'status':'Thunderbird calendar is temporarily unavailable','events':[]}
         def ready(future):

@@ -4,6 +4,7 @@ import argparse
 import configparser
 import fcntl
 from contextlib import closing
+from hashlib import sha256
 from datetime import datetime, timedelta, timezone
 import itertools
 import json
@@ -13,7 +14,6 @@ import re
 import shutil
 import signal
 import sqlite3
-import subprocess
 import sys
 import tempfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -34,23 +34,38 @@ def local_zone():
         return datetime.now().astimezone().tzinfo
 
 
-def profile(home):
+def profiles(home):
     roots = (home / '.thunderbird', home / '.config/thunderbird',
-             home / '.var/app/org.mozilla.Thunderbird/.thunderbird')
+             home / '.var/app/org.mozilla.Thunderbird/.thunderbird',
+             home / 'snap/thunderbird/common/.thunderbird')
+    found = {}
     for root in roots:
         parser = configparser.ConfigParser(interpolation=None)
         try:
             parser.read(root / 'profiles.ini')
-            install = next((parser[s]['Default'] for s in parser.sections()
-                            if s.startswith('Install') and parser[s].get('Default')), None)
-            if install:
-                return root / install
-            sections = [parser[s] for s in parser.sections() if s.startswith('Profile') and parser[s].get('Path')]
-            if sections:
-                selected = next((s for s in sections if s.get('Default') == '1'), sections[0])
-                return root / selected['Path'] if selected.get('IsRelative', '1') == '1' else Path(selected['Path'])
-        except (OSError, KeyError, configparser.Error):
+            for section in parser.sections():
+                item = parser[section]
+                if section.startswith('Install'):
+                    location = item.get('Default')
+                elif section.startswith('Profile'):
+                    location = item.get('Path')
+                else:
+                    continue
+                if location:
+                    path = (root / location).resolve()
+                    if (path / 'prefs.js').is_file():
+                        found.setdefault(path, item.get('Name', path.name))
+        except (OSError, UnicodeError, ValueError, configparser.Error):
             continue
+    return {sha256(os.fsencode(path)).hexdigest(): (path, name) for path, name in found.items()}
+
+
+def profile(home, identifier=None):
+    found = profiles(home)
+    if identifier:
+        return found.get(identifier, (None, ''))[0]
+    if len(found) == 1:
+        return next(iter(found.values()))[0]
     return None
 
 
@@ -58,7 +73,7 @@ def calendars(path):
     result = {}
     try:
         prefs = (path / 'prefs.js').read_text()
-    except OSError:
+    except (OSError, UnicodeError):
         return result
     pattern = r'user_pref\("calendar\.registry\.([^".]+)\.([^" ]+)",\s*(.+)\);'
     for identifier, key, raw in re.findall(pattern, prefs):
@@ -254,42 +269,74 @@ def database_events(path, enabled, now, local, window=None):
 
 def uncached_calendars(enabled):
     return {key: value for key, value in enabled.items()
-            if value.get('type') != 'storage' and value.get('cache.enabled') is not True}
+            if value.get('type') in ('caldav', 'ics')
+            and isinstance(value.get('uri'), str)
+            and value['uri'].lower().startswith(('https://', 'http://', 'webcal://', 'webcals://'))
+            and value.get('cache.enabled') is not True}
 
 
-def enable_offline_cache(home=None, identifiers=None):
-    """Explicit opt-in only. Thunderbird imports user.js on its next startup."""
-    selected = profile(Path.home() if home is None else home)
-    enabled = calendars(selected) if selected else {}
-    missing = uncached_calendars(enabled)
-    if identifiers is not None:
-        missing = {key: value for key, value in missing.items() if key in identifiers}
-    if not missing:
-        return False
-    path = selected / 'user.js'
-    original = path.read_text() if path.exists() else ''
-    lines = ['user_pref(' + json.dumps(f'calendar.registry.{key}.cache.enabled') + ', true);'
-             for key in sorted(missing)]
-    # Stable lines make reruns idempotent and leave every other preference intact.
-    additions = [line for line in lines if line not in original.splitlines()]
-    if not additions:
-        return False
-    if path.exists():
-        backup = path.with_name('user.js.poedeck-backup-' + datetime.now().strftime('%Y%m%d%H%M%S%f'))
-        shutil.copy2(path, backup)
-    updated = original + ('\n' if original and not original.endswith('\n') else '')
-    updated += '// PoeDeck: retain remote calendar events for the local agenda.\n' + '\n'.join(additions) + '\n'
-    # The profile stays live: do not edit prefs.js or stop Thunderbird.
-    descriptor, temporary = tempfile.mkstemp(prefix='.poedeck-user-', dir=selected)
+def user_preferences(path):
+    if path.is_symlink():
+        raise OSError('Thunderbird user.js is a symbolic link.')
     try:
-        with os.fdopen(descriptor, 'w') as stream:
-            stream.write(updated)
+        return path.read_bytes().decode('utf-8')
+    except FileNotFoundError:
+        return ''
+
+
+def preference(key):
+    return json.dumps(f'calendar.registry.{key}.cache.enabled')
+
+
+def pending_preference(original, key):
+    values = re.findall(r'user_pref\(\s*' + re.escape(preference(key))
+                        + r'\s*,\s*(true|false)\s*\);', original)
+    return bool(values and values[-1] == 'true')
+
+
+def enable_offline_cache(home=None, identifiers=None, profile_id=None):
+    """Explicit opt-in only. Thunderbird imports user.js on its next startup."""
+    home = Path.home() if home is None else home
+    selected = profile(home, profile_id)
+    if selected is None:
+        raise ValueError('Choose an available Thunderbird profile.')
+    with (selected / '.poedeck-calendar.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        missing = uncached_calendars(calendars(selected))
+        if identifiers is not None:
+            missing = {key: value for key, value in missing.items() if key in identifiers}
+        path = selected / 'user.js'
+        original = user_preferences(path)
+        additions = [f'user_pref({preference(key)}, true);' for key in sorted(missing)
+                     if not pending_preference(original, key)]
+        if not additions:
+            return False
         if path.exists():
-            os.chmod(temporary, path.stat().st_mode & 0o777)
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
-    return True
+            backup = path.with_name('user.js.poedeck-backup-' + datetime.now().strftime('%Y%m%d%H%M%S%f'))
+            shutil.copy2(path, backup)
+            with backup.open('rb') as stream:
+                os.fsync(stream.fileno())
+        updated = original + ('\n' if original and not original.endswith('\n') else '')
+        updated += '// PoeDeck: retain remote calendar events for the local agenda.\n' + '\n'.join(additions) + '\n'
+        descriptor, temporary = tempfile.mkstemp(prefix='.poedeck-user-', dir=selected)
+        try:
+            with os.fdopen(descriptor, 'wb') as stream:
+                if path.exists():
+                    os.fchmod(stream.fileno(), path.stat().st_mode & 0o777)
+                stream.write(updated.encode('utf-8'))
+                stream.flush()
+                os.fsync(stream.fileno())
+            if user_preferences(path) != original:
+                raise OSError('Thunderbird user.js changed during setup.')
+            os.replace(temporary, path)
+            directory = os.open(selected, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return True
 
 
 def thunderbird_installed(home):
@@ -305,71 +352,35 @@ def thunderbird_installed(home):
                for name in ('thunderbird.desktop', 'org.mozilla.Thunderbird.desktop'))
 
 
-def approve_cache(count):
-    if not (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY')) or not shutil.which('rofi'):
-        return False  # Never infer consent in headless/noninteractive sessions.
-    result = subprocess.run(
-        ['rofi', '-dmenu', '-no-custom', '-format', 'i', '-p', 'Thunderbird calendar',
-         '-mesg', f'Enable offline caching for {count} remote calendar(s)?\n'
-                  'PoeDeck will add calendar-only preferences to user.js.\n'
-                  'Restart Thunderbird and synchronize afterward.'],
-        input='Keep settings unchanged\nEnable offline caching\n', text=True,
-        capture_output=True, timeout=180)
-    return result.returncode == 0 and result.stdout.strip() == '1'
-
-
-def check_offline_cache(home=None, state=None):
-    home = Path.home() if home is None else home
-    if not thunderbird_installed(home):
-        return False
-    selected = profile(home)
-    missing = uncached_calendars(calendars(selected)) if selected else {}
-    if not missing:
-        return False
-    state = Path(__file__).resolve().parent.parent / 'state' if state is None else state
-    state.mkdir(parents=True, exist_ok=True)
-    with (state / 'calendar-consent.lock').open('w') as lock:
+def cache_setup(selected, enabled):
+    missing = uncached_calendars(enabled)
+    try:
+        original = user_preferences(selected / 'user.js')
+    except (OSError, UnicodeError):
+        return {'setup_error': 'Thunderbird preferences cannot be read in this profile.'}
+    pending = {key for key in missing if pending_preference(original, key)}
+    result = {'needs_offline': bool(missing.keys() - pending)}
+    # A successful preference write is only consent. Wait for a readable cache
+    # for the opted-in calendar before removing the setup message.
+    opted_in = {key for key in enabled if pending_preference(original, key)}
+    if pending:
+        result['setup_pending'] = 'Restart Thunderbird to sync'
+    elif opted_in:
+        cache = selected / 'calendar-data/cache.sqlite'
+        synced = set()
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return False
-        consent_file = state / 'calendar-consent.json'
-        try:
-            consent = json.loads(consent_file.read_text())
-            if not isinstance(consent, dict):
-                consent = {}
-        except (OSError, ValueError):
-            consent = {}
-        key = str(selected.resolve())
-        saved = consent.get(key, [])
-        approved = set(saved) if isinstance(saved, list) and all(isinstance(x, str) for x in saved) else set()
-        # Existing explicit user.js opt-ins need no second approval dialog.
-        prefs = (selected / 'user.js').read_text() if (selected / 'user.js').exists() else ''
-        for identifier in missing:
-            preference = json.dumps(f'calendar.registry.{identifier}.cache.enabled')
-            if f'user_pref({preference}, true);' in prefs.splitlines():
-                approved.add(identifier)
-        new = set(missing) - approved
-        if new and approve_cache(len(new)):
-            approved.update(new)
-        if approved:
-            consent[key] = sorted(approved)
-            fd, temporary = tempfile.mkstemp(prefix='.calendar-consent-', dir=state)
-            try:
-                with os.fdopen(fd, 'w') as stream:
-                    json.dump(consent, stream)
-                os.replace(temporary, consent_file)
-            finally:
-                Path(temporary).unlink(missing_ok=True)
-        changed = enable_offline_cache(home, approved)
-        if changed and shutil.which('notify-send'):
-            subprocess.run(['notify-send', 'PoeDeck calendar',
-                            'Offline caching enabled. Restart Thunderbird and synchronize calendars.'],
-                           check=False, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return changed
+            with closing(sqlite3.connect(cache.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
+                placeholders = ','.join('?' for _ in opted_in)
+                synced = {row[0] for row in db.execute(
+                    'SELECT DISTINCT cal_id FROM cal_events WHERE cal_id IN (' + placeholders + ')', tuple(opted_in))}
+        except sqlite3.Error:
+            pass
+        if opted_in - synced:
+            result['setup_pending'] = 'Waiting for Thunderbird to sync its calendar cache'
+    return result
 
 
-def reading(home=None, now=None, selected_date=None):
+def reading(home=None, now=None, selected_date=None, profile_id=None):
     home = Path.home() if home is None else home
     local = local_zone()
     now = datetime.now(local) if now is None else now.astimezone(local)
@@ -377,8 +388,11 @@ def reading(home=None, now=None, selected_date=None):
     if selected_date is not None:
         lower = datetime.combine(selected_date, datetime.min.time(), tzinfo=local)
         window = (lower, lower + timedelta(days=1))
-    selected = profile(home)
+    selected = profile(home, profile_id)
     enabled = calendars(selected) if selected else {}
+    if selected is None and len(choices := profiles(home)) > 1:
+        return {'connected': False, 'available': True, 'status': 'Choose a Thunderbird profile',
+                'profiles': [{'id': key, 'label': label} for key, (_, label) in choices.items()], 'events': []}
     if not enabled:
         installed = thunderbird_installed(home)
         return {'connected': False, 'available': installed,
@@ -401,11 +415,12 @@ def reading(home=None, now=None, selected_date=None):
     status = 'Thunderbird · next 14 days' if events else 'No cached events · next 14 days'
     if selected_date is not None:
         status = 'Thunderbird · ' + selected_date.strftime('%a %d %b %Y') if events else 'No cached events for this day'
-    if uncached_calendars(enabled):
-        status = 'Enable Thunderbird offline support · remote events missing'
+    setup = cache_setup(selected, enabled)
+    if setup.get('needs_offline'):
+        status = 'Remote calendar events need Thunderbird offline support'
     if partial:
         status = 'Some Thunderbird calendar data is unavailable'
-    return {'connected': True, 'available': True, 'status': status,
+    return {'connected': True, 'available': True, 'status': status, **setup,
             'events': [{key: event[key] for key in ('when', 'title', 'calendar')} for event in events]}
 
 
@@ -413,24 +428,22 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--enable-offline-cache', action='store_true',
                         help='opt in to remote calendar caching on the next Thunderbird restart')
-    parser.add_argument('--check-offline-cache', action='store_true',
-                        help='check installed Thunderbird and request approval for uncached calendars')
+    parser.add_argument('--profile')
     parser.add_argument('--date', type=lambda value: datetime.strptime(value, '%Y-%m-%d').date(),
                         help='show all cached events overlapping this local date')
     args = parser.parse_args()
     try:
-        if args.check_offline_cache:
-            check_offline_cache()
-            raise SystemExit(0)
-        if args.enable_offline_cache:
-            changed = enable_offline_cache()
-            print('Offline caching configured. Restart Thunderbird and synchronize calendars.' if changed
-                  else 'No changes needed. Restart Thunderbird if caching was already configured.')
-            raise SystemExit(0)
         def timeout(signum, frame):
-            raise TimeoutError('Calendar poll exceeded its time budget')
+            raise TimeoutError('Calendar operation exceeded its time budget')
         signal.signal(signal.SIGALRM, timeout)
         signal.alarm(4)
-        print(json.dumps(reading(selected_date=args.date)))
-    except (OSError, ValueError, sqlite3.Error, TimeoutError, subprocess.SubprocessError):
-        print(json.dumps({'connected': False, 'status': 'Thunderbird calendar is temporarily unavailable', 'events': []}))
+        if args.enable_offline_cache:
+            enable_offline_cache(profile_id=args.profile)
+            print(json.dumps({'accepted': True}))
+        else:
+            print(json.dumps(reading(selected_date=args.date, profile_id=args.profile)))
+    except (OSError, ValueError, sqlite3.Error, TimeoutError):
+        if args.enable_offline_cache:
+            print(json.dumps({'setup_error': 'Could not enable Thunderbird offline support in this profile.'}))
+        else:
+            print(json.dumps({'connected': False, 'status': 'Thunderbird calendar is temporarily unavailable', 'events': []}))

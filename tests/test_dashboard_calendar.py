@@ -31,6 +31,7 @@ class ThunderbirdCalendar(unittest.TestCase):
         (self.profile / 'prefs.js').write_text(
             'user_pref("calendar.registry.work.type", "caldav");\n'
             'user_pref("calendar.registry.work.name", "Work");\n'
+            'user_pref("calendar.registry.work.uri", "https://example.invalid/cal");\n'
             'user_pref("calendar.registry.work.cache.enabled", true);\n')
         (self.profile / 'calendar-data').mkdir()
         self.database = self.profile / 'calendar-data/cache.sqlite'
@@ -220,53 +221,40 @@ class ThunderbirdCalendar(unittest.TestCase):
         with (self.profile / 'prefs.js').open('a') as stream:
             stream.write('user_pref("calendar.registry.work.cache.enabled", false);\n')
 
-    def test_refresh_asks_once_and_remembers_calendar_specific_consent(self):
+    def test_setup_pending_until_restart_and_cache_is_readable(self):
         self.uncached()
-        state = self.home / 'state'
-        with patch.object(calendar, 'thunderbird_installed', return_value=True), \
-             patch.object(calendar, 'approve_cache', return_value=True) as ask, \
-             patch.object(calendar.shutil, 'which', return_value=None):
-            self.assertTrue(calendar.check_offline_cache(self.home, state))
-            self.assertFalse(calendar.check_offline_cache(self.home, state))
-            ask.assert_called_once_with(1)
-            with (self.profile / 'prefs.js').open('a') as stream:
-                stream.write('user_pref("calendar.registry.new.type", "caldav");\n')
-            ask.return_value = False
-            self.assertFalse(calendar.check_offline_cache(self.home, state))
-            self.assertEqual(ask.call_count, 2)
-            self.assertNotIn('calendar.registry.new', (self.profile / 'user.js').read_text())
+        self.assertTrue(self.read()['needs_offline'])
+        self.assertTrue(calendar.enable_offline_cache(self.home))
+        self.assertEqual(self.read()['setup_pending'], 'Restart Thunderbird to sync')
+        with (self.profile / 'prefs.js').open('a') as stream:
+            stream.write('user_pref("calendar.registry.work.cache.enabled", true);\n')
+        self.assertIn('Waiting for Thunderbird', self.read()['setup_pending'])
+        self.event(NOW.replace(hour=10))
+        self.assertNotIn('setup_pending', self.read())
+        self.assertEqual(self.read()['events'][0]['title'], 'Planning')
 
-    def test_absent_thunderbird_or_declined_consent_does_not_change_settings(self):
+    def test_ambiguous_profile_requires_an_explicit_selection(self):
+        other = self.profile.parent / 'other'
+        other.mkdir()
+        (other / 'prefs.js').write_bytes((self.profile / 'prefs.js').read_bytes())
         self.uncached()
-        for installed in (False, True):
-            with patch.object(calendar, 'thunderbird_installed', return_value=installed), \
-                 patch.object(calendar, 'approve_cache', return_value=False) as ask:
-                self.assertFalse(calendar.check_offline_cache(self.home, self.home / 'state'))
-                self.assertEqual(ask.call_count, int(installed))
-                self.assertFalse((self.profile / 'user.js').exists())
+        result = self.read()
+        self.assertEqual(len(result['profiles']), 2)
+        with self.assertRaises(ValueError):
+            calendar.enable_offline_cache(self.home)
+        self.assertFalse((self.profile / 'user.js').exists())
+        identifier = next(item['id'] for item in result['profiles'] if item['label'] == 'chosen')
+        self.assertTrue(calendar.enable_offline_cache(self.home, profile_id=identifier))
+        self.assertFalse((other / 'user.js').exists())
 
-    def test_headless_refresh_never_implies_consent(self):
-        with patch.dict(calendar.os.environ, {'WAYLAND_DISPLAY': '', 'DISPLAY': ''}), \
-             patch.object(calendar.subprocess, 'run') as command:
-            self.assertFalse(calendar.approve_cache(1))
-            command.assert_not_called()
-
-    def test_parallel_refresh_does_not_open_second_dialog(self):
+    def test_symlinked_preferences_are_not_edited(self):
         self.uncached()
-        with patch.object(calendar, 'thunderbird_installed', return_value=True), \
-             patch.object(calendar.fcntl, 'flock', side_effect=BlockingIOError), \
-             patch.object(calendar, 'approve_cache') as ask:
-            self.assertFalse(calendar.check_offline_cache(self.home, self.home / 'state'))
-            ask.assert_not_called()
-
-    def test_only_explicit_enable_selection_grants_consent(self):
-        with patch.dict(calendar.os.environ, {'DISPLAY': ':1'}), \
-             patch.object(calendar.shutil, 'which', return_value='/usr/bin/rofi'), \
-             patch.object(calendar.subprocess, 'run') as command:
-            for code, output, expected in [(0, '0', False), (1, '1', False), (0, '1', True), (0, 'yes', False)]:
-                command.return_value.returncode = code
-                command.return_value.stdout = output
-                self.assertEqual(calendar.approve_cache(1), expected)
+        external = self.home / 'external.js'
+        external.write_text('user_pref("unrelated", true);\n')
+        (self.profile / 'user.js').symlink_to(external)
+        with self.assertRaises(OSError):
+            calendar.enable_offline_cache(self.home)
+        self.assertEqual(external.read_text(), 'user_pref("unrelated", true);\n')
 
     def test_monthly_ordinal_rules_use_the_bundled_recurrence_engine(self):
         start = datetime(2026, 10, 5, 9, tzinfo=UTC)

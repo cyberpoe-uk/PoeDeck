@@ -266,8 +266,10 @@ class Collectors:
         args = COMMANDS[source]
         argv = [self.root / 'scripts' / args[0], *args[1:]]
         if args[0].endswith('.py'): argv.insert(0, sys.executable)
-        if source == 'calendar' and not (self.root / 'scripts/thunderbird-calendar.py').is_file():
-            raise RuntimeError('Thunderbird calendar helper is not installed.')
+        if source == 'calendar':
+            profile = read_json(self.root / 'state/calendar-profile.json', {}).get('profile')
+            if isinstance(profile, str) and profile:
+                argv.extend(['--profile', profile])
         try:
             output = self.run(argv, timeout=95 if source == 'updates' else 8)
         except (OSError, RuntimeError) as exc:
