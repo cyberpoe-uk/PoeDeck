@@ -2,6 +2,9 @@ import importlib.util
 import json
 import os
 import socket
+import signal
+import shutil
+from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import unittest
@@ -23,6 +26,9 @@ class DashboardControl(unittest.TestCase):
         home = patch.object(c.Path, 'home', return_value=Path(temporary.name))
         home.start()
         self.addCleanup(home.stop)
+        prepare = patch.object(c, 'prepare_update', return_value=False)
+        prepare.start()
+        self.addCleanup(prepare.stop)
 
     def test_disable_enable_preserves_settings_and_stops_only_its_native_surface(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -245,10 +251,12 @@ class DashboardControl(unittest.TestCase):
             root, cache = self.update_fixture(tmp, disabled=True, rail=True)
             settings = (root / 'dashboard.json').read_bytes()
             versions = []
-            def launch(install, _log):
+            @contextmanager
+            def launch(install, _log, _lock):
                 versions.append((install / 'poedeck.py').read_text())
                 if versions[-1] == 'new release':
                     raise RuntimeError('The replacement dashboard did not respond through its GTK event loop.')
+                yield
             with patch.object(c, 'update_cache', return_value=cache), \
                  patch.object(c, 'install_update', side_effect=self.prepare_candidate), \
                  patch.object(c, 'stop_old_surface', return_value=True), \
@@ -260,7 +268,7 @@ class DashboardControl(unittest.TestCase):
             self.assertEqual((root / 'state/history.sqlite3').read_bytes(), b'old history schema')
             self.assertTrue((root / 'disabled').exists())
             self.assertTrue(c.rail_enabled(root))
-            self.assertTrue(list(Path(tmp).glob('.poedeck-update-*/failed/poedeck.py')))
+            self.assertTrue(list(Path(tmp).glob('.poedeck-update-*/previous/poedeck.py')))
             state = json.loads((cache / 'update-status.json').read_text())
             self.assertEqual(state['state'], 'failed')
             self.assertIn('Previous dashboard restarted.', state['detail'])
@@ -338,15 +346,12 @@ class DashboardControl(unittest.TestCase):
             self.assertTrue((root / 'disabled').exists())
             self.assertEqual(json.loads((cache / 'update-status.json').read_text())['state'], 'complete')
 
-    def test_installer_streams_progress_and_keeps_failure_output(self):
+    def test_installer_reports_progress_and_keeps_failure_output(self):
         for code in (0, 42):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / 'scripts').mkdir()
-                (root / 'scripts/update.sh').write_text(
-                    'echo POEDECK_UPDATE_STAGE=download\n'
-                    'echo POEDECK_UPDATE_STAGE=install\n'
-                    'echo installer-details >&2\nexit ' + str(code) + '\n')
+                (root / 'scripts/update.sh').write_text('echo installer-details >&2\nexit ' + str(code) + '\n')
                 with patch.object(c, 'update_cache', return_value=root / 'cache'), \
                      patch.object(c, 'update_status', wraps=c.update_status) as status, \
                      (root / 'test.log').open('w') as log:
@@ -355,8 +360,106 @@ class DashboardControl(unittest.TestCase):
                             c.install_update(root, root / 'candidate', log)
                     else:
                         c.install_update(root, root / 'candidate', log)
-                self.assertEqual([call.args[1] for call in status.call_args_list], ['Downloading', 'Installing'])
+                self.assertEqual(status.call_args.args[1], 'Installing')
                 self.assertIn('installer-details', (root / 'test.log').read_text())
+
+    def test_sigkill_on_either_side_of_swap_recovers_on_normal_start(self):
+        for after_exchange in (False, True):
+            with self.subTest(after_exchange=after_exchange), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, _ = self.update_fixture(home, disabled=True, rail=True)
+                (root / 'settings.json').write_text('{"name":"Preserve"}')
+                (root / 'poedeck.py').write_text('print("working")')
+                for name in ('start.sh', 'dashboard-control.py'):
+                    shutil.copy2(SCRIPT.parent / name, root / 'scripts' / name)
+                (root / 'scripts/dashboard_native.py').write_text(
+                    'import pathlib, sys\n'
+                    'marker = pathlib.Path(__file__).parents[1] / "launched"\n'
+                    'if "--check" in sys.argv: sys.exit(0)\n'
+                    'if "--control" in sys.argv: sys.exit(0 if marker.exists() else 1)\n'
+                    'marker.touch()\n')
+                saved = {name: (root / name).read_bytes() for name in
+                         ('settings.json', 'dashboard.json', 'disabled', 'state/history.sqlite3')}
+                exchange = c.exchange_installations
+                candidate_started = home / 'candidate-started'
+
+                def interrupt_before_swap(install, stage):
+                    if not after_exchange:
+                        os.kill(os.getpid(), signal.SIGKILL)
+                    exchange(install, stage)
+
+                def candidate(install, stage, log):
+                    self.prepare_candidate(install, stage, log)
+                    (stage / 'poedeck.py').write_text('print("candidate")')
+                    (stage / 'scripts/dashboard_native.py').write_text(
+                        'import pathlib, sys, time\n'
+                        'if "--check" in sys.argv: sys.exit(0)\n'
+                        f'pathlib.Path({str(candidate_started)!r}).touch()\n'
+                        'time.sleep(120)\n')
+
+                def interrupt_before_ready(_install, token=None):
+                    if token and candidate_started.exists():
+                        os.kill(os.getpid(), signal.SIGKILL)
+                    return False
+
+                env = dict(os.environ, XDG_CACHE_HOME=str(home / 'cache'), XDG_CONFIG_HOME=tmp)
+                with patch.dict(os.environ, env), \
+                     patch.object(c, 'install_update', side_effect=candidate), \
+                     patch.object(c, 'exchange_installations', side_effect=interrupt_before_swap), \
+                     patch.object(c, 'surface_ready', side_effect=interrupt_before_ready):
+                    child = os.fork()
+                    if not child:
+                        os._exit(c.run_update(root))
+                    self.assertEqual(os.waitpid(child, 0)[1], signal.SIGKILL,
+                                     (home / 'cache/poedeck/update.log').read_text())
+                self.assertEqual(candidate_started.exists(), after_exchange)
+                self.assertTrue(c.journal_path(root).exists())
+                self.assertEqual((root / 'poedeck.py').read_text() == 'print("candidate")', after_exchange)
+                fake_path = home / 'bin'
+                fake_path.mkdir()
+                fake = fake_path / 'python3'
+                fake.write_text('#!/bin/sh\nexit 99\n')
+                fake.chmod(0o755)
+                env['PATH'] = str(fake_path) + ':' + env['PATH']
+                result = c.subprocess.run(['bash', str(root / 'scripts/start.sh')], env=env, timeout=15)
+                self.assertEqual(result.returncode, 0)
+                self.assertTrue((root / 'launched').exists())
+                self.assertTrue(c.rail_enabled(root))
+                self.assertEqual({name: (root / name).read_bytes() for name in saved}, saved)
+                self.assertFalse(c.journal_path(root).exists())
+                self.assertTrue(list(home.glob('.poedeck-update-*/previous/poedeck.py')))
+                status = json.loads((home / 'cache/poedeck/update-status.json').read_text())
+                self.assertEqual(status['state'], 'failed')
+
+    def test_stalled_download_does_not_stop_or_stage_the_current_dashboard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, cache = self.update_fixture(tmp)
+            (root / 'scripts/update.sh').write_text('sleep 60\n')
+            def short_download(install, transaction, log):
+                c.update_command(install, ['prepare', transaction], log, timeout=.1)
+            with patch.object(c, 'update_cache', return_value=cache), \
+                 patch.object(c, 'prepare_update', side_effect=short_download), \
+                 patch.object(c, 'stop_old_surface') as stop, \
+                 patch.object(c, 'install_update') as install, \
+                 patch.object(c, 'update_notice'):
+                self.assertEqual(c.run_update(root), 1)
+            stop.assert_not_called()
+            install.assert_not_called()
+            self.assertEqual((root / 'poedeck.py').read_text(), 'old release')
+            self.assertIn('timed out', (cache / 'update.log').read_text())
+
+    def test_current_release_never_stops_or_stages_the_dashboard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, cache = self.update_fixture(tmp)
+            with patch.object(c, 'update_cache', return_value=cache), \
+                 patch.object(c, 'prepare_update', return_value=True), \
+                 patch.object(c, 'stop_old_surface') as stop, \
+                 patch.object(c, 'install_update') as install, \
+                 patch.object(c, 'update_notice'):
+                self.assertEqual(c.run_update(root), 0)
+            stop.assert_not_called()
+            install.assert_not_called()
+            self.assertEqual(json.loads((cache / 'update-status.json').read_text())['stage'], 'Up to date')
 
     def test_duplicate_background_updates_do_not_run_installer(self):
         with tempfile.TemporaryDirectory() as tmp:

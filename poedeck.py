@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """PoeDeck installer and management CLI; Python standard library only."""
 import argparse
 import datetime
@@ -23,7 +23,7 @@ THEME_BEGIN, THEME_END = '# BEGIN POEDECK', '# END POEDECK'
 SESSION_SERVICE = 'poedeck-session.service'
 SERVICE_HEADER = '# Managed by PoeDeck\n'
 PACKAGES = (SOURCE / 'pacman-packages.txt').read_text().splitlines()
-CORE_COMMANDS = ('bash', 'python3', 'flock', 'setsid', 'realpath', 'dirname', 'mkdir', 'sleep')
+CORE_COMMANDS = ('bash', '/usr/bin/python3', 'flock', 'setsid', 'realpath', 'dirname', 'mkdir', 'sleep', 'timeout')
 OPTIONAL_COMMANDS = {
     'ip': 'network details', 'jq': 'network details', 'free': 'memory figures',
     'gio': 'launching desktop applications', 'checkupdates': 'Arch update counts',
@@ -255,7 +255,7 @@ def render(root, *, installed_root=None):
     print(f'Rendered GTK integration in {root}')
 
 
-def dependencies(dry_run=False):
+def dependencies(dry_run=False, *, integrate=True):
     if apt_platform():
         packages = (SOURCE / 'apt-packages.txt').read_text().splitlines()
         print('APT dependencies:', ' '.join(packages), flush=True)
@@ -271,7 +271,8 @@ def dependencies(dry_run=False):
         return
     if not shutil.which('pacman'):
         raise RuntimeError('Automatic dependency installation supports Arch-based systems only.')
-    missing = [p for p in PACKAGES if subprocess.run(['pacman', '-Q', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
+    packages = [*PACKAGES, 'hyprland'] if integrate else PACKAGES
+    missing = [p for p in packages if subprocess.run(['pacman', '-Q', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
     if missing:
         argv = ['sudo', 'pacman', '-S', '--needed', *missing]
         print('Dependencies:', shlex.join(argv), flush=True)
@@ -297,7 +298,7 @@ def doctor(root):
     except (OSError, subprocess.SubprocessError) as exc:
         stderr = getattr(exc, 'stderr', None)
         detail = stderr.strip().splitlines()[-1] if isinstance(stderr, str) and stderr.strip() else ''
-        failures.append('Check GTK 3, PyGObject, Cairo, GTK Layer Shell and the bundled dashboard font'
+        failures.append('Check GTK 3, PyGObject, Cairo and the bundled dashboard font'
                         + (f': {detail}' if detail else ''))
     for command in CORE_COMMANDS:
         found = shutil.which(command)
@@ -314,23 +315,40 @@ def doctor(root):
         except (OSError, ValueError):
             manifest = {}
             failures.append('Install manifest could not be read')
+    try:
+        probe = run([sys.executable, root / 'scripts/dashboard_native.py', '--check-session'],
+                    capture_output=True, text=True, timeout=5)
+        capabilities = json.loads(probe.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        capabilities = {}
+    display = capabilities.get('basic_window')
+    layer_shell = capabilities.get('layer_shell')
+    print('Basic GTK window: ' + ('display available' if display else 'no usable display in this session'))
+    if layer_shell:
+        print('Standalone dock / Apps rail: layer-shell available')
+    else:
+        reason = ('GTK Layer Shell typelib missing' if capabilities.get('layer_shell_installed') is False
+                  else 'layer-shell unavailable in this session')
+        print(f'Standalone dock / Apps rail: {reason}')
     integrated = bool(manifest.get('hyprland_config'))
+    workspace = 'not configured'
     if integrated:
         if not shutil.which('hyprctl'):
-            limitations.append('Hyprland not installed; workspace integration unavailable')
+            workspace = 'hyprctl missing'
         elif not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
-            limitations.append('Hyprland workspace integration is not available in this session')
+            workspace = 'no Hyprland session'
         else:
             try:
                 version = run(['hyprctl', 'version', '-j'], capture_output=True, text=True, timeout=3)
                 data = json.loads(version.stdout)
                 match = re.search(r'(\d+)\.(\d+)', data.get('version', '') or data.get('tag', ''))
                 if not match or tuple(map(int, match.groups())) < (0, 55):
-                    limitations.append('Workspace integration needs Hyprland 0.55+ with Lua')
+                    workspace = 'requires Hyprland 0.55+ with Lua'
+                else:
+                    workspace = 'configured, Hyprland session reachable'
             except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
-                limitations.append('Hyprland workspace integration is temporarily unavailable')
-    else:
-        limitations.append('Hyprland integration not configured')
+                workspace = 'session query failed'
+    print(f'Hyprland workspace integration: {workspace}')
     if (root / 'settings.json').exists():
         try:
             cfg = settings(root)
@@ -475,7 +493,7 @@ def install(args, root):
             raise RuntimeError('An existing Hyprland Lua configuration is required. Start Hyprland once or use --hyprland-config PATH / --no-integrate.')
     if args.dry_run:
         if not args.skip_deps:
-            dependencies(True)
+            dependencies(True, integrate=not args.no_integrate)
         print(f'Would back up and install into {root}; preserve settings, palette and state.')
         print(f'Would install CLI: {binpath}')
         print('No integration requested.' if args.no_integrate else f'Would append a managed block to {hypr}')
@@ -484,7 +502,7 @@ def install(args, root):
         return
     show_install_progress(0, 'Preparing dependencies' if not args.skip_deps else 'Using installed dependencies')
     if not args.skip_deps:
-        dependencies()
+        dependencies(integrate=not args.no_integrate)
     show_install_progress(1, 'Backing up existing settings')
     # Versioned snapshots are never overwritten; uninstall does not delete user data.
     backup = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeck/backups' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -581,12 +599,13 @@ def install(args, root):
         finally:
             sys.path.pop(0)
     shutil.copy2(SOURCE / 'poedeck.py', root / 'poedeck.py')
-    shutil.copy2(SOURCE / 'pacman-packages.txt', root / 'pacman-packages.txt')
+    for manifest_name in ('pacman-packages.txt', 'apt-packages.txt'):
+        shutil.copy2(SOURCE / manifest_name, root / manifest_name)
     show_install_progress(3, 'Configuring launchers and desktop integration')
     render(root, installed_root=getattr(args, 'update_target', None) if staged else None)
     if not args.no_integrate:
         run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
-    cli = '#!/usr/bin/env bash\nexec python3 ' + shlex.quote(str(root / 'poedeck.py')) + ' --root ' + shlex.quote(str(root)) + ' "$@"\n'
+    cli = '#!/usr/bin/env bash\nexec /usr/bin/python3 ' + shlex.quote(str(root / 'poedeck.py')) + ' --root ' + shlex.quote(str(root)) + ' "$@"\n'
     if not staged:
         atomic(binpath, cli, 0o755)
     manifest_path = root / 'install.json'
@@ -759,6 +778,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.executable != '/usr/bin/python3':
+        os.execv('/usr/bin/python3', ['/usr/bin/python3', *sys.argv])
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:

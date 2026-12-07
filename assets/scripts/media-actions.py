@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Seek and resume Spotify without taking focus from the dashboard."""
 import argparse
 import configparser

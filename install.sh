@@ -13,7 +13,7 @@ if poedeploy_detect_os && [[ "$POE_BACKEND" == apt ]]; then
     fi
     exec /usr/bin/python3 ./poedeck.py install "$@"
 fi
-if ! command -v python3 >/dev/null; then
+if [[ ! -x /usr/bin/python3 ]]; then
     if [[ " $* " == *" --dry-run "* || " $* " == *" --skip-deps "* ]]; then
         echo 'Python 3 is required. Install it with: sudo pacman -S --needed python' >&2
         exit 1
@@ -21,4 +21,4 @@ if ! command -v python3 >/dev/null; then
     command -v pacman >/dev/null || { echo 'Automatic installation requires Arch Linux.' >&2; exit 1; }
     sudo pacman -S --needed python
 fi
-exec python3 ./poedeck.py install "$@"
+exec /usr/bin/python3 ./poedeck.py install "$@"

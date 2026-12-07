@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Read CPU package/core sensors without waking discrete graphics."""
 import json
 from pathlib import Path

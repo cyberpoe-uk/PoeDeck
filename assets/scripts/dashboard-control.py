@@ -1,12 +1,14 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Persistent dashboard controls for QuickShell, Waybar and the installer."""
 import argparse
 from contextlib import contextmanager
+import ctypes
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import signal
 import shutil
@@ -69,7 +71,7 @@ def switch(root, action):
 
 
 def module(root):
-    command = shlex.join(['python3', str(root / 'scripts/dashboard-control.py'), '--root', str(root)])
+    command = shlex.join(['/usr/bin/python3', str(root / 'scripts/dashboard-control.py'), '--root', str(root)])
     return {'exec-if': shlex.join(['test', '-f', str(root / 'scripts/start.sh')]), 'exec': command + ' status', 'return-type': 'json', 'interval': 2,
             'on-click': command + ' toggle', 'format': ' {text} ', 'escape': True}
 
@@ -147,26 +149,114 @@ def terminate_child(process):
             process.wait(timeout=5)
 
 
-def install_update(root, stage, log):
-    stages = {'download': ('Downloading', .2), 'install': ('Installing', .6)}
-    with subprocess.Popen(['bash', str(root / 'scripts/update.sh'), str(stage), str(root)],
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True, cwd=Path.home(),
-                          start_new_session=True) as process:
+def update_command(root, args, log, timeout):
+    # The child watchdog also bounds work if the updater itself is killed.
+    command = ['timeout', '--kill-after=5s', str(timeout), 'bash', str(root / 'scripts/update.sh'), *map(str, args)]
+    with subprocess.Popen(command,
+                          stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                          cwd=Path.home(), start_new_session=True) as process:
         try:
-            for line in process.stdout:
-                log.write(line)
-                log.flush()
-                phase = line.strip().removeprefix('POEDECK_UPDATE_STAGE=')
-                if line.startswith('POEDECK_UPDATE_STAGE=') and phase in stages:
-                    name, progress = stages[phase]
-                    update_status('running', name, progress)
-            code = process.wait()
+            code = process.wait(timeout=timeout + 6)
         except BaseException:
             terminate_child(process)
             raise
+    if code == 124:
+        raise RuntimeError(f'{args[0].capitalize()} timed out after {timeout} seconds.')
     if code:
-        raise RuntimeError(f'Installer exited with status {code}')
+        raise RuntimeError(f'{args[0].capitalize()} exited with status {code}')
+
+
+def prepare_update(root, transaction, log):
+    update_status('running', 'Downloading', .2)
+    update_command(root, ['prepare', transaction], log, timeout=120)
+    _, tag, commit = (transaction / 'release').read_text().splitlines()
+    manifest = root / 'install.json'
+    installed = json.loads(manifest.read_text()).get('installation', {}) if manifest.is_file() else {}
+    return (tag, commit) == (installed.get('version'), installed.get('commit'))
+
+
+def install_update(root, stage, log):
+    update_status('running', 'Installing', .6)
+    update_command(root, ['install', stage.parent, stage], log, timeout=180)
+
+
+def sync_path(path):
+    with path.open('rb') as stream:
+        os.fsync(stream.fileno())
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_installation(path):
+    for directory, _, files in os.walk(path, topdown=False):
+        for name in files:
+            file = Path(directory, name)
+            if stat.S_ISREG(file.lstat().st_mode):
+                sync_path(file)
+        sync_directory(directory)
+
+
+def exchange_installations(root, other):
+    # Both directories live on the same filesystem. An atomic exchange keeps
+    # the normal CLI and login launcher reachable even during a power failure.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(-100, os.fsencode(root), -100, os.fsencode(other), 2):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    sync_directory(root.parent)
+    sync_directory(other.parent)
+
+
+def journal_path(root):
+    return root.with_name(f'.{root.name}-update.json')
+
+
+def record_swap(root, stage):
+    sync_directory(stage.parent)
+    path = journal_path(root)
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump({'transaction': stage.parent.name, 'working_inode': root.stat().st_ino}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+            sync_directory(path.parent)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def clear_swap(root):
+    journal_path(root).unlink()
+    sync_directory(root.parent)
+
+
+def recover_swap(root):
+    path = journal_path(root)
+    if not path.exists():
+        return ''
+    record = json.loads(path.read_text())
+    name = record['transaction']
+    if not re.fullmatch(r'\.poedeck-update-[a-z0-9_]+', name):
+        raise RuntimeError('Invalid PoeDeck update recovery record.')
+    previous = root.parent / name / 'previous'
+    restored = root.stat().st_ino != record['working_inode']
+    if restored:
+        if previous.stat().st_ino != record['working_inode']:
+            raise RuntimeError('Cannot locate the previous PoeDeck installation.')
+        stop_old_surface(root)
+        exchange_installations(root, previous)
+    recovery = 'restored' if restored else 'retained'
+    detail = f'Previous installation {recovery} after an interrupted update. Transaction files: {previous.parent}.'
+    update_status('failed', 'Interrupted update recovered', 0, detail)
+    clear_swap(root)
+    return detail
 
 
 def control_reply(root, command, *, allow_missing=False):
@@ -226,24 +316,52 @@ def copy_installation(root, stage):
     shutil.copytree(root, stage, symlinks=True, ignore=exclude)
 
 
-def launch_checked(root, log):
+def guard_candidate(root, fd, token):
+    # Keep the inherited update lock until a dead updater's candidate is gone.
+    with os.fdopen(fd, 'rb') as control:
+        process = subprocess.Popen(['bash', str(root / 'scripts/start.sh'), '--update-candidate'],
+                                   stdin=subprocess.DEVNULL, cwd=Path.home(), start_new_session=True,
+                                   env=dict(os.environ, POEDECK_READY_TOKEN=token))
+        handed_off = False
+        try:
+            while process.poll() is None:
+                if select.select([control], [], [], .1)[0]:
+                    handed_off = control.read(1) == b'1'
+                    return 0
+            return process.returncode
+        finally:
+            if not handed_off:
+                terminate_child(process)
+
+
+@contextmanager
+def launch_checked(root, log, lock_fd):
     token = uuid.uuid4().hex
-    process = subprocess.Popen(['bash', str(root / 'scripts/start.sh'), '--update-candidate'],
-                               stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                               cwd=Path.home(), start_new_session=True,
-                               env=dict(os.environ, POEDECK_READY_TOKEN=token))
+    reader, writer = os.pipe()
     try:
+        try:
+            process = subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), '--root', str(root),
+                 'update-guard', '--guard-fd', str(reader), '--token', token],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=Path.home(),
+                start_new_session=True, pass_fds=(reader, lock_fd))
+        finally:
+            os.close(reader)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError(f'Dashboard exited before it was ready (status {process.returncode}).')
             if surface_ready(root, token) and process.poll() is None:
-                return process
+                break
             time.sleep(.1)
-        raise RuntimeError('The replacement dashboard did not respond through its GTK event loop.')
-    except BaseException:
-        terminate_child(process)
-        raise
+        else:
+            raise RuntimeError('The replacement dashboard did not respond through its GTK event loop.')
+        yield
+        os.write(writer, b'1')
+    finally:
+        os.close(writer)
+        if 'process' in locals():
+            process.wait(timeout=12)
 
 
 class InterruptedUpdate(RuntimeError):
@@ -282,20 +400,25 @@ def run_update(root):
         with (log_path.open('w') as log, update_signals()):
             log_path.chmod(0o600)
             transaction = None
-            previous = None
             was_running = False
-            candidate_process = None
             try:
-                update_status('running', 'Starting', .05)
                 if not root.is_dir() or root == root.parent or cache.is_relative_to(root):
                     raise RuntimeError('The update requires an installed dashboard and a separate cache directory.')
-                was_running = surface_ready(root)
-                was_running = stop_old_surface(root) or was_running
-                keep_running = not (root / 'disabled').exists() or rail_enabled(root)
+                recover_swap(root)
                 transaction = Path(tempfile.mkdtemp(prefix='.poedeck-update-', dir=root.parent))
                 print(f'Update transaction: {transaction}', file=log, flush=True)
-                stage = transaction / 'candidate'
-                previous = transaction / 'previous'
+                stage = transaction / 'previous'
+                record_swap(root, stage)
+                if prepare_update(root, transaction, log):
+                    clear_swap(root)
+                    shutil.rmtree(transaction)
+                    update_status('complete', 'Up to date', 1)
+                    update_notice('PoeDeck is already up to date.')
+                    return 0
+                # Snapshot only after shutdown, so edits made during the fetch
+                # and SQLite writes are captured in the candidate and backup.
+                was_running = stop_old_surface(root)
+                keep_running = not (root / 'disabled').exists() or rail_enabled(root)
                 copy_installation(root, stage)
                 install_update(root, stage, log)
                 for name in ('poedeck.py', 'scripts/start.sh', 'scripts/dashboard_native.py'):
@@ -303,38 +426,33 @@ def run_update(root):
                         raise RuntimeError(f'Candidate is missing {name}.')
                 if (stage / 'disabled').exists() != (root / 'disabled').exists() or rail_enabled(stage) != rail_enabled(root):
                     raise RuntimeError('Candidate changed dashboard or standalone Apps rail availability.')
-                root.rename(previous)
-                stage.rename(root)
+                sync_installation(root)
+                sync_installation(stage)
+                sync_directory(transaction)
+                exchange_installations(root, stage)
                 if keep_running:
                     update_status('running', 'Restarting', .9)
-                    candidate_process = launch_checked(root, log)
-                print(f'Previous installation retained at {previous}', file=log)
-            except (OSError, RuntimeError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
+                    with launch_checked(root, log, lock.fileno()):
+                        clear_swap(root)
+                else:
+                    clear_swap(root)
+                print(f'Previous installation retained at {stage}', file=log)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
                 print(str(exc), file=log, flush=True)
                 try:
-                    if candidate_process is not None:
-                        terminate_child(candidate_process)
-                    if previous is not None and previous.exists():
-                        if root.exists():
-                            root.rename(transaction / 'failed')
-                        previous.rename(root)
-                        recovery = 'Previous installation restored.'
-                    else:
-                        recovery = 'Previous installation was not replaced.'
+                    recovery = recover_swap(root) or 'Previous installation was not replaced.'
                     if was_running and not surface_ready(root):
-                        launch_checked(root, log)
-                        recovery += ' Previous dashboard restarted.'
-                except (OSError, RuntimeError, subprocess.SubprocessError) as recovery_error:
-                    recovery = (f'Recovery could not finish: {recovery_error}. '
-                                f'Keep transaction files at {transaction or root.parent}; '
-                                'see the recovery guide before retrying.')
+                        with launch_checked(root, log, lock.fileno()):
+                            recovery += ' Previous dashboard restarted.'
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as recovery_error:
+                    recovery = f'Recovery could not finish: {recovery_error}. Keep transaction files.'
                 retained = f' Transaction files: {transaction}.' if transaction else ''
                 detail = f'{exc} {recovery}{retained} Log: {log_path}'
                 print(detail, file=log, flush=True)
                 update_status('failed', 'Update failed', 0, detail)
                 update_notice(detail, failed=True)
                 return 1
-        update_status('complete', 'Updated', 1, f'Previous installation retained at {previous}.')
+        update_status('complete', 'Updated', 1, f'Previous installation retained at {stage}.')
         update_notice('Updated successfully.')
         return 0
 
@@ -343,7 +461,7 @@ def install_waybar(root, config):
     text = config.read_text()
     slug = DASHBOARD_ID
     name = 'custom/' + slug
-    command = shlex.join(['python3', str(root / 'scripts/dashboard-control.py'), '--root', str(root)])
+    command = shlex.join(['/usr/bin/python3', str(root / 'scripts/dashboard-control.py'), '--root', str(root)])
     entries = {name: module(root), name + '-update': {
         'exec-if': shlex.join(['test', '-f', str(root / 'scripts/start.sh')]),
         'exec': "printf '↻'", 'interval': 60, 'format': ' {} ',
@@ -452,10 +570,20 @@ def install_quickshell(root, statusbar=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument('action', choices=['status', 'rail-enabled', 'toggle', 'enable', 'disable', 'waybar', 'quickshell', 'update', 'update-run'])
+    parser.add_argument('action', choices=['status', 'rail-enabled', 'toggle', 'enable', 'disable', 'waybar', 'quickshell', 'update', 'update-run', 'update-guard', 'recover-update'])
     parser.add_argument('--config', type=Path)
+    parser.add_argument('--guard-fd', type=int, help=argparse.SUPPRESS)
+    parser.add_argument('--token', help=argparse.SUPPRESS)
     args = parser.parse_args()
     root = args.root.expanduser().resolve()
+    if args.action == 'update-guard':
+        return guard_candidate(root, args.guard_fd, args.token)
+    if args.action == 'recover-update':
+        if journal_path(root).exists():
+            # start.sh holds the update lock exclusively during recovery.
+            print(recover_swap(root), flush=True)
+            return 75  # Reload the restored launcher on disk.
+        return 0
     if args.action == 'rail-enabled':
         raise SystemExit(0 if rail_enabled(root) else 1)
     if args.action == 'status':

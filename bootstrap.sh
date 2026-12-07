@@ -21,7 +21,7 @@ poedeck_prepare_release() {
     [[ -n "$selected" ]] || { echo 'No stable PoeDeck release tag was found.' >&2; return 1; }
     read -r POEDECK_RELEASE_OBJECT ref <<< "$selected"
     POEDECK_RELEASE_TAG=${ref#refs/tags/}
-    POEDECK_RELEASE_DIR=$(mktemp -d -t poedeck-release-XXXXXXXX) || return 1
+    POEDECK_RELEASE_DIR=$(mktemp -d -p "${POEDECK_RELEASE_PARENT:-${TMPDIR:-/tmp}}" poedeck-release-XXXXXXXX) || return 1
     if ! git -C "$POEDECK_RELEASE_DIR" init -q ||
        ! git -C "$POEDECK_RELEASE_DIR" fetch -q --depth=1 "$repository" "$ref:$ref"; then
         poedeck_release_cleanup; return 1

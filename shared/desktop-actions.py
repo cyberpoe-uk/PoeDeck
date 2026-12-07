@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Recent desktop applications and calendar/MPRIS activation for PoeDeck."""
 import argparse
 import configparser

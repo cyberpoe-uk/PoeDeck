@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Rofi package browser. Browsing is unprivileged; transactions run in a terminal."""
 import argparse
 import configparser

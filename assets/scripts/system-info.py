@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Small, dependency-free system summary for PoeDeck."""
 import json
 import os

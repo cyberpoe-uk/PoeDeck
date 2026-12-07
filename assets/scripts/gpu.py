@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """NVIDIA first, then the first AMD DRM device exposing gpu_busy_percent."""
 import json
 import argparse

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Observe the dashboard monitor without hiding it on temporary IPC failures."""
 import argparse
 import json

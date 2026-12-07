@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """System batteries and OS estimates, without deriving remaining time."""
 import math
 from pathlib import Path

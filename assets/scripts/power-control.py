@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Event-driven power policy, independent of dashboard visibility and refreshes."""
 import argparse
 import asyncio

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Read upcoming events from Thunderbird's enabled local calendars without syncing."""
 import argparse
 import configparser

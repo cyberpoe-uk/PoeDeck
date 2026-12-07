@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Return the ten busiest processes without exposing their arguments."""
 import json
 import os

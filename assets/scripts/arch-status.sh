@@ -38,7 +38,7 @@ case "${1:-system}" in
             fi
             exit 0
         fi
-        exec python3 "$(dirname -- "$0")/package-updates.py" --count ;;
+        exec /usr/bin/python3 "$(dirname -- "$0")/package-updates.py" --count ;;
     ram) free | awk '/Mem:/ {if ($2>0) printf "%.0f\n", $3/$2*100; else print 0}' ;;
     *) exit 2 ;;
 esac

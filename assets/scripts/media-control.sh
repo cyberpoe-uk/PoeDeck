@@ -13,14 +13,14 @@ case "${1:-}" in
         done < <(playerctl -l 2>/dev/null)
         if [[ -z "$selected" || ( "$1" == play-pause && "$selected_status" == Stopped ) ]]; then
             if [[ "$1" == play-pause ]]; then
-                nohup python3 "$(dirname "$(realpath "$0")")/media-actions.py" resume >/dev/null 2>&1 &
+                nohup /usr/bin/python3 "$(dirname "$(realpath "$0")")/media-actions.py" resume >/dev/null 2>&1 &
             fi
             exit 0
         fi
         exec playerctl -p "$selected" "$1"
         ;;
     spotify|open)
-        exec python3 "$(dirname "$(realpath "$0")")/desktop.py" media
+        exec /usr/bin/python3 "$(dirname "$(realpath "$0")")/desktop.py" media
         ;;
     *) exit 2 ;;
 esac

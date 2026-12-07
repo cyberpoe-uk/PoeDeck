@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """List pending Arch repository and AUR package updates without installing them."""
 import argparse
 import subprocess

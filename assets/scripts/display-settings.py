@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Open appearance controls on the dashboard workspace."""
 from pathlib import Path
 import socket

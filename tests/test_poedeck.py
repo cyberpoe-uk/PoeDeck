@@ -403,12 +403,33 @@ class Installation(unittest.TestCase):
         output = io.StringIO()
         with patch.object(poedeck, 'apt_platform', return_value=False), \
              patch.object(poedeck.shutil, 'which', side_effect=lambda name: name if name in poedeck.CORE_COMMANDS else None), \
-             patch.object(poedeck, 'run') as check, redirect_stdout(output):
+             patch.object(poedeck, 'run', return_value=subprocess.CompletedProcess([], 0, '{}', '')) as check, redirect_stdout(output):
             self.assertEqual(poedeck.doctor(self.root), 0)
-        check.assert_called_once()
+        self.assertEqual(check.call_count, 2)
         self.assertIn('Optional limitations:', output.getvalue())
-        self.assertIn('Hyprland integration not configured', output.getvalue())
+        self.assertIn('Hyprland workspace integration: not configured', output.getvalue())
         self.assertIn('timeshift not installed', output.getvalue())
+
+    def test_arch_no_integrate_skips_hyprland_and_optional_tools(self):
+        with patch.object(poedeck, 'apt_platform', return_value=False), \
+             patch.object(poedeck.shutil, 'which', return_value='/usr/bin/pacman'), \
+             patch.object(poedeck.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as run:
+            poedeck.dependencies(True, integrate=False)
+        packages = {call.args[0][-1] for call in run.call_args_list}
+        self.assertIn('python-gobject', packages)
+        self.assertTrue(packages.isdisjoint({'hyprland', 'kitty', 'matugen', 'rofi'}))
+
+    def test_installed_cli_ignores_path_python(self):
+        self.install()
+        binpath = self.home / '.local/bin'
+        impostor = binpath / 'python3'
+        impostor.write_text('#!/bin/sh\nexit 88\n')
+        impostor.chmod(0o755)
+        result = subprocess.run([str(binpath / 'poedeck'), '--help'],
+                                env=dict(os.environ, PATH=str(binpath) + ':' + os.environ['PATH']),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('usage: poedeck', result.stdout)
 
     def test_doctor_does_not_hide_a_core_startup_error(self):
         self.root.mkdir()

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Return the most relevant MPRIS player's state for the PoeDeck media card."""
 import json
 import hashlib

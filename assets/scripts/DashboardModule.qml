@@ -61,7 +61,7 @@ Item {
             id: toggleButton
             property bool focused: false
             function activate(): void {
-                Quickshell.execDetached(["python3", dashboardControls.dashboardRoot + "/scripts/dashboard-control.py",
+                Quickshell.execDetached(["/usr/bin/python3", dashboardControls.dashboardRoot + "/scripts/dashboard-control.py",
                                          "--root", dashboardControls.dashboardRoot, "toggle"])
             }
             implicitWidth: 34; implicitHeight: 28; radius: 14
@@ -122,7 +122,7 @@ Item {
             function activate(): void {
                 if (dashboardControls.updating) return
                 dashboardControls.pendingUntil = Date.now() / 1000 + 3
-                Quickshell.execDetached(["python3", dashboardControls.dashboardRoot + "/scripts/dashboard-control.py",
+                Quickshell.execDetached(["/usr/bin/python3", dashboardControls.dashboardRoot + "/scripts/dashboard-control.py",
                                          "--root", dashboardControls.dashboardRoot, "update"])
             }
             implicitWidth: dashboardControls.showUpdateStatus ? 136 : 32; implicitHeight: 28; radius: 14

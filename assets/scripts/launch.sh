@@ -31,6 +31,6 @@ case "$1" in
         if [[ $("$(dirname -- "$0")/arch-status.sh" backend) == apt ]]; then
             exec kitty --class dashboard-updates sh -c 'printf "Updates from the local APT index\n"; apt list --upgradable; printf "\nPress Enter to close"; read -r answer'
         fi
-        exec kitty --class dashboard-updates sh -c 'python3 "$1"; printf "\nPress Enter to close"; read -r answer' poedeck-updates "$(dirname -- "$0")/package-updates.py" ;;
+        exec kitty --class dashboard-updates sh -c '/usr/bin/python3 "$1"; printf "\nPress Enter to close"; read -r answer' poedeck-updates "$(dirname -- "$0")/package-updates.py" ;;
     *) exit 2 ;;
 esac

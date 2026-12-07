@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """PoeDeck's editable GTK/Wayland desktop surface."""
 import argparse
 import calendar
@@ -27,8 +27,12 @@ import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('PangoCairo', '1.0')
-gi.require_version('GtkLayerShell', '0.1')
-from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, Pango, PangoCairo, GtkLayerShell
+from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, Pango, PangoCairo
+try:
+    gi.require_version('GtkLayerShell', '0.1')
+    from gi.repository import GtkLayerShell
+except (ImportError, ValueError):
+    GtkLayerShell = None
 
 try:
     gi.require_version('GLibUnix', '2.0')
@@ -1539,7 +1543,7 @@ class Dashboard:
         self.window.connect('destroy',lambda *_:self.quit())
         self.window.connect('key-press-event',self.key_press)
         self.choose_monitor()
-        if not preview and GtkLayerShell.is_supported():
+        if not (preview or smoke) and GtkLayerShell is not None and GtkLayerShell.is_supported():
             GtkLayerShell.init_for_window(self.window)
             GtkLayerShell.set_namespace(self.window,'poedeck')
             GtkLayerShell.set_layer(self.window,GtkLayerShell.Layer.BOTTOM)
@@ -2679,7 +2683,7 @@ class Dashboard:
         return self.window
 
     def apply_dashboard_size(self):
-        if self.preview_window or self.smoke or not GtkLayerShell.is_layer_window(self.window): return
+        if self.tint_window is None: return
         bounds=self.monitor.get_geometry()
         appearance=self.deck_preferences['appearance']
         horizontal=round(bounds.width*(1-appearance.get('dashboard_width',100)/100)/2)
@@ -6503,9 +6507,16 @@ def main():
     parser.add_argument('--preview',action='store_true')
     parser.add_argument('--smoke',action='store_true')
     parser.add_argument('--check',action='store_true')
+    parser.add_argument('--check-session',action='store_true')
     parser.add_argument('--size',default='1440x960',help='Preview/offscreen window size')
     parser.add_argument('--control',choices=['quit','status','reload','diagnostics','visibility'])
     args=parser.parse_args()
+    if args.check_session:
+        display, _ = Gtk.init_check([])
+        print(json.dumps({'basic_window': bool(display),
+                          'layer_shell_installed': GtkLayerShell is not None,
+                          'layer_shell': bool(display and GtkLayerShell is not None and GtkLayerShell.is_supported())}))
+        return 0
     if args.check:
         if shutdown_signal_registrar() is None:
             print('GLib does not provide a POSIX signal registrar.', file=sys.stderr)
@@ -6513,7 +6524,7 @@ def main():
         if not load_bundled_font(args.root):
             print('PoeDeck could not load its bundled Fira Sans font.', file=sys.stderr)
             return 1
-        print('GTK 3, GTK Layer Shell and the bundled dashboard font are available')
+        print('GTK 3 and the bundled dashboard font are available')
         return 0
     if args.control:
         result=ipc(args.root,args.control)

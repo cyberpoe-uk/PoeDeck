@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Read, edit and transactionally activate the existing Hypridle configuration."""
 import argparse
 import fcntl
