@@ -255,9 +255,9 @@ class Collectors:
             except OSError as exc:
                 raise RuntimeError(f'{endpoint} endpoint is temporarily unavailable.') from exc
             except ValueError as exc:
-                raise RuntimeError(f'{endpoint} endpoint returned invalid data; check the configured URL and service.') from exc
+                raise ValueError(f'{endpoint} endpoint returned invalid data; check the configured URL and service.') from exc
             if not isinstance(payload, dict):
-                raise RuntimeError(f'{endpoint} endpoint must return a JSON object.')
+                raise ValueError(f'{endpoint} endpoint must return a JSON object.')
             return {'configured': True, 'data': payload}
         if source == 'session':
             draft = read_json(self.root / 'state/idle-edit.json', {})
