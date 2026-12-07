@@ -203,7 +203,7 @@ class DashboardControl(unittest.TestCase):
                  patch.object(c, 'install_update', side_effect=self.prepare_candidate) as install, \
                  patch.object(c, 'launch_checked') as launch, \
                  patch.object(c, 'update_notice') as notice:
-                c.run_update(root)
+                self.assertEqual(c.run_update(root), 0)
             self.assertEqual(install.call_args.args[0], root)
             self.assertNotEqual(install.call_args.args[1], root)
             self.assertEqual(launch.call_args.args[0], root)
@@ -254,7 +254,7 @@ class DashboardControl(unittest.TestCase):
                  patch.object(c, 'stop_old_surface', return_value=True), \
                  patch.object(c, 'launch_checked', side_effect=launch), \
                  patch.object(c, 'update_notice'):
-                c.run_update(root)
+                self.assertEqual(c.run_update(root), 1)
             self.assertEqual(versions, ['new release', 'old release'])
             self.assertEqual((root / 'dashboard.json').read_bytes(), settings)
             self.assertEqual((root / 'state/history.sqlite3').read_bytes(), b'old history schema')

@@ -277,7 +277,7 @@ def run_update(root):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             update_notice('An update is already running.')
-            return
+            return 1
         log_path = cache / 'update.log'
         with (log_path.open('w') as log, update_signals()):
             log_path.chmod(0o600)
@@ -333,9 +333,10 @@ def run_update(root):
                 print(detail, file=log, flush=True)
                 update_status('failed', 'Update failed', 0, detail)
                 update_notice(detail, failed=True)
-                return
+                return 1
         update_status('complete', 'Updated', 1, f'Previous installation retained at {previous}.')
         update_notice('Updated successfully.')
+        return 0
 
 
 def install_waybar(root, config):
@@ -473,7 +474,7 @@ def main():
     elif args.action == 'update':
         update(root)
     elif args.action == 'update-run':
-        run_update(root)
+        return run_update(root)
     elif args.action == 'quickshell':
         install_quickshell(root, args.config.expanduser() if args.config else None)
     else:
@@ -481,4 +482,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
