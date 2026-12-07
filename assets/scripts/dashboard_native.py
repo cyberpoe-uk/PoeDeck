@@ -28,7 +28,22 @@ gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('PangoCairo', '1.0')
 gi.require_version('GtkLayerShell', '0.1')
-from gi.repository import Gtk, Gdk, Gio, GLib, GLibUnix, GdkPixbuf, Pango, PangoCairo, GtkLayerShell
+from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, Pango, PangoCairo, GtkLayerShell
+
+try:
+    gi.require_version('GLibUnix', '2.0')
+    from gi.repository import GLibUnix
+except (ImportError, ValueError):
+    GLibUnix = None
+
+
+def add_shutdown_signal(signum, callback):
+    """Prefer the new namespace, with a fallback for older GLib typelibs."""
+    register = getattr(GLibUnix, 'signal_add', None)
+    if not callable(register):
+        register = GLib.unix_signal_add
+    return register(GLib.PRIORITY_DEFAULT, signum, callback)
+
 
 from dashboard_model import (CARDS, REFRESH, SOURCES, SOURCE_TITLES,
     DEFAULT_APPEARANCE, CARD_RADIUS_LIMIT, APP_RAIL_MODES, APP_RAIL_MIN_WIDTH, APP_RAIL_MAX_WIDTH, APP_RAIL_BOTTOM_WIDTH, APP_RAIL_BOTTOM_HEIGHT, APP_RAIL_COMPACT_HEIGHT, APP_RAIL_MIN_BOTTOM_ICON_SIZE, APP_RAIL_POSITION_SIZES, HEALTH_CHECKS, CLOCK_OPTIONS, CLOCK_TIME_FORMATS, CLOCK_DATE_FORMATS,
@@ -6361,9 +6376,10 @@ class Dashboard:
             self.open_settings('Refresh intervals')
             self.set_interval('cpu',17)
             self.save()
-            if Settings(self.root).profile['refresh']['cpu']!=17: raise RuntimeError('Save did not persist interval')
+            if Settings(self.root).deck_preferences['refresh']['cpu']!=17: raise RuntimeError('Save did not persist interval')
             self.open_settings('Refresh intervals'); self.set_interval('cpu',19); self.cancel()
-            if self.settings.deck_preferences['refresh']['cpu']!=17: raise RuntimeError('Cancel did not restore interval')
+            if (self.settings.deck_preferences['refresh']['cpu']!=17 or
+                    Settings(self.root).deck_preferences['refresh']['cpu']!=17): raise RuntimeError('Cancel did not restore interval')
             self.settings.save(before); self.engine.configure(self.data)
             self.show_health()
             if not self.drawer.get_visible(): raise RuntimeError('Health panel is hidden')
@@ -6465,8 +6481,8 @@ def main():
             if len(size)!=2 or min(size)<320: raise ValueError()
         except ValueError: parser.error('Use a preview size such as 1440x960, with both dimensions at least 320')
         app=Dashboard(args.root,args.preview,args.smoke,size)
-        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT,signal.SIGTERM,app.quit)
-        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT,signal.SIGINT,app.quit)
+        add_shutdown_signal(signal.SIGTERM, app.quit)
+        add_shutdown_signal(signal.SIGINT, app.quit)
         Gtk.main()
         if args.smoke:
             return 0 if read_json(args.root/'state/smoke-result.json',{}).get('ok') else 1
