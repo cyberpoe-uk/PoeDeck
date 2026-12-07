@@ -14,8 +14,10 @@ import re
 import shutil
 import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
+import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # A small, licensed source subset is bundled to keep refreshes package-free.
@@ -357,6 +359,63 @@ def enable_offline_cache(home=None, identifiers=None, profile_id=None):
         return True
 
 
+def command_json(argv):
+    result = subprocess.run(argv, capture_output=True, check=True, text=True, timeout=2)
+    return json.loads(result.stdout)
+
+
+def profile_owner(selected):
+    lock = str(selected / '.parentlock')
+    rows = command_json(['lslocks', '--json', '--notruncate', '--output', 'PID,PATH']).get('locks', [])
+    owners = {row['pid'] for row in rows if row.get('path') == lock and type(row.get('pid')) is int}
+    if len(owners) > 1:
+        raise ValueError('Ambiguous Thunderbird profile lock.')
+    return next(iter(owners), None)
+
+
+def request_thunderbird_close(owner):
+    if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        return False
+    windows = [window for window in command_json(['hyprctl', 'clients', '-j'])
+               if window.get('pid') == owner]
+    if len(windows) != 1 or windows[0].get('class', '').lower() not in (
+            'thunderbird', 'org.mozilla.thunderbird'):
+        return False
+    address = windows[0].get('address', '')
+    if not re.fullmatch(r'0x[0-9a-fA-F]+', address):
+        return False
+    # Pass an actual window object. A missing or string target can close the
+    # focused window on some Hyprland versions.
+    expression = (f'for _, window in ipairs(hl.get_windows()) do '
+                  f'if tostring(window.address):gsub("^0x", "") == "{address[2:]}" then '
+                  'hl.dispatch(hl.dsp.window.close(window)); break end end')
+    result = subprocess.run(['hyprctl', 'eval', expression], capture_output=True, text=True, timeout=2)
+    return result.returncode == 0 and result.stdout.strip() == 'ok'
+
+
+def restart_thunderbird(selected):
+    home = Path.home()
+    binary = Path('/usr/bin/thunderbird')
+    if not (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY')):
+        return False
+    if not binary.is_file() or not any(selected.is_relative_to(root) for root in (
+            home / '.thunderbird', home / '.config/thunderbird')):
+        return False
+    owner = profile_owner(selected)
+    if owner is not None:
+        if not request_thunderbird_close(owner):
+            return False
+        deadline = time.monotonic() + 10
+        while (current := profile_owner(selected)) is not None:
+            if current != owner or time.monotonic() >= deadline:
+                return False
+            time.sleep(.25)
+    subprocess.Popen([str(binary), '--profile', str(selected), '--new-instance', '-calendar'],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    return True
+
+
 def thunderbird_installed(home):
     if shutil.which('thunderbird'):
         return True
@@ -462,6 +521,7 @@ if __name__ == '__main__':
     parser.add_argument('--enable-offline-cache', action='store_true',
                         help='opt in to remote calendar caching on the next Thunderbird restart')
     parser.add_argument('--profile')
+    parser.add_argument('--restart-thunderbird', action='store_true')
     parser.add_argument('--details', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--now', type=datetime.fromisoformat, help=argparse.SUPPRESS)
     parser.add_argument('--date', type=lambda value: datetime.strptime(value, '%Y-%m-%d').date(),
@@ -471,14 +531,26 @@ if __name__ == '__main__':
         def timeout(signum, frame):
             raise TimeoutError('Calendar operation exceeded its time budget')
         signal.signal(signal.SIGALRM, timeout)
-        signal.alarm(4)
+        signal.alarm(20 if args.restart_thunderbird else 4)
         if args.enable_offline_cache:
             enable_offline_cache(profile_id=args.profile)
+        if args.restart_thunderbird:
+            selected = profile(Path.home(), args.profile)
+            if selected is None or not any(pending_preference(user_preferences(selected / 'user.js'), key)
+                                           for key in calendars(selected)):
+                raise ValueError('No Thunderbird offline preference has been enabled for this profile.')
+            try:
+                started = restart_thunderbird(selected)
+            except (OSError, ValueError, TimeoutError, subprocess.SubprocessError):
+                started = False
+            print(json.dumps({'accepted': True, 'relaunch_requested': started,
+                              'restart_needed': not started}))
+        elif args.enable_offline_cache:
             print(json.dumps({'accepted': True}))
         else:
             print(json.dumps(reading(now=args.now, selected_date=args.date, profile_id=args.profile, details=args.details)))
     except (OSError, ValueError, sqlite3.Error, TimeoutError):
-        if args.enable_offline_cache:
+        if args.enable_offline_cache or args.restart_thunderbird:
             print(json.dumps({'setup_error': 'Could not enable Thunderbird offline support in this profile.'}))
         else:
             print(json.dumps({'connected': False, 'status': 'Thunderbird calendar is temporarily unavailable', 'partial': True, 'events': []}))

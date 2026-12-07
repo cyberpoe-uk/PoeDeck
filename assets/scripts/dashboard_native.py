@@ -1029,13 +1029,22 @@ class Card(Gtk.EventBox):
                 choices.connect('changed', lambda widget: self.app.choose_calendar_profile(widget.get_active_id()))
                 self.body.pack_start(choices, False, False, 0)
             if data.get('needs_offline'):
-                self.text('Allow Thunderbird to cache remote events for this agenda.', 'muted')
+                self.text('Allow Thunderbird to cache remote events. PoeDeck will try to reopen Thunderbird for sync.', 'muted')
                 enable = button('Enable Thunderbird offline support',
                                 lambda: self.app.enable_calendar_offline(data.get('profile_id')))
                 enable.set_sensitive(not self.app.calendar_setup_busy)
                 self.body.pack_start(enable, False, False, 0)
-            setup = self.app.calendar_setup_error or data.get('setup_error') or data.get('setup_pending')
-            if setup:
+            setup = data.get('setup_pending')
+            if self.app.calendar_setup_busy:
+                self.text('Preparing Thunderbird calendar sync…', 'muted')
+            elif self.app.calendar_setup_error or data.get('setup_error'):
+                self.text(self.app.calendar_setup_error or data['setup_error'], 'warning')
+            elif setup and time.monotonic() < self.app.calendar_restart_until:
+                self.text('Waiting for Thunderbird to sync its calendar cache', 'muted')
+            elif setup == 'Restart Thunderbird to sync' and not data.get('needs_offline'):
+                restart = button(setup, lambda: self.app.enable_calendar_offline(data.get('profile_id'), enable=False))
+                self.body.pack_start(restart, False, False, 0)
+            elif setup:
                 self.text(setup, 'warning')
             for event in data.get('events', []):
                 self.text(event.get('when', ''), 'freshness', False)
@@ -1540,6 +1549,7 @@ class Dashboard:
         self.calendar_selection=None
         self.calendar_day_data={}
         self.calendar_setup_busy = False
+        self.calendar_restart_until = 0
         self.calendar_setup_error = ''
         self.calendar_sources_expanded = False
         self.calendar_file_chooser = None
@@ -5719,7 +5729,7 @@ class Dashboard:
                                 capture_output=True, text=True, timeout=timeout, check=True)
         return json.loads(result.stdout)
 
-    def enable_calendar_offline(self, profile):
+    def enable_calendar_offline(self, profile, *, enable=True):
         if self.calendar_setup_busy:
             return
         self.calendar_setup_busy = True
@@ -5728,10 +5738,12 @@ class Dashboard:
 
         def enable():
             try:
-                args = ['--enable-offline-cache']
+                args = ['--restart-thunderbird']
+                if enable:
+                    args.append('--enable-offline-cache')
                 if isinstance(profile, str) and profile:
                     args.extend(['--profile', profile])
-                return self.calendar_command('thunderbird-calendar.py', args, 5)
+                return self.calendar_command('thunderbird-calendar.py', args, 22)
             except (OSError, ValueError, subprocess.SubprocessError):
                 return {'setup_error': 'Could not enable Thunderbird offline support in this profile.'}
 
@@ -5746,8 +5758,25 @@ class Dashboard:
             return False
         self.calendar_setup_busy = False
         self.calendar_setup_error = result.get('setup_error', '')
+        if result.get('restart_needed'):
+            self.message('Quit and reopen Thunderbird to sync its calendar cache.')
+        elif result.get('relaunch_requested'):
+            self.calendar_restart_until = time.monotonic() + 30
+            GLib.timeout_add_seconds(3, self.poll_thunderbird_sync)
         self.refresh_card('calendar')
         self.cards['calendar'].render()
+        return False
+
+    def poll_thunderbird_sync(self):
+        if self.closing:
+            return False
+        self.refresh_card('calendar')
+        if time.monotonic() >= self.calendar_restart_until:
+            return False
+        sample = self.samples.get('calendar', {}).get('value') or {}
+        if sample.get('setup_pending'):
+            return True
+        self.calendar_restart_until = 0
         return False
 
     def select_calendar_date(self,day):

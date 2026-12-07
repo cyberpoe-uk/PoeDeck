@@ -276,6 +276,25 @@ class ThunderbirdCalendar(unittest.TestCase):
             calendar.enable_offline_cache(self.home)
         self.assertEqual(external.read_text(), 'user_pref("unrelated", true);\n')
 
+    def test_restart_waits_for_the_identified_profile_to_close(self):
+        with patch.dict(calendar.os.environ, {'DISPLAY': ':1'}), \
+             patch.object(calendar.Path, 'home', return_value=self.home), \
+             patch.object(calendar.Path, 'is_file', return_value=True), \
+             patch.object(calendar, 'profile_owner', side_effect=[4321, 4321, None]) as owner, \
+             patch.object(calendar, 'request_thunderbird_close', return_value=True) as close, \
+             patch.object(calendar.subprocess, 'Popen') as launch:
+            self.assertTrue(calendar.restart_thunderbird(self.profile))
+        close.assert_called_once_with(4321)
+        self.assertEqual(owner.call_count, 3)
+        self.assertEqual(launch.call_args.args[0][1:], ['--profile', str(self.profile), '--new-instance', '-calendar'])
+
+    def test_ambiguous_windows_are_left_open(self):
+        with patch.dict(calendar.os.environ, {'HYPRLAND_INSTANCE_SIGNATURE': 'fixture'}), \
+             patch.object(calendar, 'command_json', return_value=[{'pid': 42}, {'pid': 42}]), \
+             patch.object(calendar.subprocess, 'run') as dispatch:
+            self.assertFalse(calendar.request_thunderbird_close(42))
+        dispatch.assert_not_called()
+
     def test_monthly_ordinal_rules_use_the_bundled_recurrence_engine(self):
         start = datetime(2026, 10, 5, 9, tzinfo=UTC)
         self.event(start, flags=16)

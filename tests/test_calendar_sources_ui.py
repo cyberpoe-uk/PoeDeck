@@ -65,14 +65,15 @@ class CalendarCard(unittest.TestCase):
         button = widget_with_text(native.Gtk.Button, 'Enable Thunderbird offline support')
         self.assertIsNotNone(button)
         self.assertFalse((fixture.profile / 'user.js').exists())
-        with patch.object(app, 'refresh_card', side_effect=lambda key: load()):
+        with patch.object(app, 'refresh_card', side_effect=lambda key: load()), \
+             patch.dict(os.environ, {'WAYLAND_DISPLAY': '', 'DISPLAY': ''}):
             button.clicked()
             deadline = time.monotonic() + 6
             while app.calendar_setup_busy and time.monotonic() < deadline:
                 native.GLib.MainContext.default().iteration(False)
                 time.sleep(.01)
         self.assertFalse(app.calendar_setup_busy)
-        self.assertIsNotNone(widget_with_text(native.Gtk.Label, 'Restart Thunderbird to sync'))
+        self.assertIsNotNone(widget_with_text(native.Gtk.Button, 'Restart Thunderbird to sync'))
         self.assertIsNone(widget_with_text(native.Gtk.Button, 'Enable Thunderbird offline support'))
         self.assertEqual(prefs.read_bytes(), original)
         self.assertIn('calendar.registry.work.cache.enabled', (fixture.profile / 'user.js').read_text())
