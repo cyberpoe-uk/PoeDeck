@@ -28,4 +28,15 @@
     <Content Include="Assets/PoeDeck.png;Assets/PoeDeck.ico" CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- WindowsAppSDK #6720: unpackaged WinUI generates the app PRI but omits it from publish. -->
+  <Target Name="PublishUnpackagedWinUIResourceIndex"
+          BeforeTargets="ComputeFilesToPublish"
+          Condition="'$(WindowsPackageType)' == 'None' and Exists('$(ProjectPriFullPath)')">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(ProjectPriFullPath)" Exclude="@(ResolvedFileToPublish)">
+        <RelativePath>$(ProjectPriFileName)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 </Project>
