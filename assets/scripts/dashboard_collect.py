@@ -27,7 +27,7 @@ COMMANDS = {'cpu': ['cpu.sh'], 'ram': ['arch-status.sh', 'ram'],
             'processes': ['processes.py'], 'arch': ['arch-status.sh'],
             'media': ['media.py'], 'system_info': ['system-info.py'],
             'packages': ['arch-status.sh', 'packages'], 'updates': ['arch-status.sh', 'updates'],
-            'calendar': ['thunderbird-calendar.py'], 'session': ['idle-control.py', 'status']}
+            'calendar': ['calendar-sources.py'], 'session': ['idle-control.py', 'status']}
 
 
 def fetch(url, token='', raw=False):
@@ -267,15 +267,15 @@ class Collectors:
         argv = [self.root / 'scripts' / args[0], *args[1:]]
         if args[0].endswith('.py'): argv.insert(0, sys.executable)
         if source == 'calendar':
-            profile = read_json(self.root / 'state/calendar-profile.json', {}).get('profile')
-            if isinstance(profile, str) and profile:
-                argv.extend(['--profile', profile])
-        try:
+            if not (self.root / 'scripts/calendar-sources.py').is_file():
+                raise RuntimeError('The calendar helper is not installed.')
+            argv.extend(['--root', self.root])
+            try:
+                output = self.run(argv, timeout=11)
+            except (OSError, RuntimeError):
+                raise RuntimeError('Calendar sources are temporarily unavailable.') from None
+        else:
             output = self.run(argv, timeout=95 if source == 'updates' else 8)
-        except (OSError, RuntimeError) as exc:
-            if source == 'calendar':
-                raise RuntimeError('Thunderbird calendar is temporarily unavailable.') from exc
-            raise
         if source in ('packages', 'updates'): return output
         value = json.loads(output)
         if source == 'session':

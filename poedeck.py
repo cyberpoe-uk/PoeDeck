@@ -553,8 +553,9 @@ def install(args, root):
     (root / 'scripts/workspace.py').chmod(0o755)
     shutil.copy2(SOURCE / 'shared/desktop-actions.py', root / 'scripts/desktop.py')
     (root / 'scripts/desktop.py').chmod(0o755)
-    shutil.copy2(SOURCE / 'shared/thunderbird-calendar.py', root / 'scripts/thunderbird-calendar.py')
-    (root / 'scripts/thunderbird-calendar.py').chmod(0o755)
+    for calendar_script in ('thunderbird-calendar.py', 'calendar-sources.py'):
+        shutil.copy2(SOURCE / 'shared' / calendar_script, root / 'scripts' / calendar_script)
+        (root / 'scripts' / calendar_script).chmod(0o755)
     shutil.copytree(SOURCE / 'shared/calendar-vendor', root / 'scripts/calendar-vendor', dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     atomic(root / 'dashboard-id', 'poedeck\n', 0o600)
     atomic(root / 'update-ref', 'stable\n', 0o600)

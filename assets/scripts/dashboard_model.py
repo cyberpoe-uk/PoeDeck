@@ -24,7 +24,7 @@ CARDS = {
     'shares': ('Mounted Shares', 'Open mounted SMB and NFS folders'),
     'session': ('Session & Idle', 'Screen, lock and suspend timers'),
     'power': ('Power', 'Source, profile, battery and consumption'),
-    'calendar': ('Calendar', 'Month and Thunderbird agenda'),
+    'calendar': ('Calendar', 'Month view and agenda from your calendars'),
     'notes': ('Notes', 'A private note saved on this machine'),
     'tasks': ('Tasks', 'A local checklist'),
     'weather': ('Weather', 'Forecast for a town or city you choose'),

@@ -1017,8 +1017,9 @@ class Card(Gtk.EventBox):
             data=self.app.calendar_day_data if self.app.calendar_selection else self.value('calendar',{})
             self.text(selected.strftime('%a %d %b %Y') if self.app.calendar_selection else 'UPCOMING · NEXT 14 DAYS','freshness',False)
             calendar_error = self.source_error('calendar') if not self.app.calendar_selection else ''
-            self.text(calendar_error or data.get('status','Reading Thunderbird calendars'),
-                      'warning' if calendar_error else 'muted')
+            status = calendar_error or data.get('status', 'Reading calendars')
+            if status:
+                self.text(status, 'warning' if calendar_error else 'muted')
             if data.get('profiles'):
                 choices = Gtk.ComboBoxText()
                 choices.append('', 'Choose a Thunderbird profile')
@@ -1029,18 +1030,35 @@ class Card(Gtk.EventBox):
                 self.body.pack_start(choices, False, False, 0)
             if data.get('needs_offline'):
                 self.text('Allow Thunderbird to cache remote events for this agenda.', 'muted')
-                enable = button('Enable Thunderbird offline support', self.app.enable_calendar_offline)
+                enable = button('Enable Thunderbird offline support',
+                                lambda: self.app.enable_calendar_offline(data.get('profile_id')))
                 enable.set_sensitive(not self.app.calendar_setup_busy)
                 self.body.pack_start(enable, False, False, 0)
             setup = self.app.calendar_setup_error or data.get('setup_error') or data.get('setup_pending')
             if setup:
                 self.text(setup, 'warning')
-            for event in data.get('events',[]):
-                self.text(event.get('when',''),'freshness',False)
-                self.text(event.get('title','Untitled event'))
+            for event in data.get('events', []):
+                self.text(event.get('when', ''), 'freshness', False)
+                self.text(event.get('title', 'Untitled event'))
+                self.text(' / '.join(event.get('sources', [])), 'muted', False)
+            controls = Gtk.Expander(label='Calendar sources')
+            sources = box(True, 4)
+            for source in data.get('sources', []):
+                control = Gtk.CheckButton(label=source['label'] + ' · ' + source['provider'])
+                control.set_active(source['enabled'])
+                control.connect('toggled', lambda widget, key=source['id']:
+                                self.app.toggle_calendar_source(key, widget.get_active()))
+                sources.pack_start(control, False, False, 0)
+            sources.pack_start(button('Add local .ics file', self.app.add_calendar_file), False, False, 0)
+            controls.add(sources)
+            controls.set_expanded(self.app.calendar_sources_expanded)
+            controls.connect('notify::expanded', lambda widget, *_:
+                             setattr(self.app, 'calendar_sources_expanded', widget.get_expanded()))
+            self.body.pack_start(controls, False, False, 0)
             open_calendar = button('Open Thunderbird Calendar',lambda: self.app.run('desktop.py','calendar'))
             open_calendar.set_sensitive(data.get('available') is not False)
-            self.body.pack_start(open_calendar,False,False,0)
+            if data.get('available'):
+                self.body.pack_start(open_calendar, False, False, 0)
         elif key == 'player':
             clear(self.player_controls)
             data=self.value('media',{})
@@ -1523,6 +1541,8 @@ class Dashboard:
         self.calendar_day_data={}
         self.calendar_setup_busy = False
         self.calendar_setup_error = ''
+        self.calendar_sources_expanded = False
+        self.calendar_file_chooser = None
         self.calendar_generation=0
         self.calendar_future=None
         self.calendar_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='poedeck-calendar')
@@ -5626,25 +5646,80 @@ class Dashboard:
             threading.Thread(target=read,daemon=True,name='poedeck-'+name).start()
         except OSError: pass
 
-    def choose_calendar_profile(self, identifier):
-        if not identifier:
-            return
+    def calendar_preferences(self):
+        config = read_json(self.root / 'state/calendar-sources.json', {})
+        return config if isinstance(config, dict) else {}
+
+    def save_calendar_preferences(self, config):
         try:
-            atomic_json(self.root / 'state/calendar-profile.json', {'profile': identifier})
+            atomic_json(self.root / 'state/calendar-sources.json', config)
+            self.calendar_setup_error = ''
         except OSError:
-            self.calendar_setup_error = 'Could not save the Thunderbird profile selection.'
+            self.calendar_setup_error = 'Could not save calendar preferences.'
             self.cards['calendar'].render()
             return
         self.refresh_card('calendar')
 
-    def calendar_command(self, *args):
-        profile = read_json(self.root / 'state/calendar-profile.json', {}).get('profile')
-        options = ['--profile', profile] if isinstance(profile, str) and profile else []
-        result = subprocess.run([sys.executable, str(self.root / 'scripts/thunderbird-calendar.py'),
-                                 *options, *args], capture_output=True, text=True, timeout=5, check=True)
+    def choose_calendar_profile(self, identifier):
+        if identifier:
+            config = self.calendar_preferences()
+            config['profile'] = identifier
+            self.save_calendar_preferences(config)
+
+    def toggle_calendar_source(self, identifier, enabled):
+        config = self.calendar_preferences()
+        disabled = config.get('disabled')
+        disabled = {item for item in disabled if isinstance(item, str)} if isinstance(disabled, list) else set()
+        if enabled:
+            disabled.discard(identifier)
+        else:
+            disabled.add(identifier)
+        config['disabled'] = sorted(disabled)
+        self.save_calendar_preferences(config)
+
+    def add_calendar_file(self):
+        if self.calendar_file_chooser is not None:
+            return
+        chooser = Gtk.FileChooserNative.new('Add local calendar', self.window, Gtk.FileChooserAction.OPEN,
+                                            'Add calendar', 'Cancel')
+        chooser.set_local_only(True)
+        calendar_filter = Gtk.FileFilter()
+        calendar_filter.set_name('iCalendar files')
+        for suffix in ('ics', 'icS', 'iCs', 'iCS', 'Ics', 'IcS', 'ICs', 'ICS'):
+            calendar_filter.add_pattern('*.' + suffix)
+        chooser.add_filter(calendar_filter)
+
+        def chosen(dialog, response):
+            self.calendar_file_chooser = None
+            filename = dialog.get_filename() if response == Gtk.ResponseType.ACCEPT else None
+            dialog.destroy()
+            if not filename:
+                return
+            if Path(filename).suffix.lower() != '.ics':
+                self.calendar_setup_error = 'Choose a local .ics file.'
+                self.cards['calendar'].render()
+                return
+            config = self.calendar_preferences()
+            files = config.get('files')
+            files = [item for item in files if isinstance(item, str)] if isinstance(files, list) else []
+            if filename not in files:
+                if len(files) >= 16:
+                    self.calendar_setup_error = 'The Calendar card can read up to 16 local files.'
+                    self.cards['calendar'].render()
+                    return
+                config['files'] = [*files, filename]
+                self.save_calendar_preferences(config)
+
+        self.calendar_file_chooser = chooser
+        chooser.connect('response', chosen)
+        chooser.show()
+
+    def calendar_command(self, script, args, timeout):
+        result = subprocess.run([sys.executable, str(self.root / 'scripts' / script), *args],
+                                capture_output=True, text=True, timeout=timeout, check=True)
         return json.loads(result.stdout)
 
-    def enable_calendar_offline(self):
+    def enable_calendar_offline(self, profile):
         if self.calendar_setup_busy:
             return
         self.calendar_setup_busy = True
@@ -5653,7 +5728,10 @@ class Dashboard:
 
         def enable():
             try:
-                return self.calendar_command('--enable-offline-cache')
+                args = ['--enable-offline-cache']
+                if isinstance(profile, str) and profile:
+                    args.extend(['--profile', profile])
+                return self.calendar_command('thunderbird-calendar.py', args, 5)
             except (OSError, ValueError, subprocess.SubprocessError):
                 return {'setup_error': 'Could not enable Thunderbird offline support in this profile.'}
 
@@ -5678,14 +5756,15 @@ class Dashboard:
         generation=self.calendar_generation
         if self.calendar_future: self.calendar_future.cancel()
         self.calendar_selection=None if day==datetime.date.today() else day
-        self.calendar_day_data={'status':'Reading Thunderbird calendars','events':[]}
+        self.calendar_day_data={'status':'Reading calendars','events':[]}
         if 'calendar' in self.cards: self.cards['calendar'].render()
         if self.calendar_selection is None: return
         def read_day():
             try:
-                return self.calendar_command('--date', day.isoformat())
+                return self.calendar_command('calendar-sources.py',
+                                             ['--root', str(self.root), '--date', day.isoformat()], 11)
             except (OSError,ValueError,subprocess.SubprocessError):
-                return {'status':'Thunderbird calendar is temporarily unavailable','events':[]}
+                return {'status':'Calendar sources are temporarily unavailable','events':[]}
         def ready(future):
             if not future.cancelled(): GLib.idle_add(self.receive_calendar_day,generation,future.result())
         self.calendar_future=self.calendar_pool.submit(read_day)
@@ -6533,6 +6612,9 @@ class Dashboard:
                 window.destroy()
         if self.tint_window is not None:
             self.tint_window.destroy()
+        if self.calendar_file_chooser is not None:
+            self.calendar_file_chooser.destroy()
+            self.calendar_file_chooser = None
         self.calendar_pool.shutdown(wait=False,cancel_futures=True)
         if hasattr(self,'engine'): self.engine.close()
         for child in self.children:

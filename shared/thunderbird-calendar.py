@@ -163,7 +163,11 @@ def occurrences(start, lines, lower, upper):
         yield item
 
 
-def _database_events(path, enabled, now, local, window=None):
+def event_identity_time(value, all_day):
+    return value.date().isoformat() if all_day else value.astimezone(UTC).isoformat()
+
+
+def _database_events(path, enabled, now, local, window=None, observed=None):
     lower, end = window if window else (now.replace(hour=0, minute=0, second=0, microsecond=0), now + timedelta(days=14))
     cutoff = lower if window else now
     events, partial = [], False
@@ -172,6 +176,9 @@ def _database_events(path, enabled, now, local, window=None):
         connection.execute('PRAGMA query_only=ON')
         connection.execute('BEGIN')
         identifiers = list(enabled)
+        if observed is not None:
+            observed.update(identifier for identifier in identifiers if connection.execute(
+                'SELECT 1 FROM cal_events WHERE cal_id = ? LIMIT 1', (identifier,)).fetchone())
         placeholders = ','.join('?' for _ in identifiers)
         rows = [dict(row) for row in connection.execute(
             'SELECT * FROM cal_events WHERE cal_id IN (' + placeholders + ') AND '
@@ -214,7 +221,18 @@ def _database_events(path, enabled, now, local, window=None):
                 displayed = occurrence.astimezone(local)
                 day = 'Today' if displayed.date() == now.date() else displayed.strftime('%a %d %b')
                 when = day + (' · All day' if all_day else displayed.strftime(' · %H:%M'))
-                events.append({'key': (row['cal_id'], row['id'], occurrence.isoformat()),
+                original = row.get('recurrence_id')
+                recurrence_id = None
+                if original is not None:
+                    recurrence_id = event_identity_time(native_time(
+                        original, row.get('recurrence_id_tz'), local, all_day), all_day)
+                elif recurrence:
+                    recurrence_id = event_identity_time(occurrence, all_day)
+                events.append({'uid': row['id'], 'recurrence': recurrence_id,
+                               'start': event_identity_time(occurrence, all_day),
+                               'end': event_identity_time(last, all_day), 'all_day': all_day,
+                               'calendar_id': row['cal_id'],
+                               'key': (row['cal_id'], row['id'], occurrence.isoformat()),
                                'sort': occurrence.timestamp(), 'when': when,
                                'title': row.get('title') or 'Untitled event',
                                'calendar': enabled[row['cal_id']].get('name', 'Calendar')})
@@ -235,9 +253,9 @@ def fingerprint(paths):
     return result
 
 
-def database_events(path, enabled, now, local, window=None):
+def database_events(path, enabled, now, local, window=None, observed=None):
     try:
-        return _database_events(path, enabled, now, local, window)
+        return _database_events(path, enabled, now, local, window, observed)
     except sqlite3.OperationalError as exc:
         if getattr(exc, 'sqlite_errorcode', 0) & 0xff not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise
@@ -263,7 +281,7 @@ def database_events(path, enabled, now, local, window=None):
             with closing(sqlite3.connect(copied)) as connection:
                 if connection.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                     raise sqlite3.DatabaseError('Calendar snapshot failed integrity check')
-            return _database_events(copied, enabled, now, local, window)
+            return _database_events(copied, enabled, now, local, window, observed)
     raise sqlite3.OperationalError('Calendar changed while copying. Retry next refresh')
 
 
@@ -352,35 +370,39 @@ def thunderbird_installed(home):
                for name in ('thunderbird.desktop', 'org.mozilla.Thunderbird.desktop'))
 
 
-def cache_setup(selected, enabled):
+def cache_setup(selected, enabled, observed):
     missing = uncached_calendars(enabled)
     try:
         original = user_preferences(selected / 'user.js')
     except (OSError, UnicodeError):
         return {'setup_error': 'Thunderbird preferences cannot be read in this profile.'}
     pending = {key for key in missing if pending_preference(original, key)}
-    result = {'needs_offline': bool(missing.keys() - pending)}
-    # A successful preference write is only consent. Wait for a readable cache
-    # for the opted-in calendar before removing the setup message.
     opted_in = {key for key in enabled if pending_preference(original, key)}
+    if pending & observed:
+        # Thunderbird can apply user.js in memory before flushing prefs.js.
+        # A newer cache containing this calendar is evidence of usable data.
+        try:
+            consent_time = (selected / 'user.js').stat().st_mtime_ns
+            cache = selected / 'calendar-data/cache.sqlite'
+            timestamps = []
+            for path in (cache, cache.with_name('cache.sqlite-wal')):
+                try:
+                    timestamps.append(path.stat().st_mtime_ns)
+                except FileNotFoundError:
+                    continue
+            if timestamps and max(timestamps) >= consent_time:
+                pending -= observed
+        except OSError:
+            pass
+    result = {'needs_offline': any(not pending_preference(original, key) for key in missing)}
     if pending:
         result['setup_pending'] = 'Restart Thunderbird to sync'
-    elif opted_in:
-        cache = selected / 'calendar-data/cache.sqlite'
-        synced = set()
-        try:
-            with closing(sqlite3.connect(cache.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
-                placeholders = ','.join('?' for _ in opted_in)
-                synced = {row[0] for row in db.execute(
-                    'SELECT DISTINCT cal_id FROM cal_events WHERE cal_id IN (' + placeholders + ')', tuple(opted_in))}
-        except sqlite3.Error:
-            pass
-        if opted_in - synced:
-            result['setup_pending'] = 'Waiting for Thunderbird to sync its calendar cache'
+    elif opted_in - observed:
+        result['setup_pending'] = 'Waiting for Thunderbird to sync its calendar cache'
     return result
 
 
-def reading(home=None, now=None, selected_date=None, profile_id=None):
+def reading(home=None, now=None, selected_date=None, profile_id=None, *, details=False):
     home = Path.home() if home is None else home
     local = local_zone()
     now = datetime.now(local) if now is None else now.astimezone(local)
@@ -390,7 +412,8 @@ def reading(home=None, now=None, selected_date=None, profile_id=None):
         window = (lower, lower + timedelta(days=1))
     selected = profile(home, profile_id)
     enabled = calendars(selected) if selected else {}
-    if selected is None and len(choices := profiles(home)) > 1:
+    choices = profiles(home) if selected is None else {}
+    if choices and (profile_id or len(choices) > 1):
         return {'connected': False, 'available': True, 'status': 'Choose a Thunderbird profile',
                 'profiles': [{'id': key, 'label': label} for key, (_, label) in choices.items()], 'events': []}
     if not enabled:
@@ -398,28 +421,38 @@ def reading(home=None, now=None, selected_date=None, profile_id=None):
         return {'connected': False, 'available': installed,
                 'status': ('No Thunderbird calendars connected' if installed else
                            'Thunderbird is not installed'), 'events': []}
-    values, partial = {}, False
+    if not profile_id:
+        profile_id = next(key for key, (path, _) in profiles(home).items() if path == selected)
+    source_ids = {identifier: f'thunderbird:{profile_id}:{identifier}' for identifier in enabled}
+    values, partial, observed = {}, False, set()
     for filename in ('local.sqlite', 'cache.sqlite'):
         path = selected / 'calendar-data' / filename
         if not path.is_file():
             continue
         try:
-            events, failed = database_events(path, enabled, now, local, window)
+            events, failed = database_events(path, enabled, now, local, window,
+                                             observed if filename == 'cache.sqlite' else None)
             partial = partial or failed
             for event in events:
                 values[event['key']] = event
         except (OSError, sqlite3.Error):
             partial = True
     events = sorted(values.values(), key=lambda event: event['sort'])
-    if selected_date is None: events = events[:8]
+    if selected_date is None and not details: events = events[:8]
     status = 'Thunderbird · next 14 days' if events else 'No cached events · next 14 days'
     if selected_date is not None:
         status = 'Thunderbird · ' + selected_date.strftime('%a %d %b %Y') if events else 'No cached events for this day'
-    setup = cache_setup(selected, enabled)
+    setup = cache_setup(selected, enabled, observed)
     if setup.get('needs_offline'):
         status = 'Remote calendar events need Thunderbird offline support'
     if partial:
         status = 'Some Thunderbird calendar data is unavailable'
+    if details:
+        return {'connected': True, 'available': True, 'status': status, 'partial': partial, **setup,
+                'profile_id': profile_id,
+                'sources': [{'id': source_ids[key], 'label': value.get('name') or 'Calendar',
+                             'provider': 'Thunderbird'} for key, value in enabled.items()],
+                'events': [{**event, 'source_id': source_ids[event['calendar_id']]} for event in events]}
     return {'connected': True, 'available': True, 'status': status, **setup,
             'events': [{key: event[key] for key in ('when', 'title', 'calendar')} for event in events]}
 
@@ -429,6 +462,8 @@ if __name__ == '__main__':
     parser.add_argument('--enable-offline-cache', action='store_true',
                         help='opt in to remote calendar caching on the next Thunderbird restart')
     parser.add_argument('--profile')
+    parser.add_argument('--details', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--now', type=datetime.fromisoformat, help=argparse.SUPPRESS)
     parser.add_argument('--date', type=lambda value: datetime.strptime(value, '%Y-%m-%d').date(),
                         help='show all cached events overlapping this local date')
     args = parser.parse_args()
@@ -441,9 +476,9 @@ if __name__ == '__main__':
             enable_offline_cache(profile_id=args.profile)
             print(json.dumps({'accepted': True}))
         else:
-            print(json.dumps(reading(selected_date=args.date, profile_id=args.profile)))
+            print(json.dumps(reading(now=args.now, selected_date=args.date, profile_id=args.profile, details=args.details)))
     except (OSError, ValueError, sqlite3.Error, TimeoutError):
         if args.enable_offline_cache:
             print(json.dumps({'setup_error': 'Could not enable Thunderbird offline support in this profile.'}))
         else:
-            print(json.dumps({'connected': False, 'status': 'Thunderbird calendar is temporarily unavailable', 'events': []}))
+            print(json.dumps({'connected': False, 'status': 'Thunderbird calendar is temporarily unavailable', 'partial': True, 'events': []}))

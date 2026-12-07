@@ -233,6 +233,26 @@ class ThunderbirdCalendar(unittest.TestCase):
         self.assertNotIn('setup_pending', self.read())
         self.assertEqual(self.read()['events'][0]['title'], 'Planning')
 
+    def test_a_new_readable_cache_can_precede_the_prefs_js_flush(self):
+        self.uncached()
+        self.assertTrue(calendar.enable_offline_cache(self.home))
+        self.assertEqual(self.read()['setup_pending'], 'Restart Thunderbird to sync')
+        self.event(NOW.replace(hour=10))
+        self.assertNotIn('setup_pending', self.read())
+        self.assertFalse(self.read()['needs_offline'])
+
+    def test_pending_setup_observes_an_exclusively_locked_cache_snapshot(self):
+        self.uncached()
+        self.assertTrue(calendar.enable_offline_cache(self.home))
+        with (self.profile / 'prefs.js').open('a') as stream:
+            stream.write('user_pref("calendar.registry.work.cache.enabled", true);\n')
+        self.event(NOW.replace(hour=10))
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute('PRAGMA locking_mode=EXCLUSIVE')
+            db.execute('BEGIN EXCLUSIVE')
+            self.assertNotIn('setup_pending', self.read())
+            db.rollback()
+
     def test_ambiguous_profile_requires_an_explicit_selection(self):
         other = self.profile.parent / 'other'
         other.mkdir()
