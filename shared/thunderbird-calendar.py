@@ -380,7 +380,10 @@ def reading(home=None, now=None, selected_date=None):
     selected = profile(home)
     enabled = calendars(selected) if selected else {}
     if not enabled:
-        return {'connected': False, 'status': 'No Thunderbird calendars connected', 'events': []}
+        installed = thunderbird_installed(home)
+        return {'connected': False, 'available': installed,
+                'status': ('No Thunderbird calendars connected' if installed else
+                           'Thunderbird is not installed'), 'events': []}
     values, partial = {}, False
     for filename in ('local.sqlite', 'cache.sqlite'):
         path = selected / 'calendar-data' / filename
@@ -402,7 +405,7 @@ def reading(home=None, now=None, selected_date=None):
         status = 'Enable Thunderbird offline support · remote events missing'
     if partial:
         status = 'Some Thunderbird calendar data is unavailable'
-    return {'connected': True, 'status': status,
+    return {'connected': True, 'available': True, 'status': status,
             'events': [{key: event[key] for key in ('when', 'title', 'calendar')} for event in events]}
 
 
@@ -430,4 +433,4 @@ if __name__ == '__main__':
         signal.alarm(4)
         print(json.dumps(reading(selected_date=args.date)))
     except (OSError, ValueError, sqlite3.Error, TimeoutError, subprocess.SubprocessError):
-        print(json.dumps({'connected': False, 'status': 'Thunderbird calendar unavailable', 'events': []}))
+        print(json.dumps({'connected': False, 'status': 'Thunderbird calendar is temporarily unavailable', 'events': []}))

@@ -264,6 +264,15 @@ Writes are atomic. An invalid dashboard configuration is copied to a dated
 `dashboard.invalid-*.json` before defaults are recovered. Installer updates
 preserve `dashboard.json` and state, and create a backup as before.
 
+### Optional integrations
+
+`poedeck doctor` separates core startup checks from optional tools and
+desktop integrations. An optional tool alone does not fail the command.
+Missing Thunderbird, Timeshift, sensors and unavailable NAS or share data
+affect only the relevant cards. A stale reading is marked as such, rather than
+being shown as a new reading. Remote endpoints use separate workers so they
+cannot delay the local cards while they are waiting for a response.
+
 ### Recovering from an update
 
 The in-app updater stages the candidate separately. It does not change system

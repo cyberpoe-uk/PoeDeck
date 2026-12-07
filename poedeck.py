@@ -23,8 +23,18 @@ THEME_BEGIN, THEME_END = '# BEGIN POEDECK', '# END POEDECK'
 SESSION_SERVICE = 'poedeck-session.service'
 SERVICE_HEADER = '# Managed by PoeDeck\n'
 PACKAGES = (SOURCE / 'pacman-packages.txt').read_text().splitlines()
-REQUIRED = ['hyprctl', 'jq', 'python3', 'ip', 'flock', 'free',
-            'timeout', 'gio', 'checkupdates', 'kitty', 'btop', 'nvtop', 'rofi', 'notify-send', 'matugen', 'playerctl', 'parec']
+CORE_COMMANDS = ('bash', 'python3', 'flock', 'setsid', 'realpath', 'dirname', 'mkdir', 'sleep')
+OPTIONAL_COMMANDS = {
+    'ip': 'network details', 'jq': 'network details', 'free': 'memory figures',
+    'gio': 'launching desktop applications', 'checkupdates': 'Arch update counts',
+    'kitty': 'terminal actions', 'btop': 'interactive system monitor',
+    'nvtop': 'interactive GPU monitor', 'rofi': 'optional desktop prompts',
+    'notify-send': 'desktop notifications', 'matugen': 'wallpaper palette',
+    'playerctl': 'media player controls', 'parec': 'audio visualiser',
+    'timeshift': 'system snapshots', 'findmnt': 'mounted share inventory',
+    'pkexec': 'authenticated actions such as mounting shares', 'docker': 'container inventory',
+}
+
 
 
 def run(argv, **kw):
@@ -279,42 +289,74 @@ def apt_platform():
 
 
 def doctor(root):
-    failures = []
-    print('Dashboard: GTK 3')
+    failures, limitations = [], []
+    print('Core startup checks (GTK 3)')
     try:
         run([sys.executable, root / 'scripts/dashboard_native.py', '--check'],
             capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        failures.append('Check GTK 3, PyGObject, Cairo, GTK Layer Shell and the bundled dashboard font')
-    integrated = False
-    manifest = root / 'install.json'
-    if manifest.is_file():
-        integrated = bool(json.loads(manifest.read_text()).get('hyprland_config'))
-    required = REQUIRED
-    apt = apt_platform()
-    if apt and not integrated:
-        required = [command for command in REQUIRED
-                    if command not in {'hyprctl', 'checkupdates', 'matugen', 'btop', 'nvtop'}]
-    for command in required:
+    except (OSError, subprocess.SubprocessError) as exc:
+        stderr = getattr(exc, 'stderr', None)
+        detail = stderr.strip().splitlines()[-1] if isinstance(stderr, str) and stderr.strip() else ''
+        failures.append('Check GTK 3, PyGObject, Cairo, GTK Layer Shell and the bundled dashboard font'
+                        + (f': {detail}' if detail else ''))
+    for command in CORE_COMMANDS:
         found = shutil.which(command)
         print(f'{"OK" if found else "MISSING"}: {command}')
         if not found:
-            failures.append(command)
-    if (not apt or integrated) and shutil.which('hyprctl'):
+            failures.append(f'{command} is missing')
+    manifest = {}
+    path = root / 'install.json'
+    if path.is_file():
         try:
-            version = run(['hyprctl', 'version', '-j'], capture_output=True, text=True, timeout=3)
-            data = json.loads(version.stdout)
-            match = re.search(r'(\d+)\.(\d+)', data.get('version', '') or data.get('tag', ''))
-            if not match or tuple(map(int, match.groups())) < (0, 55):
-                failures.append('Hyprland 0.55+ with Lua required')
-        except (OSError, subprocess.SubprocessError, ValueError):
-            failures.append('Run doctor inside a Hyprland session')
+            manifest = json.loads(path.read_text())
+            if not isinstance(manifest, dict):
+                raise ValueError('Install manifest must be a JSON object')
+        except (OSError, ValueError):
+            manifest = {}
+            failures.append('Install manifest could not be read')
+    integrated = bool(manifest.get('hyprland_config'))
+    if integrated:
+        if not shutil.which('hyprctl'):
+            limitations.append('Hyprland not installed; workspace integration unavailable')
+        elif not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+            limitations.append('Hyprland workspace integration is not available in this session')
+        else:
+            try:
+                version = run(['hyprctl', 'version', '-j'], capture_output=True, text=True, timeout=3)
+                data = json.loads(version.stdout)
+                match = re.search(r'(\d+)\.(\d+)', data.get('version', '') or data.get('tag', ''))
+                if not match or tuple(map(int, match.groups())) < (0, 55):
+                    limitations.append('Workspace integration needs Hyprland 0.55+ with Lua')
+            except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+                limitations.append('Hyprland workspace integration is temporarily unavailable')
+    else:
+        limitations.append('Hyprland integration not configured')
     if (root / 'settings.json').exists():
-        cfg = settings(root)
-        if not monitor_info(cfg['monitor']):
-            failures.append('Configured monitor is not connected')
+        try:
+            cfg = settings(root)
+        except (OSError, ValueError, TypeError, KeyError):
+            failures.append('Dashboard display settings are invalid')
+        else:
+            if integrated and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') and not monitor_info(cfg['monitor']):
+                limitations.append('Configured monitor is not connected or could not be checked')
+    for command, feature in OPTIONAL_COMMANDS.items():
+        if command == 'checkupdates' and apt_platform():
+            continue
+        if not shutil.which(command):
+            limitations.append(f'{command} not installed ({feature})')
+    config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
+    if not (config / 'ml4w/scripts/ml4w-wallpaper').is_file():
+        limitations.append('ML4W wallpaper integration not configured')
     if failures:
-        print('Needs attention: ' + '; '.join(failures))
+        print('Core startup failures:')
+        for failure in failures:
+            print('  - ' + failure)
+    else:
+        print('Core startup checks passed.')
+    if limitations:
+        print('Optional limitations:')
+        for limitation in limitations:
+            print('  - ' + limitation)
     return int(bool(failures))
 
 

@@ -59,6 +59,17 @@ class ThunderbirdCalendar(unittest.TestCase):
         with patch.object(calendar, 'local_zone', return_value=tz):
             return calendar.reading(self.home, now)
 
+    def test_missing_thunderbird_and_unconfigured_calendars_are_distinct(self):
+        (self.profile / 'prefs.js').write_text('')
+        for installed, expected in ((False, 'Thunderbird is not installed'),
+                                    (True, 'No Thunderbird calendars connected')):
+            with self.subTest(installed=installed), \
+                 patch.object(calendar, 'thunderbird_installed', return_value=installed):
+                result = self.read()
+                self.assertEqual(result['status'], expected)
+                self.assertEqual(result['available'], installed)
+                self.assertEqual(result['events'], [])
+
     def test_selected_past_day_includes_finished_events_and_excludes_neighbors(self):
         day=NOW.date()-timedelta(days=4)
         start=datetime.combine(day,datetime.min.time(),tzinfo=UTC)

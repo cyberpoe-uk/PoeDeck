@@ -37,11 +37,18 @@ except (ImportError, ValueError):
     GLibUnix = None
 
 
-def add_shutdown_signal(signum, callback):
+def shutdown_signal_registrar():
     """Prefer the new namespace, with a fallback for older GLib typelibs."""
     register = getattr(GLibUnix, 'signal_add', None)
     if not callable(register):
-        register = GLib.unix_signal_add
+        register = getattr(GLib, 'unix_signal_add', None)
+    return register if callable(register) else None
+
+
+def add_shutdown_signal(signum, callback):
+    register = shutdown_signal_registrar()
+    if register is None:
+        raise RuntimeError('GLib does not provide a POSIX signal registrar.')
     return register(GLib.PRIORITY_DEFAULT, signum, callback)
 
 
@@ -693,6 +700,9 @@ class Card(Gtk.EventBox):
         result = sample.get('value')
         return default if result is None else result
 
+    def source_error(self, source):
+        return self.app.samples.get(source, {}).get('error', '')
+
     def text(self, value, style='', wrap=True):
         item = label(value, style, wrap)
         self.body.pack_start(item,False,False,0)
@@ -852,6 +862,10 @@ class Card(Gtk.EventBox):
                 self.body.pack_start(line,False,False,0)
             if gpu.get('label') == 'Asleep':
                 row(self.body, 'GPU', 'Asleep')
+            elif self.source_error('gpu'):
+                row(self.body, 'GPU', 'Reading temporarily unavailable')
+            elif gpu.get('label') == '--':
+                row(self.body, 'GPU', 'Sensor unavailable')
             temperature = self.value('cpu_temperature','--')
             row(self.body,'CPU temperature', temperature if temperature != '--' else 'Sensor unavailable','metric-temperature')
             if gpu.get('temperature') not in (None,'','--'): row(self.body,'GPU temperature',gpu['temperature'])
@@ -888,7 +902,9 @@ class Card(Gtk.EventBox):
             details.add(contents); self.body.pack_start(details,False,False,0)
         elif key == 'shares':
             shares = self.value('shares',[])
-            if not shares: self.text('No SMB or NFS shares mounted','muted')
+            error = self.source_error('shares')
+            if error: self.text(error + (' Showing the last known mounts.' if shares else ''), 'warning')
+            elif not shares: self.text('No SMB or NFS shares mounted','muted')
             for share in shares:
                 self.text(share['type'],'freshness',False)
                 action = button(share['target'],lambda p=share['target']: self.app.open_folder(p),'Open this mounted folder')
@@ -996,11 +1012,15 @@ class Card(Gtk.EventBox):
             self.body.pack_start(month,False,False,0)
             data=self.app.calendar_day_data if self.app.calendar_selection else self.value('calendar',{})
             self.text(selected.strftime('%a %d %b %Y') if self.app.calendar_selection else 'UPCOMING · NEXT 14 DAYS','freshness',False)
-            self.text(data.get('status','Reading Thunderbird calendars'),'muted')
+            calendar_error = self.source_error('calendar') if not self.app.calendar_selection else ''
+            self.text(calendar_error or data.get('status','Reading Thunderbird calendars'),
+                      'warning' if calendar_error else 'muted')
             for event in data.get('events',[]):
                 self.text(event.get('when',''),'freshness',False)
                 self.text(event.get('title','Untitled event'))
-            self.body.pack_start(button('Open Thunderbird Calendar',lambda: self.app.run('desktop.py','calendar')),False,False,0)
+            open_calendar = button('Open Thunderbird Calendar',lambda: self.app.run('desktop.py','calendar'))
+            open_calendar.set_sensitive(data.get('available') is not False)
+            self.body.pack_start(open_calendar,False,False,0)
         elif key == 'player':
             clear(self.player_controls)
             data=self.value('media',{})
@@ -1131,8 +1151,12 @@ class Card(Gtk.EventBox):
             self.render_snapshots()
         elif key in ('nas','remote'):
             data=self.value(key,{})
-            if not data.get('configured'): self.configure_hint()
-            else:
+            error = self.source_error(key)
+            if error:
+                self.text(error + (' Showing the last known readings.' if data.get('configured') else ''), 'warning')
+            elif not data.get('configured'):
+                self.configure_hint()
+            if data.get('configured'):
                 for name,value in list(data.get('data',{}).items())[:25]:
                     if isinstance(value,(dict,list)): value=json.dumps(value,ensure_ascii=False)
                     self.text(str(name).replace('_',' ').title(),'freshness',False); self.text(str(value)[:1000])
@@ -1142,11 +1166,16 @@ class Card(Gtk.EventBox):
     def render_snapshots(self):
         clear(self.snapshot_controls)
         data=self.value('snapshots',{})
+        if self.source_error('snapshots'):
+            self.text('Timeshift status is temporarily unavailable.', 'warning')
+            if not data: return
         if not data:
             self.text('Loading snapshot status…','muted'); return
         if not data.get('available'):
             self.text('Install Timeshift to manage system snapshots.','muted'); return
         ready=data.get('configured',False)
+        if not ready:
+            self.text(data.get('error') or 'Timeshift is not configured yet.', 'muted')
         row(self.body,'Backend','Timeshift · '+data.get('mode','—'))
         if data.get('free_gib') is not None:
             row(self.body,'Snapshot disk',str(data['free_gib'])+' GiB free')
@@ -1163,7 +1192,7 @@ class Card(Gtk.EventBox):
             status = row(self.body, 'Scheduler', message, wrap=True)
             if warning:
                 status.get_style_context().add_class('warning')
-        if data.get('error'): self.text(data['error'],'warning')
+        if ready and data.get('error'): self.text(data['error'],'warning')
         busy=getattr(self.app,'snapshot_busy',False)
         message='Snapshot operation in progress…' if busy else getattr(self.app,'snapshot_notice','')
         if message: self.text(message,'muted')
@@ -5590,7 +5619,7 @@ class Dashboard:
                                       capture_output=True,text=True,timeout=5,check=True)
                 return json.loads(result.stdout)
             except (OSError,ValueError,subprocess.SubprocessError):
-                return {'status':'Thunderbird calendar unavailable','events':[]}
+                return {'status':'Thunderbird calendar is temporarily unavailable','events':[]}
         def ready(future):
             if not future.cancelled(): GLib.idle_add(self.receive_calendar_day,generation,future.result())
         self.calendar_future=self.calendar_pool.submit(read_day)
@@ -6478,6 +6507,9 @@ def main():
     parser.add_argument('--control',choices=['quit','status','reload','diagnostics','visibility'])
     args=parser.parse_args()
     if args.check:
+        if shutdown_signal_registrar() is None:
+            print('GLib does not provide a POSIX signal registrar.', file=sys.stderr)
+            return 1
         if not load_bundled_font(args.root):
             print('PoeDeck could not load its bundled Fira Sans font.', file=sys.stderr)
             return 1

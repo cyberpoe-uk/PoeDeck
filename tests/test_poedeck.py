@@ -1,4 +1,6 @@
 import argparse
+from contextlib import redirect_stdout
+import io
 import importlib.util
 import json
 import os
@@ -395,6 +397,28 @@ class Installation(unittest.TestCase):
             return subprocess.CompletedProcess(argv,0,payload,'')
         with patch.object(poedeck.shutil,'which',side_effect=available), patch.object(poedeck,'run',side_effect=execute):
             self.assertEqual(poedeck.doctor(self.root),0)
+
+    def test_doctor_treats_integrations_as_optional_on_arch_without_hyprland(self):
+        self.root.mkdir()
+        output = io.StringIO()
+        with patch.object(poedeck, 'apt_platform', return_value=False), \
+             patch.object(poedeck.shutil, 'which', side_effect=lambda name: name if name in poedeck.CORE_COMMANDS else None), \
+             patch.object(poedeck, 'run') as check, redirect_stdout(output):
+            self.assertEqual(poedeck.doctor(self.root), 0)
+        check.assert_called_once()
+        self.assertIn('Optional limitations:', output.getvalue())
+        self.assertIn('Hyprland integration not configured', output.getvalue())
+        self.assertIn('timeshift not installed', output.getvalue())
+
+    def test_doctor_does_not_hide_a_core_startup_error(self):
+        self.root.mkdir()
+        output = io.StringIO()
+        failure = subprocess.CalledProcessError(1, ['--check'], stderr='GTK dependency unavailable')
+        with patch.object(poedeck.shutil, 'which', return_value=None), \
+             patch.object(poedeck, 'run', side_effect=failure), redirect_stdout(output):
+            self.assertEqual(poedeck.doctor(self.root), 1)
+        self.assertIn('Core startup failures:', output.getvalue())
+        self.assertIn('GTK dependency unavailable', output.getvalue())
 
     def test_theme_update_does_not_start_another_renderer_when_dashboard_is_closed(self):
         self.install()

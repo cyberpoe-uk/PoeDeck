@@ -333,6 +333,29 @@ class Collectors(unittest.TestCase):
         self.assertFalse(collector.processes)
 
 
+class OptionalCollectors(unittest.TestCase):
+    def test_unconfigured_nas_and_timeout_are_distinct(self):
+        collector = collect.Collectors('/tmp/unused')
+        with patch.object(collect, 'fetch') as fetch:
+            self.assertEqual(collector.collect('nas', {}), {'configured': False})
+            fetch.assert_not_called()
+        with patch.object(collect, 'fetch', side_effect=TimeoutError('private endpoint')):
+            with self.assertRaisesRegex(RuntimeError, '^NAS endpoint is temporarily unavailable'):
+                collector.collect('nas', {'integrations': {'nas': {'url': 'https://example.invalid'}}})
+
+    def test_missing_calendar_helper_and_failed_share_lookup_are_localised(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            collector = collect.Collectors(tmp)
+            with self.assertRaisesRegex(RuntimeError, 'calendar helper is not installed'):
+                collector.collect('calendar', {})
+            with patch.object(collector, 'run', side_effect=FileNotFoundError):
+                with self.assertRaisesRegex(RuntimeError, 'findmnt is not installed'):
+                    collector.collect('shares', {})
+            with patch.object(collector, 'run', side_effect=RuntimeError('timed out')):
+                with self.assertRaisesRegex(RuntimeError, 'share list is temporarily unavailable'):
+                    collector.collect('shares', {})
+
+
 class Scheduling(unittest.TestCase):
     def test_slow_general_sources_do_not_block_player_updates(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -348,6 +371,30 @@ class Scheduling(unittest.TestCase):
                 engine.start()
                 try: self.assertTrue(media.wait(1),'Player was queued behind general collectors')
                 finally: release.set(); engine.close()
+
+    def test_offline_remote_cards_do_not_block_other_dashboard_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = model.defaults()
+            settings['profiles']['Daily']['visible'] = ['nas', 'remote', 'weather', 'feeds', 'shares']
+            settings['health_checks'] = []
+            engine = collect.Engine(tmp, settings, lambda payload: None)
+            engine.visibility_override = True
+            release, shares = threading.Event(), threading.Event()
+            def reading(source, settings):
+                if source in collect.REMOTE_SOURCES:
+                    release.wait(3)
+                    raise RuntimeError('Remote service unavailable')
+                if source == 'shares':
+                    shares.set()
+                return []
+            engine.collectors.collect = reading
+            with patch.object(collect, 'battery_reading', return_value={'on_battery': False}):
+                engine.start()
+                try:
+                    self.assertTrue(shares.wait(1), 'Local share inventory waited behind remote endpoints')
+                finally:
+                    release.set()
+                    engine.close()
 
     def test_configured_rates_and_pause_resume(self):
         with tempfile.TemporaryDirectory() as tmp:

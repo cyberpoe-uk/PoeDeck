@@ -179,8 +179,14 @@ class Collectors:
     def collect(self, source, settings):
         if self.stopped or self.paused: raise RuntimeError('Paused')
         if source == 'shares':
-            output = self.run(['findmnt', '--kernel', '--list', '--json', '--types', 'cifs,nfs,nfs4,smb3', '--output', 'SOURCE,TARGET,FSTYPE'], allow_empty=True)
-            return mounted_shares(json.loads(output)) if output else []
+            try:
+                output = self.run(['findmnt', '--kernel', '--list', '--json', '--types',
+                                   'cifs,nfs,nfs4,smb3', '--output', 'SOURCE,TARGET,FSTYPE'], allow_empty=True)
+                return mounted_shares(json.loads(output)) if output else []
+            except FileNotFoundError as exc:
+                raise RuntimeError('findmnt is not installed; mounted shares cannot be listed.') from exc
+            except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
+                raise RuntimeError('The mounted share list is temporarily unavailable.') from exc
         if source == 'snapshots':
             from snapshots import status
             return status(self.root)
@@ -243,8 +249,15 @@ class Collectors:
             return {'configured': bool(urls), 'items': rows[:50], 'errors': errors}
         if source in ('nas', 'remote'):
             if not cfg.get('url'): return {'configured': False}
-            payload = fetch(cfg['url'], cfg.get('token', ''))
-            if not isinstance(payload, dict): raise ValueError('Endpoint must return a JSON object')
+            endpoint = 'NAS' if source == 'nas' else 'Remote'
+            try:
+                payload = fetch(cfg['url'], cfg.get('token', ''))
+            except OSError as exc:
+                raise RuntimeError(f'{endpoint} endpoint is temporarily unavailable.') from exc
+            except ValueError as exc:
+                raise RuntimeError(f'{endpoint} endpoint returned invalid data; check the configured URL and service.') from exc
+            if not isinstance(payload, dict):
+                raise RuntimeError(f'{endpoint} endpoint must return a JSON object.')
             return {'configured': True, 'data': payload}
         if source == 'session':
             draft = read_json(self.root / 'state/idle-edit.json', {})
@@ -253,7 +266,14 @@ class Collectors:
         args = COMMANDS[source]
         argv = [self.root / 'scripts' / args[0], *args[1:]]
         if args[0].endswith('.py'): argv.insert(0, sys.executable)
-        output = self.run(argv, timeout=95 if source == 'updates' else 8)
+        if source == 'calendar' and not (self.root / 'scripts/thunderbird-calendar.py').is_file():
+            raise RuntimeError('Thunderbird calendar helper is not installed.')
+        try:
+            output = self.run(argv, timeout=95 if source == 'updates' else 8)
+        except (OSError, RuntimeError) as exc:
+            if source == 'calendar':
+                raise RuntimeError('Thunderbird calendar is temporarily unavailable.') from exc
+            raise
         if source in ('packages', 'updates'): return output
         value = json.loads(output)
         if source == 'session':
@@ -275,6 +295,7 @@ class Collectors:
 
 BATTERY_RETURN_DELAY = 1.0
 GRAPH_SOURCES = ('cpu', 'cpu_temperature', 'ram', 'network', 'power')
+REMOTE_SOURCES = frozenset(('weather', 'feeds', 'nas', 'remote'))
 
 
 class Engine:
@@ -309,6 +330,8 @@ class Engine:
     def loop(self):
         pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='poedeck-read')
         media_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='poedeck-media')
+        # Waiting for offline servers must not exhaust the workers serving local cards.
+        remote_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='poedeck-remote')
         next_gate = 0
         resume_after = 0
         interrupted = set()
@@ -393,10 +416,13 @@ class Engine:
                     for source in ordered:
                         if source not in self.running and now >= self.due.get(source, 0):
                             seconds = refresh.get(source, REFRESH[source])
-                            self.running[source] = (media_pool if source == 'media' else pool).submit(self.collectors.collect, source, deepcopy(self.settings))
+                            executor = (media_pool if source == 'media' else
+                                        remote_pool if source in REMOTE_SOURCES else pool)
+                            self.running[source] = executor.submit(self.collectors.collect, source, deepcopy(self.settings))
                             self.due[source] = now+seconds
                 self.stop_event.wait(.15)
         finally:
             self.collectors.cancel()
             pool.shutdown(wait=True, cancel_futures=True)
             media_pool.shutdown(wait=True, cancel_futures=True)
+            remote_pool.shutdown(wait=False, cancel_futures=True)
