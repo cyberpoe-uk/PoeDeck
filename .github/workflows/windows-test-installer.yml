@@ -1,0 +1,68 @@
+name: Windows test installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Windows installer version (X.Y.Z)
+        default: '0.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      POEDECK_WINDOWS_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: windows/global.json
+          dotnet-version: '10.0.x'
+
+      - name: Build unsigned Windows x64 test installer
+        shell: pwsh
+        working-directory: windows
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:POEDECK_WINDOWS_VERSION
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+              throw 'Enter a Windows version in X.Y.Z format.'
+          }
+
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path -LiteralPath $compiler)) {
+              choco install innosetup --yes --no-progress
+              if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed: $LASTEXITCODE" }
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$visualStudio) { throw 'Visual Studio with the x64 C++ workload is required.' }
+          & (Join-Path $visualStudio 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+          dotnet run --project .\Tests\PoeDeck.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Portable tests failed: $LASTEXITCODE" }
+
+          .\build-installer.ps1 -Version $version -InnoCompiler $compiler
+          $directory = Join-Path artifacts $version
+          $file = Join-Path $directory 'PoeDeck-Setup.exe'
+          $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath (Join-Path $directory 'SHA256SUMS.txt') -Value "$digest  PoeDeck-Setup.exe"
+
+      - name: Upload installer for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: PoeDeck-Windows-x64-test
+          path: |
+            windows/artifacts/${{ inputs.version }}/PoeDeck-Setup.exe
+            windows/artifacts/${{ inputs.version }}/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
