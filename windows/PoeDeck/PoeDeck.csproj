@@ -23,7 +23,9 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <ProjectReference Include="../Core/PoeDeck.Core.csproj" />
-    <None Update="Assets/PoeDeck.png;Assets/PoeDeck.ico" CopyToOutputDirectory="PreserveNewest"
+    <None Remove="Assets/PoeDeck.png;Assets/PoeDeck.ico" />
+    <Content Remove="Assets/PoeDeck.png;Assets/PoeDeck.ico" />
+    <Content Include="Assets/PoeDeck.png;Assets/PoeDeck.ico" CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
