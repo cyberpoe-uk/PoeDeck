@@ -1570,7 +1570,12 @@ class Dashboard:
         self.wallpaper_location_entry = None
         self.paused=False
         self.home_visible = True
-        self.visible = preview or smoke or not (self.root / 'disabled').exists()
+        if not (preview or smoke):
+            try:
+                self.home_visible = (self.root / 'state/home-visible').read_text().strip() != 'false'
+            except OSError:
+                pass
+        self.visible = preview or smoke or (self.home_visible and not (self.root / 'disabled').exists())
         self.rail_window = None
         self.rail_settings_window = None
         self.rail_favourites_window = None
@@ -1759,14 +1764,11 @@ class Dashboard:
         self.ipc_path=self.root/'state/native.sock'
         self.ready_token = os.environ.get('POEDECK_READY_TOKEN', '')
         self.start_ipc()
-        self.window.show_all()
+        # Populate the widget tree without mapping the full-screen surface
+        # when the session launcher starts us on another workspace.
+        self.overlay.show_all()
         self.control_stack.set_visible_child(self.healthbar); self.drawer.hide()
         for card in self.cards.values(): card.set_editing(False)
-        if not (preview or smoke):
-            try:
-                self.home_visible = (self.root / 'state/home-visible').read_text().strip() != 'false'
-            except OSError:
-                pass
         self.sync_dashboard_visibility()
         GLib.timeout_add_seconds(1,self.tick)
         GLib.timeout_add_seconds(5,self.poll_profile)
@@ -2542,9 +2544,18 @@ class Dashboard:
         opacity = 1.0 if visible else 0.0
         # Keep the exclusive zone stable so Hyprland does not re-tile other workspaces.
         if Gtk.Widget.get_opacity(window) != opacity or not window.get_visible():
-            window.input_shape_combine_region(None if visible else cairo.Region())
             Gtk.Widget.set_opacity(window, opacity)
             window.show()
+            self.set_layer_input(window, visible)
+
+    @staticmethod
+    def set_layer_input(window, enabled):
+        # Apply to the realized native window, including after a layer remap.
+        window.input_shape_combine_region(None if enabled else cairo.Region())
+        native = window.get_window()
+        if native is not None:
+            native.set_pass_through(not enabled)
+        window.queue_draw()
 
     def configure_app_rail(self, view):
         appearance = self.deck_preferences['appearance']
@@ -2766,7 +2777,7 @@ class Dashboard:
         if self.tint_window is None:
             self.window.set_visible(visible)
             return
-        if not visible and not keep_mapped:
+        if not visible and (not keep_mapped or self.surface_visible is None):
             self.window.hide()
             self.tint_window.hide()
             self.surface_visible = None
@@ -2776,13 +2787,13 @@ class Dashboard:
 
         # Keep the Wayland surfaces configured between workspace switches.
         # A transparent dashboard must also release pointer and keyboard input.
-        self.window.input_shape_combine_region(None if visible else cairo.Region())
         GtkLayerShell.set_keyboard_mode(
             self.window, GtkLayerShell.KeyboardMode.ON_DEMAND if visible
             else GtkLayerShell.KeyboardMode.NONE)
         for window in (self.tint_window, self.window):
             Gtk.Widget.set_opacity(window, 1.0 if visible else 0.0)
             window.show()
+        self.set_layer_input(self.window, visible)
         self.surface_visible = visible
 
     def draw_tint(self, window, context):

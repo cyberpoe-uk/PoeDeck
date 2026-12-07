@@ -7,8 +7,10 @@ import fcntl
 import signal
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,6 +118,41 @@ class ObserverRecovery(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 workspace.listen(Path('/unused'))
         self.assertEqual(output.getvalue().splitlines(), ['false', 'true'])
+
+
+@unittest.skipUnless(os.environ.get('POEDECK_GUI_TEST') == '1', 'Requires GTK bindings and display')
+class LayerStartup(unittest.TestCase):
+    def setUp(self):
+        with patch.object(sys, 'path', [str(ROOT / 'assets/scripts'), *sys.path]):
+            import dashboard_native
+        self.native = dashboard_native
+
+    def test_restart_off_home_does_not_map_dashboard_over_the_apps_rail(self):
+        native = self.native
+        dashboard = SimpleNamespace(window=MagicMock(), tint_window=MagicMock(), surface_visible=None)
+        dashboard.set_layer_input = native.Dashboard.set_layer_input
+        with patch.object(native.Gtk.Widget, 'set_opacity'), patch.object(native.GtkLayerShell, 'set_keyboard_mode'):
+            native.Dashboard.set_surface_visible(dashboard, False, keep_mapped=True)
+            dashboard.window.show.assert_not_called()
+            dashboard.tint_window.show.assert_not_called()
+
+            native.Dashboard.set_surface_visible(dashboard, True, keep_mapped=True)
+            dashboard.window.show.assert_called_once()
+            dashboard.window.get_window().set_pass_through.assert_called_with(False)
+
+            native.Dashboard.set_surface_visible(dashboard, False, keep_mapped=True)
+            dashboard.window.get_window().set_pass_through.assert_called_with(True)
+
+    def test_first_standalone_rail_map_accepts_pointer_input(self):
+        native = self.native
+        rail = MagicMock()
+        dashboard = SimpleNamespace(rail_window=rail, visible=False, set_layer_input=native.Dashboard.set_layer_input)
+        rail.get_visible.return_value = False
+        with patch.object(native.Gtk.Widget, 'get_opacity', return_value=1), patch.object(native.Gtk.Widget, 'set_opacity'):
+            native.Dashboard.sync_workspace_rail(dashboard)
+        rail.show.assert_called_once()
+        rail.input_shape_combine_region.assert_called_once_with(None)
+        rail.get_window().set_pass_through.assert_called_once_with(False)
 
 
 class SurfaceVisibility(unittest.TestCase):
