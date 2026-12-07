@@ -17,7 +17,7 @@ class DashboardControl(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        environment = patch.dict(os.environ, {'XDG_CONFIG_HOME': temporary.name})
+        environment = patch.dict(os.environ, {'XDG_CONFIG_HOME': temporary.name, 'XDG_CACHE_HOME': temporary.name})
         environment.start()
         self.addCleanup(environment.stop)
         home = patch.object(c.Path, 'home', return_value=Path(temporary.name))
@@ -121,34 +121,181 @@ class DashboardControl(unittest.TestCase):
                                       stdin=c.subprocess.DEVNULL, stdout=c.subprocess.DEVNULL,
                                       stderr=c.subprocess.DEVNULL, cwd=c.Path.home())
 
+    def update_fixture(self, tmp, *, disabled=False, rail=False):
+        root = Path(tmp) / 'poedeck'
+        (root / 'scripts').mkdir(parents=True)
+        (root / 'state').mkdir()
+        (root / 'poedeck.py').write_text('old release')
+        (root / 'scripts/start.sh').touch()
+        (root / 'scripts/dashboard_native.py').touch()
+        (root / 'dashboard.json').write_text(json.dumps({
+            'decks': ['Homelab'], 'layouts': ['Daily'], 'notes': ['keep'], 'tasks': ['keep'],
+            'deck_preferences': {'appearance': {'app_rail_standalone': rail}},
+        }))
+        (root / 'state/history.sqlite3').write_bytes(b'old history schema')
+        if disabled:
+            (root / 'disabled').touch()
+        return root, Path(tmp) / 'cache'
+
+    @staticmethod
+    def prepare_candidate(_root, stage, _log):
+        (stage / 'poedeck.py').write_text('new release')
+        (stage / 'state/history.sqlite3').write_bytes(b'new history schema')
+
+    def test_staged_installer_does_not_modify_desktop_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, cache = self.update_fixture(tmp)
+            home = Path(tmp) / 'home'
+            config = home / '.config'
+            data = home / '.local/share'
+            for directory in (config / 'hypr', config / 'matugen', config / 'poedeploy',
+                              config / 'systemd/user', data / 'applications', home / '.local/bin'):
+                directory.mkdir(parents=True)
+            desktop_files = (config / 'hypr/hyprland.lua', config / 'matugen/config.toml',
+                             config / 'poedeploy/dashboard', config / 'systemd/user/poedeck-session.service',
+                             data / 'applications/poedeck-settings.desktop', home / '.local/bin/poedeck')
+            for path in desktop_files:
+                path.write_text('leave this unchanged')
+            (root / 'dashboard-id').write_text('poedeck')
+            (root / 'install.json').write_text(json.dumps({'session_autostart': True,
+                'hyprland_config': str(desktop_files[0]), 'ml4w_palette_integration': True}))
+            stage = Path(tmp) / 'candidate'
+            c.copy_installation(root, stage)
+            env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(config),
+                       XDG_DATA_HOME=str(data), XDG_STATE_HOME=str(home / 'state'), XDG_CACHE_HOME=str(cache))
+            result = c.subprocess.run(['bash', str(REPO / 'install.sh'), '--skip-deps',
+                '--non-interactive', '--no-integrate', '--no-start', '--update-stage',
+                str(stage), '--update-target', str(root)], env=env, text=True,
+                capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for path in desktop_files:
+                self.assertEqual(path.read_text(), 'leave this unchanged')
+            self.assertEqual((root / 'poedeck.py').read_text(), 'old release')
+            self.assertEqual((stage / 'dashboard.json').read_bytes(), (root / 'dashboard.json').read_bytes())
+            self.assertIn(str(root / 'disabled'), (stage / 'hyprland.lua').read_text())
+            self.assertEqual((stage / 'state/history.sqlite3').read_bytes(), b'old history schema')
+
+    def test_staging_refuses_to_follow_user_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self.update_fixture(tmp)
+            outside = Path(tmp) / 'outside'
+            outside.write_text('untouched')
+            (root / 'state/link').symlink_to(outside)
+            with self.assertRaisesRegex(RuntimeError, 'symbolic link'):
+                c.copy_installation(root, Path(tmp) / 'stage')
+            self.assertEqual(outside.read_text(), 'untouched')
+
+    def test_update_launched_from_systemd_session_uses_independent_scope(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(c, 'session_service_cgroup', return_value=True), \
+             patch.object(c, 'update_cache', return_value=Path(tmp)), \
+             patch.object(c.shutil, 'which', return_value='/usr/bin/systemd-run'), \
+             patch.object(c.subprocess, 'Popen') as launch:
+            c.update(Path(tmp) / 'poedeck')
+            self.assertEqual(launch.call_args.args[0][:4],
+                             ['/usr/bin/systemd-run', '--user', '--scope', '--quiet'])
+
     def test_background_update_notifies_after_surface_reopens(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            result = c.subprocess.CompletedProcess([], 0, stdout='dashboard: dashboard\n')
-            with patch.object(c, 'update_cache', return_value=root / 'cache'), \
-                 patch.object(c, 'install_update') as install, \
-                 patch.object(c, 'surface_ready', return_value=True), \
-                 patch.object(c.subprocess, 'run', return_value=result) as run, \
+            root, cache = self.update_fixture(tmp)
+            settings = (root / 'dashboard.json').read_bytes()
+            with patch.object(c, 'update_cache', return_value=cache), \
+                 patch.object(c, 'install_update', side_effect=self.prepare_candidate) as install, \
+                 patch.object(c, 'launch_checked') as launch, \
                  patch.object(c, 'update_notice') as notice:
                 c.run_update(root)
             self.assertEqual(install.call_args.args[0], root)
-            self.assertEqual(run.call_args_list[0].args[0], ['bash', str(root / 'scripts/start.sh')])
-            self.assertEqual(run.call_args_list[0].kwargs['stdin'], c.subprocess.DEVNULL)
-            self.assertEqual(json.loads((root / 'cache/update-status.json').read_text())['state'], 'complete')
+            self.assertNotEqual(install.call_args.args[1], root)
+            self.assertEqual(launch.call_args.args[0], root)
+            self.assertEqual((root / 'poedeck.py').read_text(), 'new release')
+            self.assertEqual((root / 'dashboard.json').read_bytes(), settings)
+            state = json.loads((cache / 'update-status.json').read_text())
+            self.assertEqual(state['state'], 'complete')
+            backup = next(Path(tmp).glob('.poedeck-update-*/previous'))
+            self.assertEqual((backup / 'state/history.sqlite3').read_bytes(), b'old history schema')
             notice.assert_called_once_with('Updated successfully.')
 
-    def test_failed_background_update_retains_error_log_and_notifies(self):
+    def test_failed_or_interrupted_staging_leaves_previous_data_and_restarts(self):
+        for failure in (RuntimeError('Installer exited with status 42'),
+                        c.InterruptedUpdate('Update interrupted by SIGTERM.')):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                root, cache = self.update_fixture(tmp)
+                settings = (root / 'dashboard.json').read_bytes()
+                def partial(_root, stage, _log):
+                    self.prepare_candidate(_root, stage, _log)
+                    raise failure
+                with patch.object(c, 'update_cache', return_value=cache), \
+                     patch.object(c, 'install_update', side_effect=partial), \
+                     patch.object(c, 'stop_old_surface', return_value=True), \
+                     patch.object(c, 'launch_checked') as launch, \
+                     patch.object(c, 'update_notice') as notice:
+                    c.run_update(root)
+                launch.assert_called_once()
+                self.assertEqual((root / 'poedeck.py').read_text(), 'old release')
+                self.assertEqual((root / 'dashboard.json').read_bytes(), settings)
+                self.assertEqual((root / 'state/history.sqlite3').read_bytes(), b'old history schema')
+                self.assertTrue(notice.call_args.kwargs['failed'])
+                self.assertIn(str(failure), (cache / 'update.log').read_text())
+                state = json.loads((cache / 'update-status.json').read_text())
+                self.assertEqual(state['state'], 'failed')
+                self.assertIn(str(failure), state['detail'])
+
+    def test_replacement_timeout_restores_previous_version_and_standalone_rail(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            with patch.object(c, 'update_cache', return_value=root / 'cache'), \
-                 patch.object(c, 'install_update', side_effect=RuntimeError('Installer exited with status 42')), \
-                 patch.object(c, 'update_notice') as notice:
+            root, cache = self.update_fixture(tmp, disabled=True, rail=True)
+            settings = (root / 'dashboard.json').read_bytes()
+            versions = []
+            def launch(install, _log):
+                versions.append((install / 'poedeck.py').read_text())
+                if versions[-1] == 'new release':
+                    raise RuntimeError('The replacement dashboard did not respond through its GTK event loop.')
+            with patch.object(c, 'update_cache', return_value=cache), \
+                 patch.object(c, 'install_update', side_effect=self.prepare_candidate), \
+                 patch.object(c, 'stop_old_surface', return_value=True), \
+                 patch.object(c, 'launch_checked', side_effect=launch), \
+                 patch.object(c, 'update_notice'):
                 c.run_update(root)
-            self.assertTrue(notice.call_args.kwargs['failed'])
-            self.assertIn('status 42', (root / 'cache/update.log').read_text())
-            state = json.loads((root / 'cache/update-status.json').read_text())
+            self.assertEqual(versions, ['new release', 'old release'])
+            self.assertEqual((root / 'dashboard.json').read_bytes(), settings)
+            self.assertEqual((root / 'state/history.sqlite3').read_bytes(), b'old history schema')
+            self.assertTrue((root / 'disabled').exists())
+            self.assertTrue(c.rail_enabled(root))
+            self.assertTrue(list(Path(tmp).glob('.poedeck-update-*/failed/poedeck.py')))
+            state = json.loads((cache / 'update-status.json').read_text())
             self.assertEqual(state['state'], 'failed')
-            self.assertIn('status 42', state['detail'])
+            self.assertIn('Previous dashboard restarted.', state['detail'])
+
+    def test_legacy_early_socket_does_not_count_as_gtk_readiness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = self.update_fixture(tmp)
+            (root / 'state/native.sock').touch()
+            with patch.object(c, 'control_reply', return_value=b'active') as reply:
+                self.assertFalse(c.surface_ready(root, 'candidate-token'))
+                reply.assert_called_once_with(root, 'ready candidate-token')
+            with patch.object(c, 'control_reply', return_value=b'ready different-token'):
+                self.assertFalse(c.surface_ready(root, 'candidate-token'))
+            with patch.object(c, 'control_reply', return_value=b'ready candidate-token'):
+                self.assertTrue(c.surface_ready(root, 'candidate-token'))
+
+    def test_early_socket_process_exit_rolls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, cache = self.update_fixture(tmp)
+            previous = (root / 'dashboard.json').read_bytes()
+            def install(_root, stage, _log):
+                self.prepare_candidate(_root, stage, _log)
+                (stage / 'scripts/start.sh').write_text(
+                    'touch "$(dirname "$0")/../state/native.sock"\nsleep .3\nexit 12\n')
+            with patch.object(c, 'update_cache', return_value=cache), \
+                 patch.object(c, 'install_update', side_effect=install), \
+                 patch.object(c, 'control_reply', return_value=b'active') as reply, \
+                 patch.object(c, 'update_notice'):
+                c.run_update(root)
+            self.assertTrue(any(call.args[1].startswith('ready ') for call in reply.call_args_list))
+            self.assertEqual((root / 'poedeck.py').read_text(), 'old release')
+            self.assertEqual((root / 'dashboard.json').read_bytes(), previous)
+            state = json.loads((cache / 'update-status.json').read_text())
+            self.assertEqual(state['state'], 'failed')
+            self.assertIn('exited before it was ready (status 12)', state['detail'])
 
     def test_native_surface_is_ready_without_external_commands(self):
         with tempfile.TemporaryDirectory(prefix='/tmp/pd-') as tmp:
@@ -181,15 +328,15 @@ class DashboardControl(unittest.TestCase):
 
     def test_disabled_dashboard_stays_disabled_after_update(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'disabled').touch()
-            with patch.object(c, 'update_cache', return_value=root / 'cache'), \
-                 patch.object(c, 'install_update'), patch.object(c.subprocess, 'run') as launch, \
+            root, cache = self.update_fixture(tmp, disabled=True)
+            with patch.object(c, 'update_cache', return_value=cache), \
+                 patch.object(c, 'install_update', side_effect=self.prepare_candidate), \
+                 patch.object(c, 'launch_checked') as launch, \
                  patch.object(c, 'update_notice'):
                 c.run_update(root)
             launch.assert_not_called()
             self.assertTrue((root / 'disabled').exists())
-            self.assertEqual(json.loads((root / 'cache/update-status.json').read_text())['state'], 'complete')
+            self.assertEqual(json.loads((cache / 'update-status.json').read_text())['state'], 'complete')
 
     def test_installer_streams_progress_and_keeps_failure_output(self):
         for code in (0, 42):
@@ -205,9 +352,9 @@ class DashboardControl(unittest.TestCase):
                      (root / 'test.log').open('w') as log:
                     if code:
                         with self.assertRaisesRegex(RuntimeError, 'status 42'):
-                            c.install_update(root, log)
+                            c.install_update(root, root / 'candidate', log)
                     else:
-                        c.install_update(root, log)
+                        c.install_update(root, root / 'candidate', log)
                 self.assertEqual([call.args[1] for call in status.call_args_list], ['Downloading', 'Installing'])
                 self.assertIn('installer-details', (root / 'test.log').read_text())
 

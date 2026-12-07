@@ -264,6 +264,31 @@ Writes are atomic. An invalid dashboard configuration is copied to a dated
 `dashboard.invalid-*.json` before defaults are recovered. Installer updates
 preserve `dashboard.json` and state, and create a backup as before.
 
+### Recovering from an update
+
+The in-app updater stages the candidate separately. It does not change system
+packages, desktop integrations, or your startup preferences. After it switches
+versions, an enabled dashboard or standalone Apps rail must answer from the
+new process through the GTK event loop. On failure the previous installation
+and state are restored, and an active dashboard is restarted. The update still
+reports failure, with its original error and recovery status.
+
+See `$XDG_CACHE_HOME/poedeck/update.log` (normally
+`~/.cache/poedeck/update.log`) for the exact transaction directory. If recovery
+could not finish, stop any running PoeDeck process and keep the transaction
+files. If that directory has a `previous` tree, move the incomplete
+installation aside, then move `previous` back to the original installation
+path (normally `~/.config/poedeck`). If there is no `previous` tree and the
+original installation still exists, the original was not replaced, or has
+already been restored. Keep `candidate` and `failed` for troubleshooting.
+Use `poedeck doctor` and, if it was enabled or the standalone rail was in use,
+`poedeck start`. Do not retry while another update is running.
+Forced process termination or power loss can require this manual recovery.
+
+An upgrade launched by a release installed before this protection still uses
+that release's updater. This recovery applies once the protected updater is
+installed.
+
 `poedeck start`, `stop`, `reload`, `enable` and `disable` handle the native
 surface. Its local control socket is user-only. For GUI verification without
 changing the installed dashboard, prepare a temporary root and run:

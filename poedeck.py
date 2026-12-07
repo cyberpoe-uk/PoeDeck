@@ -237,10 +237,10 @@ def monitor_info(monitor):
         return None
 
 
-def render(root):
+def render(root, *, installed_root=None):
     settings(root)  # Validate before replacing the compositor integration.
     lua = (root / 'templates/hyprland.lua').read_text()
-    lua = lua.replace('@@DISABLED@@', json.dumps(str(root / 'disabled')))
+    lua = lua.replace('@@DISABLED@@', json.dumps(str((installed_root or root) / 'disabled')))
     atomic(root / 'hyprland.lua', lua)
     print(f'Rendered GTK integration in {root}')
 
@@ -406,6 +406,13 @@ def show_install_progress(completed, label):
 
 
 def install(args, root):
+    staged = getattr(args, 'update_stage', None) is not None
+    if staged and not (args.skip_deps and args.no_integrate and args.no_start):
+        raise RuntimeError('A staged update must not change packages or desktop integration.')
+    if staged and (not (root / 'dashboard-id').is_file() or (root / 'state').is_symlink() or
+                   (root / 'dashboard-id').read_text().strip() != 'poedeck' or
+                   args.update_target is None or args.update_target.resolve() == root):
+        raise RuntimeError('A staged update requires a separate copy of a PoeDeck installation with local state.')
     assets = SOURCE / 'assets'
     if not assets.is_dir() or not (SOURCE / 'migration.py').is_file():
         raise RuntimeError('Run install from a cloned PoeDeck repository.')
@@ -414,7 +421,7 @@ def install(args, root):
     binpath = Path.home() / '.local/bin/poedeck'
     launcher = Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'applications/poedeck-settings.desktop'
     matugen = config_home / 'matugen/config.toml'
-    matugen_text = matugen.read_text() if matugen.exists() else ''
+    matugen_text = matugen.read_text() if not args.no_integrate and matugen.exists() else ''
     name = chosen_name(args, root)
     if not args.no_integrate:
         import tomllib
@@ -441,12 +448,14 @@ def install(args, root):
     backup = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeck/backups' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     backup.mkdir(parents=True, mode=0o700)
     if root.exists():
-        native_control(root, 'quit')
-        retire_legacy_surface(root)
-        shutil.copytree(root, backup / 'config', ignore=shutil.ignore_patterns('native.sock', '__pycache__', '*.pyc'))
-    if binpath.exists():
+        if not staged:
+            native_control(root, 'quit')
+            retire_legacy_surface(root)
+        shutil.copytree(root, backup / 'config', symlinks=staged,
+                        ignore=shutil.ignore_patterns('native.sock', '__pycache__', '*.pyc'))
+    if not staged and binpath.exists():
         shutil.copy2(binpath, backup / 'poedeck-command')
-    if launcher.exists():
+    if not staged and launcher.exists():
         shutil.copy2(launcher, backup / launcher.name)
     if not args.no_integrate:
         shutil.copy2(hypr, backup / 'hyprland.lua')
@@ -473,11 +482,12 @@ def install(args, root):
                             ignore=shutil.ignore_patterns('native.sock', 'surface-backend', 'eww-host', 'share-count.json', 'wave-size.json', '__pycache__'))
     for directory in ('scripts', 'templates', 'fonts'):
         shutil.copytree(assets / directory, root / directory, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    fonts = runpy.run_path(os.fspath(root / 'scripts/dashboard_fonts.py'))
-    try:
-        fonts['expose_bundled_font'](root, fonts['DEFAULT_FONT'])
-    except (OSError, subprocess.SubprocessError) as exc:
-        print(f'WARNING: Fira Sans could not be installed for other apps: {exc}', file=sys.stderr)
+    if not staged:
+        fonts = runpy.run_path(os.fspath(root / 'scripts/dashboard_fonts.py'))
+        try:
+            fonts['expose_bundled_font'](root, fonts['DEFAULT_FONT'])
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f'WARNING: Fira Sans could not be installed for other apps: {exc}', file=sys.stderr)
     shutil.copy2(SOURCE / 'bootstrap.sh', root / 'scripts/release.sh')
     shutil.copy2(SOURCE / 'shared/workspace-state.py', root / 'scripts/workspace.py')
     (root / 'scripts/workspace.py').chmod(0o755)
@@ -531,17 +541,19 @@ def install(args, root):
     shutil.copy2(SOURCE / 'poedeck.py', root / 'poedeck.py')
     shutil.copy2(SOURCE / 'pacman-packages.txt', root / 'pacman-packages.txt')
     show_install_progress(3, 'Configuring launchers and desktop integration')
-    render(root)
+    render(root, installed_root=getattr(args, 'update_target', None) if staged else None)
     if not args.no_integrate:
         run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
     cli = '#!/usr/bin/env bash\nexec python3 ' + shlex.quote(str(root / 'poedeck.py')) + ' --root ' + shlex.quote(str(root)) + ' "$@"\n'
-    atomic(binpath, cli, 0o755)
+    if not staged:
+        atomic(binpath, cli, 0o755)
     manifest_path = root / 'install.json'
     previous_manifest = backup / 'config/install.json'
     manifest = json.loads(previous_manifest.read_text()) if previous_manifest.is_file() else {}
     launcher_command = ' '.join(json.dumps(str(value), ensure_ascii=False).replace('%', '%%')
                                 for value in (sys.executable, root / 'scripts/display-settings.py'))
-    atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDeck Settings\n'
+    if not staged:
+        atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDeck Settings\n'
            'Comment=Change dashboard size and appearance\nExec=' + launcher_command +
            '\nIcon=preferences-desktop-display\nTerminal=false\nCategories=Settings;DesktopSettings;\n')
     # The in-app updater skips rewriting compositor integration. Maintain the
@@ -568,15 +580,16 @@ def install(args, root):
     manifest['session_autostart'] = bool(manifest.get('hyprland_config') or
                                          manifest.get('session_autostart') or getattr(args, 'autostart', False))
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
-    if manifest['session_autostart']:
+    if not staged and manifest['session_autostart']:
         configure_session_autostart(root, quickshell=bool(manifest.get('hyprland_config')),
                                     start=not args.no_start)
     show_install_progress(4, 'Checking icons and finishing setup')
-    ensure_kora_icons()
-    if palette_enabled:
-        restore_ml4w_palette(root, activate=not args.no_start or args.no_integrate,
-                             default_two_color=not args.no_integrate)
-    atomic(config_home / 'poedeploy/dashboard', 'poedeck\n', 0o600)
+    if not staged:
+        ensure_kora_icons()
+        if palette_enabled:
+            restore_ml4w_palette(root, activate=not args.no_start or args.no_integrate,
+                                 default_two_color=not args.no_integrate)
+        atomic(config_home / 'poedeploy/dashboard', 'poedeck\n', 0o600)
     if not args.no_start:
         try:
             run([sys.executable, root / 'scripts/power-control.py', 'install'])
@@ -647,13 +660,15 @@ def main():
     ins.add_argument('--name')
     ins.add_argument('--non-interactive', action='store_true')
     ins.add_argument('--no-start', action='store_true', help=argparse.SUPPRESS)
+    ins.add_argument('--update-stage', type=Path, help=argparse.SUPPRESS)
+    ins.add_argument('--update-target', type=Path, help=argparse.SUPPRESS)
     for name in ('render', 'reload', 'doctor', 'uninstall', 'start', 'stop', 'enable', 'disable', 'update'):
         sub.add_parser(name)
     sub.add_parser('palette').add_argument('palette_action', choices=('classic', 'faithful', 'repair'))
     sub.add_parser('theme').add_argument('wallpaper')
     sub.add_parser('power', help='manage automatic power profiles').add_argument('power_action', choices=['status', 'enable', 'disable'])
     args = parser.parse_args()
-    root = args.root.expanduser().resolve()
+    root = (getattr(args, 'update_stage', None) or args.root).expanduser().resolve()
     if args.action == 'install':
         if os.geteuid() == 0:
             raise RuntimeError('Run as your desktop user, without sudo. Only package installation uses sudo.')

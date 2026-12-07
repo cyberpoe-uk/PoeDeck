@@ -1676,6 +1676,7 @@ class Dashboard:
         if not preview and not smoke: self.spawn_listener('workspace.py',['--listen'],self.receive_workspace)
         self.spawn_listener('visualizer.py',[],self.receive_wave)
         self.ipc_path=self.root/'state/native.sock'
+        self.ready_token = os.environ.get('POEDECK_READY_TOKEN', '')
         self.start_ipc()
         self.window.show_all()
         self.control_stack.set_visible_child(self.healthbar); self.drawer.hide()
@@ -6302,7 +6303,22 @@ class Dashboard:
                         elif command=='visibility':
                             GLib.idle_add(self.sync_dashboard_visibility); connection.sendall(b'ok\n')
                         elif command=='quit': GLib.idle_add(self.quit); connection.sendall(b'ok\n')
-                        elif command=='status': connection.sendall(b'active\n')
+                        elif command == 'status' or command.startswith('ready '):
+                            # Do not let the listener thread report UI readiness on its own.
+                            if command != 'status' and command != 'ready ' + self.ready_token:
+                                connection.sendall(b'not-ready\n')
+                                continue
+                            ready = threading.Event()
+                            def mark_ready(event=ready):
+                                event.set()
+                                return False
+                            source = GLib.idle_add(mark_ready)
+                            if ready.wait(.5) and not self.closing:
+                                connection.sendall((('active' if command == 'status' else command) + '\n').encode())
+                            else:
+                                if not ready.is_set():
+                                    GLib.source_remove(source)
+                                connection.sendall(b'not-ready\n')
                         elif command=='diagnostics': connection.sendall(self.diagnostic_payload.encode()+b'\n')
                         elif command=='reload': GLib.idle_add(self.reload); connection.sendall(b'ok\n')
                 except (OSError,TimeoutError): continue
