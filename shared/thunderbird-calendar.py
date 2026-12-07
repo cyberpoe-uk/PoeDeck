@@ -181,6 +181,14 @@ def _database_events(path, enabled, now, local, window=None, observed=None):
         if observed is not None:
             observed.update(identifier for identifier in identifiers if connection.execute(
                 'SELECT 1 FROM cal_events WHERE cal_id = ? LIMIT 1', (identifier,)).fetchone())
+            # CalDAV persists calendar properties even for an empty calendar.
+            # Check only for the marker, without reading its contents.
+            if connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cal_metadata'").fetchone():
+                observed.update(identifier for identifier in identifiers if enabled[identifier].get('type') == 'caldav'
+                                and connection.execute(
+                                    "SELECT 1 FROM cal_metadata WHERE cal_id = ? AND item_id = 'calendar-properties' LIMIT 1",
+                                    (identifier,)).fetchone())
         placeholders = ','.join('?' for _ in identifiers)
         rows = [dict(row) for row in connection.execute(
             'SELECT * FROM cal_events WHERE cal_id IN (' + placeholders + ') AND '

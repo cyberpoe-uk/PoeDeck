@@ -241,6 +241,19 @@ class ThunderbirdCalendar(unittest.TestCase):
         self.assertNotIn('setup_pending', self.read())
         self.assertFalse(self.read()['needs_offline'])
 
+    def test_empty_caldav_calendar_with_cached_properties_clears_pending(self):
+        self.uncached()
+        self.assertTrue(calendar.enable_offline_cache(self.home))
+        with (self.profile / 'prefs.js').open('a') as stream:
+            stream.write('user_pref("calendar.registry.work.cache.enabled", true);\n')
+        self.assertIn('setup_pending', self.read())
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('CREATE TABLE cal_metadata (cal_id TEXT, item_id TEXT, value TEXT)')
+            db.execute('INSERT INTO cal_metadata VALUES (?, ?, ?)', ('work', 'calendar-properties', '{}'))
+        result = self.read()
+        self.assertNotIn('setup_pending', result)
+        self.assertEqual(result['events'], [])
+
     def test_pending_setup_observes_an_exclusively_locked_cache_snapshot(self):
         self.uncached()
         self.assertTrue(calendar.enable_offline_cache(self.home))
