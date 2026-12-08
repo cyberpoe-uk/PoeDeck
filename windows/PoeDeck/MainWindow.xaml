@@ -6,26 +6,6 @@
     <Grid RequestedTheme="Dark" Background="{ThemeResource DeckCanvas}">
         <Grid.Resources>
             <ResourceDictionary>
-                <ResourceDictionary.ThemeDictionaries>
-                    <ResourceDictionary x:Key="Default">
-                        <SolidColorBrush x:Key="DeckCanvas" Color="#100E17" />
-                        <SolidColorBrush x:Key="DeckCard" Color="#1C1926" />
-                        <SolidColorBrush x:Key="DeckRail" Color="#181522" />
-                        <SolidColorBrush x:Key="DeckStroke" Color="#3C354A" />
-                        <SolidColorBrush x:Key="DeckText" Color="#F3EDF8" />
-                        <SolidColorBrush x:Key="DeckSecondary" Color="#C6BBD4" />
-                        <SolidColorBrush x:Key="DeckAccent" Color="#D3BBFC" />
-                    </ResourceDictionary>
-                    <ResourceDictionary x:Key="HighContrast">
-                        <SolidColorBrush x:Key="DeckCanvas" Color="{ThemeResource SystemColorWindowColor}" />
-                        <SolidColorBrush x:Key="DeckCard" Color="{ThemeResource SystemColorWindowColor}" />
-                        <SolidColorBrush x:Key="DeckRail" Color="{ThemeResource SystemColorWindowColor}" />
-                        <SolidColorBrush x:Key="DeckStroke" Color="{ThemeResource SystemColorWindowTextColor}" />
-                        <SolidColorBrush x:Key="DeckText" Color="{ThemeResource SystemColorWindowTextColor}" />
-                        <SolidColorBrush x:Key="DeckSecondary" Color="{ThemeResource SystemColorWindowTextColor}" />
-                        <SolidColorBrush x:Key="DeckAccent" Color="{ThemeResource SystemColorWindowTextColor}" />
-                    </ResourceDictionary>
-                </ResourceDictionary.ThemeDictionaries>
                 <Style x:Key="Card" TargetType="Border">
                     <Setter Property="Background" Value="{ThemeResource DeckCard}" />
                     <Setter Property="BorderBrush" Value="{ThemeResource DeckStroke}" />
