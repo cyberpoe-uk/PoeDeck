@@ -104,7 +104,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.pump()
         self.assertEqual(self.geometry(), updated)
 
-    def test_left_rail_begins_below_header_and_right_rail_reaches_top(self):
+    def test_side_rails_reach_top_and_bottom(self):
         app = self.app
         for side in ('left', 'right', 'bottom', 'left'):
             app.deck_preferences['appearance']['app_rail_position'] = side
@@ -116,9 +116,11 @@ class EditLayoutGeometry(unittest.TestCase):
             cards_x, _ = app.board_view.translate_coordinates(app.window, 0, 0)
             self.assertEqual(health_x + app.health_summary.get_allocated_width(),
                              cards_x + app.board_view.get_allocated_width())
+            if side != 'bottom':
+                self.assertEqual(rail_y, 0)
+                self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), app.window.get_allocated_height())
             if side == 'left':
-                self.assertEqual(rail_y, health_y)
-                self.assertGreaterEqual(rail_y, header_y + app.header.get_allocated_height())
+                self.assertGreaterEqual(header_x, rail_x + app.dashboard_rail.rail.get_allocated_width())
                 self.assertGreaterEqual(health_x, rail_x + app.dashboard_rail.rail.get_allocated_width())
             elif side == 'right':
                 self.assertEqual(rail_y, 0)
@@ -610,24 +612,26 @@ class EditLayoutGeometry(unittest.TestCase):
         recent = {'id': 'recent.desktop', 'name': 'Recent fixture', 'icon': ''}
         pinned = {'id': 'pinned.desktop', 'name': 'Favourite fixture', 'icon': ''}
         other = {'id': 'other.desktop', 'name': 'Other favourite', 'icon': ''}
+        running_only = {'id': 'running.desktop', 'name': 'Running fixture', 'icon': ''}
         app.deck_preferences['rail_pins'] = [pinned['id'], other['id']]
         app.receive_apps({'history': [recent, pinned], 'pinned': [pinned, other],
-                          'catalog': [recent, pinned, other], 'running': ['recent.desktop']})
+                          'catalog': [recent, pinned, other, running_only], 'running': ['recent.desktop', 'running.desktop']})
 
         def names():
             return [item.get_accessible().get_name() for item in app.dashboard_rail.rail_body.get_children()
                     if isinstance(item, Gtk.Button)]
 
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'recent')
-        self.assertEqual(names(), ['Recent fixture', 'Favourite fixture'])
-        tile = app.dashboard_rail.rail_body.get_children()[0].get_child()
+        self.assertEqual(names(), ['App launcher', 'Favourite fixture', 'Other favourite', 'Recent fixture', 'Running fixture'])
+        tile = app.dashboard_rail.rail_targets['recent.desktop'].get_child()
         icon_frame, title = tile.get_children()
         indicator = next(child for child in icon_frame.get_children()
                          if child.get_accessible().get_name() == 'App is open')
         self.assertEqual(indicator.get_halign(), Gtk.Align.END)
         self.assertEqual(indicator.get_valign(), Gtk.Align.END)
         self.assertEqual(title.get_text(), 'Recent fixture')
-        recent_tile, pinned_tile = app.dashboard_rail.rail_body.get_children()
+        recent_tile = app.dashboard_rail.rail_targets['recent.desktop']
+        pinned_tile = app.dashboard_rail.rail_targets['pinned.desktop']
         self.assertEqual(app.deck_preferences['appearance']['app_rail_effect'], 'highlight')
         self.assertFalse(recent_tile.get_focus_on_click())
         self.assertTrue(recent_tile.get_can_focus())
@@ -660,10 +664,9 @@ class EditLayoutGeometry(unittest.TestCase):
             self.assertFalse(pinned_tile.get_style_context().has_class('rail-icon-activated'))
             self.pump(.4)
             self.assertFalse(style.has_class('rail-icon-activated'))
-        self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
         with patch.object(app, 'change_rail_favourites') as change:
             actions = dict(app.app_rail_actions())
-            self.assertEqual(list(actions), ['Switch to Favourites', 'Edit card', 'Clean recent apps'])
+            self.assertEqual(list(actions), ['Switch to Favourites', 'Edit Rail', 'Clean recent apps'])
             actions['Clean recent apps']()
             change.assert_called_once_with('recent-clean')
         self.pump()
@@ -671,49 +674,78 @@ class EditLayoutGeometry(unittest.TestCase):
             tile = app.dashboard_rail.rail_targets['recent.desktop']
             point = tile.translate_coordinates(app.dashboard_rail.rail, 1, 1)
             actions = dict(app.app_rail_actions(app.rail_target_at(app.dashboard_rail, *point)))
-            self.assertEqual(list(actions), ['Add to Favourites'])
-            actions['Add to Favourites']()
+            self.assertEqual(list(actions), ['Pin to rail'])
+            actions['Pin to rail']()
             change.assert_called_once_with('pin-add', 'recent.desktop')
         recent_width = app.dashboard_rail.rail.get_allocated_width()
         dict(app.app_rail_actions())['Switch to Favourites']()
         self.pump()
         self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), recent_width)
-        self.assertEqual(names(), ['Search apps', 'Favourite fixture', 'Other favourite'])
+        self.assertEqual(names(), ['App launcher', 'Recent fixture', 'Running fixture', 'Favourite fixture', 'Other favourite'])
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'favorites')
-        find, first, _ = app.dashboard_rail.rail_body.get_children()
+        find = app.dashboard_rail.rail_body.get_children()[0]
+        first = app.dashboard_rail.rail_targets['pinned.desktop']
         self.assertEqual(find.get_child().get_children()[0].get_pixel_size(),
                          first.get_child().get_children()[0].get_pixel_size())
         self.assertEqual(find.get_allocated_width(), first.get_allocated_width())
         self.assertEqual(find.get_allocated_height(), first.get_allocated_height())
-        with patch.object(app, 'change_rail_favourites', return_value=True) as change:
-            self.assertFalse(app.swap_rail_favourites('pinned.desktop', 'pinned.desktop'))
-            self.assertFalse(app.swap_rail_favourites('recent.desktop', 'pinned.desktop'))
-            self.assertTrue(app.swap_rail_favourites('pinned.desktop', 'other.desktop'))
-            change.assert_called_once_with('pin-swap', 'pinned.desktop', 'other.desktop')
         with patch.object(app, 'change_rail_favourites') as change:
             tile = app.dashboard_rail.rail_targets['pinned.desktop']
             point = tile.translate_coordinates(app.dashboard_rail.rail, 1, 1)
             actions = dict(app.app_rail_actions(app.rail_target_at(app.dashboard_rail, *point)))
-            self.assertEqual(list(actions), ['Remove from Favourites'])
-            actions['Remove from Favourites']()
+            self.assertEqual(list(actions), ['Unpin from rail'])
+            actions['Unpin from rail']()
             change.assert_called_once_with('pin-remove', 'pinned.desktop')
         actions = dict(app.app_rail_actions())
-        self.assertEqual(list(actions), ['Switch to Recent', 'Edit card', 'Add apps'])
+        self.assertEqual(list(actions), ['Switch to Recent', 'Edit Rail', 'Add apps'])
         actions['Add apps']()
         self.assertEqual(app.drawer_route[0], 'Add favourites')
         entries = app.drawer.get_children()[2].get_child().get_child().get_children()[-1]
-        self.assertEqual([entry.get_child().get_accessible().get_name() for entry in entries.get_children()], ['Recent fixture'])
+        self.assertEqual([entry.get_child().get_accessible().get_name() for entry in entries.get_children()], ['Recent fixture', 'Running fixture'])
         with patch.object(app, 'change_rail_favourites') as change:
             entries.get_children()[0].get_child().clicked()
             change.assert_called_once_with('pin-add', 'recent.desktop')
         app.close_panel()
         app.reload()
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'favorites')
-        self.assertEqual(names(), ['Search apps', 'Favourite fixture', 'Other favourite'])
+        self.assertEqual(names(), ['App launcher', 'Recent fixture', 'Running fixture', 'Favourite fixture', 'Other favourite'])
         dict(app.app_rail_actions())['Switch to Recent']()
         app.reload()
         self.assertEqual(app.deck_preferences['appearance']['app_rail_mode'], 'recent')
-        self.assertEqual(names(), ['Recent fixture', 'Favourite fixture'])
+        self.assertEqual(names(), ['App launcher', 'Favourite fixture', 'Other favourite', 'Recent fixture', 'Running fixture'])
+
+    def test_rail_pin_drop_inserts_and_preserves_intervening_order(self):
+        app = self.app
+        catalog = [{'id': f'{name}.desktop', 'name': name, 'icon': ''} for name in 'ABCD']
+        pins = [item['id'] for item in catalog]
+        app.deck_preferences['rail_pins'] = pins.copy()
+        app.receive_apps({'catalog': catalog})
+        self.pump()
+        view = app.dashboard_rail
+        first, second, third, last = pins
+        target = view.rail_targets[first]
+        source = view.rail_targets[last]
+        point = target.translate_coordinates(view.rail, 2, 2)
+        self.assertEqual(app.rail_pin_drop_location(view, source, *point), (first, 'top'))
+        lower = target.translate_coordinates(view.rail, 2, target.get_allocated_height() - 2)
+        self.assertEqual(app.rail_pin_drop_location(view, source, *lower), (first, 'bottom'))
+        Gtk, Gdk = self.native.Gtk, self.native.Gdk
+        with patch.object(Gtk, 'drag_set_icon_surface') as icon, \
+             patch.object(Gtk, 'drag_get_source_widget', return_value=source), \
+             patch.object(Gdk, 'drag_status'), patch.object(Gtk, 'drag_finish') as finish:
+            app.begin_rail_drag(source, None, view)
+            self.assertTrue(view.rail_dragging)
+            icon.assert_called_once()
+            app.rail_drag_motion(view, None, *point, 1)
+            self.assertTrue(target.get_style_context().has_class('rail-drop-top'))
+            self.assertTrue(app.drop_rail_pin(view, None, *point, 1))
+            finish.assert_called_once_with(None, True, False, 1)
+            app.end_rail_drag(source, None, view)
+        self.pump()
+        self.assertEqual(app.deck_preferences['rail_pins'], [last, first, second, third])
+        self.assertTrue(app.change_rail_favourites('pin-move', first, third, 'bottom'))
+        app.reload()
+        self.assertEqual(app.deck_preferences['rail_pins'], [last, second, third, first])
 
     def test_empty_favourites_picker_can_recover_from_no_matches(self):
         app, Gtk = self.app, self.native.Gtk
@@ -722,7 +754,7 @@ class EditLayoutGeometry(unittest.TestCase):
         app.receive_apps({'catalog': [editor, long_name], 'pinned': []})
         dict(app.app_rail_actions())['Switch to Favourites']()
         find, = app.dashboard_rail.rail_body.get_children()
-        self.assertEqual(find.get_accessible().get_name(), 'Search apps')
+        self.assertEqual(find.get_accessible().get_name(), 'App launcher')
         find.clicked()
         search = app.rail_favourites_search
         self.pump()
@@ -750,16 +782,23 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertTrue(entries.get_children()[0].get_child_visible())
         self.assertEqual(search.get_allocated_width(), width)
         control = entries.get_children()[0].get_child()
+        with patch.object(app, 'run') as launch:
+            control.clicked()
+            launch.assert_called_once_with('desktop.py', 'launch', editor['id'])
         with patch.object(app, 'show_rail_context_menu') as menu:
             event = self.native.Gdk.Event.new(self.native.Gdk.EventType.BUTTON_PRESS)
             event.button = 3
             self.assertTrue(control.emit('button-press-event', event))
             actions = dict(menu.call_args.args[2])
-            actions['Add to rail']()
+            actions['Pin to rail']()
             control.emit('button-press-event', event)
-            self.assertEqual(dict(menu.call_args.args[2]), {'Already on rail': None})
+            unpin = dict(menu.call_args.args[2])
+            self.assertEqual(list(unpin), ['Unpin from rail'])
+            unpin['Unpin from rail']()
+            self.assertNotIn(editor['id'], app.deck_preferences['rail_pins'])
+            actions['Pin to rail']()
         find, tile = app.dashboard_rail.rail_body.get_children()
-        self.assertEqual(find.get_accessible().get_name(), 'Search apps')
+        self.assertEqual(find.get_accessible().get_name(), 'App launcher')
         self.assertIs(tile, app.dashboard_rail.rail_targets[editor['id']])
         self.assertTrue(entries.get_children()[0].get_child_visible())
         app.reload()
@@ -1176,6 +1215,34 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertAlmostEqual(status_y + app.status.get_allocated_height() / 2,
                                (edit_bottom + health_y) / 2, delta=4)
         self.assertEqual(app.health_summary.get_allocated_width(), app.healthbar.get_allocated_width())
+
+    def test_player_title_and_waveform_use_the_album_artwork(self):
+        app, Gtk, cairo = self.app, self.native.Gtk, self.native.cairo
+        cover = self.root / 'cover.png'
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 96, 96)
+        context = cairo.Context(surface)
+        colors = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+        for index, color in enumerate(colors):
+            context.set_source_rgb(*color)
+            context.rectangle(index * 32, 0, 32, 96)
+            context.fill()
+        surface.write_to_png(str(cover))
+        card = app.cards['player']
+        app.samples['media'] = {'value': {'title': 'Track title', 'artist': 'Artist', 'art': str(cover)}}
+        card.render()
+        self.pump()
+        track, = card.body.get_children()
+        cover_widget = track.get_child_at(0, 0)
+        details = track.get_child_at(3, 0)
+        title = next(child for child in details.get_children() if isinstance(child, Gtk.Label))
+        self.assertEqual(title.get_text(), 'Track title')
+        self.assertGreater(details.translate_coordinates(track, 0, 0)[0], 0)
+        self.assertGreater(cover_widget.get_allocated_width(), details.get_allocated_width())
+        self.assertEqual(set(card.wave_image.colors), set(colors))
+        app.samples['media']['value']['art'] = ''
+        card.render()
+        self.assertEqual(len(card.wave_image.colors), 3)
+        self.assertNotEqual(set(card.wave_image.colors), set(colors))
 
     def test_status_messages_do_not_change_the_canvas(self):
         before=self.geometry();canvas=self.app.canvas_size

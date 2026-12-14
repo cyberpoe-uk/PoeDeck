@@ -15,13 +15,25 @@ import subprocess
 import tempfile
 import time
 
+try:
+    from workspace import hyprland_environment
+except ModuleNotFoundError as error:
+    if error.name != 'workspace':
+        raise
+
+    def hyprland_environment():
+        # The source-tree script can also run before the installer copies workspace.py.
+        return os.environ.copy()
+
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeck/recent-apps.json'
 SAFE_ID = re.compile(r'[A-Za-z0-9_.+\-]+\.desktop')
 
 
 def call(*argv):
-    return subprocess.run(argv, capture_output=True, text=True, check=True, timeout=3).stdout.strip()
+    environment = hyprland_environment() if argv[0] == 'hyprctl' else None
+    return subprocess.run(argv, capture_output=True, text=True, check=True,
+                          timeout=3, env=environment).stdout.strip()
 
 
 def in_dashboard_service():
@@ -438,7 +450,8 @@ def listen():
     while True:
         emit()
         try:
-            path = f"{os.environ['XDG_RUNTIME_DIR']}/hypr/{os.environ['HYPRLAND_INSTANCE_SIGNATURE']}/.socket2.sock"
+            environment = hyprland_environment()
+            path = f"{environment['XDG_RUNTIME_DIR']}/hypr/{environment['HYPRLAND_INSTANCE_SIGNATURE']}/.socket2.sock"
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(2)
                 connection.connect(path)
@@ -480,7 +493,11 @@ def main():
     if args.action == 'launcher':
         launcher = shutil.which('rofi')
         if launcher:
-            os.execv(launcher, [launcher, '-show', 'drun'])
+            theme = args.root / 'templates/launcher.rasi'
+            command = [launcher, '-show', 'drun']
+            if theme.is_file():
+                command.extend(['-show-icons', '-theme', str(theme)])
+            os.execv(launcher, command)
         launcher = shutil.which('walker')
         if launcher:
             os.execv(launcher, [launcher])

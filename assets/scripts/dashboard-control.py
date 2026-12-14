@@ -35,6 +35,10 @@ def validate_update_target(root):
 
 
 def rail_enabled(root):
+    if (root / 'scripts/quicklauncher.py').is_file():
+        import quicklauncher
+        if quicklauncher.available(root):
+            return True
     try:
         data = json.loads((root / 'dashboard.json').read_text())
         preferences = data.get('deck_preferences')
@@ -604,8 +608,13 @@ def main():
     elif args.action == 'update-run':
         return run_update(root)
     elif args.action == 'quickshell':
-        install_quickshell(root, args.config.expanduser() if args.config else None)
-    else:
+        try:
+            preference = json.loads((root / 'install.json').read_text()).get('quicklauncher')
+        except (OSError, ValueError, AttributeError):
+            preference = None
+        if preference != 'native':
+            install_quickshell(root, args.config.expanduser() if args.config else None)
+    elif args.action in ('toggle', 'enable', 'disable'):
         switch(root, args.action)
 
 

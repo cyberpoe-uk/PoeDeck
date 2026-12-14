@@ -108,15 +108,45 @@ install and reload. If needed, it installs Kora under your user icon directory.
 The dashboard uses it for app icons and falls back to your desktop theme when an
 icon is missing.
 
-PoeDeck installs a systemd user service that waits for a Wayland display before
-starting the dashboard. It works independently of Hyprland startup hooks and
-XDG Autostart. The dashboard needs a Wayland compositor with layer-shell
-support. Optional workspace integration requires Hyprland 0.55+ and a
-user-owned Lua configuration. Use `--hyprland-config PATH` to select another
-Lua configuration. ML4W is optional.
+PoeDeck needs a Wayland compositor with layer-shell support. Choose the desktop
+provider at install time:
 
-Use `--no-integrate --autostart` to configure the user service without Hyprland
-or ML4W integration.
+```bash
+bash install.sh --launcher native
+```
+
+- **Native** installs PoeDeck's bar, notification centre, wallpaper carousel
+  and colours. On Hyprland, PoeDeck uses Quickshell or, on APT where
+  Quickshell is unavailable, Waybar. APT installations targeting other
+  desktops leave the top bar to the desktop and install neither package.
+- **Auto** (the default) integrates with a detected ML4W install and uses the
+  PoeDeck bar when the ML4W bar is disabled. A clean system gets native desktop
+  integration. **ML4W** explicitly selects the compatibility integration.
+- **Native without a compositor hook** uses
+  `bash install.sh --launcher native --no-integrate`. PoeDeck registers a
+  graphical user service and an XDG Autostart entry. On Hyprland, the managed
+  startup hook also supports sessions launched directly from a classic
+  `hyprland.conf`. Workspace 1 window routing uses Hyprland 0.55+ with Lua.
+  Updates retain the installed provider and your saved settings.
+
+On Hyprland the bar stays available when the dashboard is disabled. Use its
+bell to open notification history and toggle Do Not Disturb. PoeDeck starts
+SwayNC with its own styles when available and can provide its GTK notification
+centre as a fallback. An existing notification service keeps ownership.
+The installer includes Rofi with a PoeDeck theme. The external app launcher
+can use an existing Walker installation if Rofi is unavailable.
+
+Use **Sidebar → Wallpapers** to browse a local folder, apply a wallpaper and
+choose two colours, one colour, or keep the current colours. PoeDeck restores
+the selected wallpaper at login. PoeDeck can start `awww` or `swww` on Hyprland
+and uses `swaybg` when neither is available. Matugen supplies the base colours
+where packaged, and PoeDeck derives the gradient from the wallpaper. Use
+**Sidebar → Capture screen region** to save a screenshot under
+`~/Pictures/Screenshots` and copy it to the clipboard. Find app search on the
+app rail. Click a result to open it or right-click to pin or unpin it.
+
+See [Native desktop feature inventory](FEATURES.md#native-desktop-feature-inventory)
+for which parts of an ML4W session PoeDeck provides.
 
 For manual startup on a compatible Wayland compositor with layer-shell support:
 

@@ -1,0 +1,20 @@
+.control-center {
+  background: @SURFACE@;
+  color: @TEXT@;
+  border: 1px solid @ACCENT@;
+  border-radius: 14px;
+  padding: 12px;
+}
+.notification {
+  background: @PANEL@;
+  color: @TEXT@;
+  border-radius: 10px;
+  border-left: 3px solid @START@;
+}
+.notification-content { padding: 9px; }
+.widget-title button, .notification-action {
+  color: @TEXT@;
+  background: linear-gradient(125deg, alpha(@START@, .42), alpha(@END@, .45));
+  border-radius: 7px;
+}
+.widget-dnd { padding: 7px; }

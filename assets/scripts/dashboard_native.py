@@ -3,6 +3,7 @@
 import argparse
 import calendar
 import configparser
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import ctypes
@@ -24,6 +25,7 @@ import time
 
 import cairo
 import gi
+import quicklauncher
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('PangoCairo', '1.0')
@@ -331,6 +333,38 @@ class Artwork(Gtk.DrawingArea):
         return False
 
 
+def artwork_wave_colors(pixbuf):
+    sample = pixbuf.scale_simple(32, 32, GdkPixbuf.InterpType.NEAREST)
+    pixels = sample.get_pixels()
+    channels = sample.get_n_channels()
+    stride = sample.get_rowstride()
+    counts = Counter()
+    examples = {}
+    for y in range(sample.get_height()):
+        for x in range(sample.get_width()):
+            offset = y * stride + x * channels
+            if channels == 4 and pixels[offset + 3] < 128:
+                continue
+            rgb = tuple(pixels[offset:offset + 3])
+            bucket = tuple(channel // 24 for channel in rgb)
+            counts[bucket] += 1
+            examples.setdefault(bucket, rgb)
+    if not counts:
+        return ()
+    # Give colourful regions a little more weight, then prefer distinct hues.
+    ranked = sorted(counts, key=lambda key: counts[key] * (12 + max(key) - min(key)), reverse=True)
+    chosen = []
+    for key in ranked:
+        if all(sum((a - b) ** 2 for a, b in zip(key, other)) >= 4 for other in chosen):
+            chosen.append(key)
+            if len(chosen) == 3:
+                break
+    if len(chosen) < 3:
+        chosen.extend([key for key in ranked if key not in chosen][:3 - len(chosen)])
+    colors = [tuple(channel / 255 for channel in examples[key]) for key in chosen]
+    return tuple((colors * 3)[:3])
+
+
 @lru_cache(maxsize=1)
 def kora_icon_theme():
     paths = Gtk.IconTheme.get_default().get_search_path()
@@ -402,13 +436,14 @@ def application_icon(icon, size):
 
 class Waveform(Gtk.DrawingArea):
     """Draw audio levels directly; avoid per-frame SVG decoding and image layout."""
-    def __init__(self, seek, duration, progress):
+    def __init__(self, seek, duration, progress, colors=()):
         super().__init__()
         self.payload = {}
         self.seek = seek
         self.seekable = duration > 0
         self.progress = min(100, max(0, progress))
         self.pending_seek_until = 0
+        self.colors = colors or ((.984, .573, .235), (.659, .333, .969), (.231, .510, .965))
         self.set_size_request(-1, 36)
         self.set_can_focus(self.seekable)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
@@ -457,11 +492,10 @@ class Waveform(Gtk.DrawingArea):
         played = self.progress * 3.2
         cr.save()
         cr.rectangle(0, 0, played, 32); cr.clip()
-        import cairo
-        palette = ((.984,.573,.235),(.937,.267,.267),(.659,.333,.969),(.231,.510,.965))
         for layer, (offset, gain, opacity) in enumerate(((0,.28,.65),(7,.22,.7),(15,.15,.85))):
             gradient = cairo.LinearGradient(0, 0, max(1, played), 0)
-            for i, color in enumerate(palette): gradient.add_color_stop_rgba(i/3, *color, opacity)
+            for i, color in enumerate(self.colors):
+                gradient.add_color_stop_rgba(i / 2, *color, opacity)
             points = [(0,30)] + [(i*320/max(1,len(values)-1),30-max(0,min(100,values[(i+offset)%len(values)]))*gain) for i in range(len(values))] + [(320,30)]
             cr.move_to(*points[0])
             # Convert the SVG quadratic ridges to Cairo cubic curves.
@@ -836,14 +870,7 @@ class Card(Gtk.EventBox):
             update_value=row(self.body,'Updates',updates,action=upgrade)
             try: count=int(str(updates).strip())
             except ValueError: count=-1
-            if count < 0:
-                state = 'unknown'
-            elif count > 50:
-                state = 'critical'
-            elif count > 10:
-                state = 'pending'
-            else:
-                state = 'current'
+            state = quicklauncher.update_count_state(count)
             update_value.get_style_context().add_class('updates-'+state)
             tooltip = error or ('Update count unavailable' if count<0 else 'Up to date' if count==0 else f"{count} update{'s' if count!=1 else ''} available")
             tooltip += '\nReview a system upgrade in a terminal'
@@ -1095,14 +1122,29 @@ class Card(Gtk.EventBox):
             clear(self.player_controls)
             data=self.value('media',{})
             art=data.get('art','')
+            image = None
             if art and Path(art).is_file():
                 try:
                     image=Artwork(art,self.app.deck_preferences['appearance'].get('scale',1))
-                    self.body.pack_start(image,True,True,0)
                 except GLib.Error: pass
-            self.text(data.get('title','Nothing playing'),'media-title')
-            self.text(data.get('artist') or data.get('player',''),'muted')
-            self.wave_image = Waveform(self.app.seek, data.get('length_seconds', 0), data.get('progress', 0))
+            details = box(True, 4)
+            details.set_valign(Gtk.Align.CENTER)
+            for text, style, lines in ((data.get('title', 'Nothing playing'), 'media-title', 3),
+                                       (data.get('artist') or data.get('player', ''), 'muted', 2)):
+                caption = label(text, style, wrap=True)
+                caption.set_ellipsize(Pango.EllipsizeMode.END)
+                caption.set_lines(lines)
+                caption.set_tooltip_text(text or None)
+                details.pack_start(caption, False, False, 0)
+            if image is not None:
+                track = Gtk.Grid(column_homogeneous=True, column_spacing=8)
+                track.attach(image, 0, 0, 3, 1)
+                track.attach(details, 3, 0, 2, 1)
+                self.body.pack_start(track, True, True, 0)
+            else:
+                self.body.pack_start(details, False, False, 0)
+            colors = artwork_wave_colors(image.pixbuf) if image is not None else ()
+            self.wave_image = Waveform(self.app.seek, data.get('length_seconds', 0), data.get('progress', 0), colors)
             self.player_controls.pack_start(self.wave_image, False, False, 0)
             self.update_wave()
             self.player_controls.pack_start(label(f"{data.get('position','0:00')} / {data.get('length','0:00')}",'freshness'),False,False,0)
@@ -1366,6 +1408,11 @@ class Card(Gtk.EventBox):
         backend = {'apt': 'APT', 'pacman': 'Pacman'}.get(manifest.get('package_backend'), 'Unrecorded')
         row(self.body, 'Package backend', backend)
         row(self.body, 'Update channel', 'Stable tags')
+        if not manifest.get('ml4w_integration', manifest.get('quicklauncher') != 'native'):
+            row(self.body, 'Quicklauncher', 'PoeDeck Native')
+            self.body.pack_start(button('Wallpapers and colours', lambda: self.app.run('quicklauncher.py', 'wallpapers')),
+                                 False, False, 0)
+            return
         self.text('Wallpaper palette', 'heading')
         if not palette['available']:
             self.text('ML4W wallpaper tools are unavailable on this machine.', 'muted')
@@ -1700,10 +1747,10 @@ class Dashboard:
             for mode, path in (('dark', dark_logo), ('light', light_logo)):
                 if not path.is_file():
                     path = dark_logo
-                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 390, -1, True)
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 312, -1, True)
                 # The two supplied wordmarks have the same canvas and transparent margins.
-                inset = 16
-                height = min(84, pixbuf.get_height())
+                inset = 13
+                height = min(67, pixbuf.get_height())
                 artwork = pixbuf.new_subpixbuf(inset, (pixbuf.get_height() - height) // 2,
                                               pixbuf.get_width() - 2 * inset, height)
                 logo = Gtk.Image.new_from_pixbuf(artwork)
@@ -1745,8 +1792,10 @@ class Dashboard:
         self.control_stack.set_visible_child(self.healthbar)
         self.main=box(False,10)
         self.dashboard_rail = self.create_app_rail()
-        self.workspace_rail = None
         self.main.pack_start(self.dashboard_rail.rail, False, False, 0)
+        self.rail_side_space = Gtk.Box(no_show_all=True)
+        self.main.pack_start(self.rail_side_space, False, False, 0)
+        self.dashboard_rail.rail.connect('size-allocate', self.reserve_side_rail_space)
         self.bottom_rail_slot = BottomRailSlot()
         self.board=Gtk.Overlay()
         self.fixed=Gtk.Fixed(); self.fixed.set_hexpand(True); self.fixed.set_vexpand(True)
@@ -1792,6 +1841,10 @@ class Dashboard:
         self.overlay.show_all()
         self.control_stack.set_visible_child(self.healthbar); self.drawer.hide()
         for card in self.cards.values(): card.set_editing(False)
+        self.quicklauncher_process = None
+        self.native_desktop_process = None
+        if not preview and not smoke:
+            self.sync_quicklauncher()
         self.sync_dashboard_visibility()
         GLib.timeout_add_seconds(1,self.tick)
         GLib.timeout_add_seconds(5,self.poll_profile)
@@ -1831,6 +1884,7 @@ class Dashboard:
         self.choose_monitor()
         self.layout={}
         self.apply_dashboard_size()
+        self.position_app_rail()
         self.reflow()
 
     def toggle_theme(self, _button):
@@ -2139,7 +2193,8 @@ class Dashboard:
         colors={**{'accent':'#d3bbfc','background':'#0f0d13','card':'#1d1b20','foreground':'#e7e0e8','muted':'#948f99','border':'#49454e'},**colors}
         # The ML4W palette can publish a matching pair for the active wallpaper.
         gradient_keys = ('wallpaper_gradient_start', 'wallpaper_gradient_end')
-        ml4w_palette = read_json(self.root.parent / 'ml4w/colors/colors.json', {})
+        ml4w_palette = ({} if quicklauncher.mode(self.root) == 'native' else
+                        read_json(self.root.parent / 'ml4w/colors/colors.json', {}))
         if isinstance(ml4w_palette, dict) and all(
                 isinstance(ml4w_palette.get(key), str) and re.fullmatch(r'#[0-9a-fA-F]{6}', ml4w_palette[key])
                 for key in gradient_keys):
@@ -2149,6 +2204,21 @@ class Dashboard:
         light = mode == 'light'
         if light:
             colors.update(LIGHT_COLORS)
+            if 'wallpaper_gradient_start' in colors:
+                colors['background'] = blend_colors(colors['background'], panel_accent, .13)
+                colors['card'] = blend_colors(colors['card'], panel_accent, .07)
+        elif 'wallpaper_gradient_start' in colors:
+            colors['background'] = blend_colors(colors['background'], panel_accent, .19)
+            colors['card'] = blend_colors(colors['card'], panel_accent, .12)
+        self.quicklauncher_palette = {
+            'start': colors.get('wallpaper_gradient_start', colors['accent']),
+            'end': colors.get('wallpaper_gradient_end', colors.get('secondary', colors['accent'])),
+            'surface': colors['background'],
+            'foreground': colors['foreground'],
+            'card': colors['card'],
+            'border': colors['border'],
+            'light': light,
+        }
         metric_colors = LIGHT_METRIC_COLORS if light else METRIC_COLORS
         metric_css='\n'.join(
             f".metric-{metric} {{ color: rgb({','.join(str(round(c*255)) for c in color)}); }}\n"
@@ -2315,7 +2385,10 @@ class Dashboard:
             box-shadow: inset 0 -1px 0 {rgba('foreground', .18)};
         }}
         .rail.rail-compact button.rail-tile {{ min-height: 0; padding-top: 0; padding-bottom: 0; }}
-        button.rail-tile.favorite-drop {{ box-shadow: inset 0 0 0 2px {colors['accent']}; }}
+        button.rail-tile.rail-drop-top {{ box-shadow: inset 0 3px {colors['accent']}; }}
+        button.rail-tile.rail-drop-bottom {{ box-shadow: inset 0 -3px {colors['accent']}; }}
+        button.rail-tile.rail-drop-left {{ box-shadow: inset 3px 0 {colors['accent']}; }}
+        button.rail-tile.rail-drop-right {{ box-shadow: inset -3px 0 {colors['accent']}; }}
         button.rail-tile:not(.rail-highlight):hover {{ background: {rail_gradient(.63, .28)}; }}
         button.rail-tile:not(.rail-highlight):active {{ background: {rail_gradient(.70, .34)}; }}
         button.rail-tile.rail-icon-hovered {{
@@ -2473,7 +2546,6 @@ class Dashboard:
         view.rail_scroll = scroll(view.rail_body)
         view.rail_layout.pack_start(view.rail_scroll, True, True, 0)
         view.rail_targets = {}
-        view.rail_drag = None
         view.rail_drag_target = None
         view.rail_dragging = False
         context = Gtk.GestureMultiPress.new(view.rail)
@@ -2481,14 +2553,13 @@ class Dashboard:
         context.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         context.connect('pressed', lambda *args: self.app_rail_context_menu(view, *args))
         view.rail_context_gesture = context
-        drag = Gtk.GestureDrag.new(view.rail)
-        drag.set_button(1)
-        drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        drag.connect('drag-begin', lambda *args: self.begin_rail_drag(view, *args))
-        drag.connect('drag-update', lambda *args: self.update_rail_drag(view, *args))
-        drag.connect('drag-end', lambda *args: self.end_rail_drag(view, *args))
-        drag.connect('cancel', lambda *args: self.cancel_rail_drag(view, *args))
-        view.rail_drag_gesture = drag
+        view.drag_targets = [Gtk.TargetEntry.new('application/x-poedeck-rail-pin', Gtk.TargetFlags.SAME_APP, 0)]
+        view.rail.drag_dest_set(Gtk.DestDefaults(0), view.drag_targets, Gdk.DragAction.MOVE)
+        view.rail.connect('drag-motion', lambda _widget, context, x, y, time:
+                          self.rail_drag_motion(view, context, x, y, time))
+        view.rail.connect('drag-drop', lambda _widget, context, x, y, time:
+                          self.drop_rail_pin(view, context, x, y, time))
+        view.rail.connect('drag-leave', lambda *_: self.highlight_rail_target(view, None))
         view.rail.show_all()
         view.rail.set_no_show_all(True)
         return view
@@ -2499,78 +2570,73 @@ class Dashboard:
         position = appearance['app_rail_position']
         slot = self.bottom_rail_slot
         view = self.dashboard_rail
-        parent = slot if bottom else self.main
-        if view.rail.get_parent() is not parent:
-            view.rail.get_parent().remove(view.rail)
-            if bottom:
-                slot.add(view.rail)
+        show_rail = appearance['show_recent_apps']
+        standalone = bool(self.tint_window is not None and show_rail and appearance['app_rail_standalone'])
+        if standalone and self.rail_window is None:
+            self.rail_window = self.create_rail_surface('poedeck-app-rail', GtkLayerShell.Layer.TOP)
+            GtkLayerShell.auto_exclusive_zone_enable(self.rail_window)
+        parent = self.rail_window if standalone else slot if bottom else self.main
+        previous = view.rail.get_parent()
+        if previous is not parent:
+            previous.remove(view.rail)
+            if parent is self.main:
+                parent.pack_start(view.rail, False, False, 0)
             else:
-                self.main.pack_start(view.rail, False, False, 0)
+                parent.add(view.rail)
+        if not standalone and self.rail_window is not None:
+            self.rail_window.destroy()
+            self.rail_window = None
+            view.position = None
 
         self.main.set_orientation(Gtk.Orientation.VERTICAL if bottom else Gtk.Orientation.HORIZONTAL)
-        side_rail = parent is self.main and appearance['show_recent_apps']
+        side_rail = not bottom and show_rail
         left_rail = side_rail and position == 'left'
-        header_parent = self.surface if left_rail else self.dashboard_content
-        if self.header.get_parent() is not header_parent:
-            self.header.get_parent().remove(self.header)
-            header_parent.pack_start(self.header, False, False, 0)
-            header_parent.reorder_child(self.header, 0)
-        self.header.set_margin_top(24 if left_rail else 0)
-        self.dashboard_content.set_margin_top(0 if left_rail else 24)
         left_margin = max(0, 24 - appearance['card_margin_left'])
         right_margin = max(0, 24 - appearance['card_margin_right'])
-        self.header.set_margin_start(24 if left_rail else left_margin)
-        self.header.set_margin_end(24 if left_rail else 0 if side_rail else right_margin)
+        self.header.set_margin_start(0 if left_rail else left_margin)
+        self.header.set_margin_end(0 if side_rail and not left_rail else right_margin)
         self.control_row.set_margin_start(0 if left_rail else left_margin)
-        if parent is self.main:
-            self.main.reorder_child(view.rail, 0 if position == 'left' else -1)
-        embedded_bottom = bottom and appearance['show_recent_apps']
+        self.rail_side_space.set_visible(standalone and not bottom)
+        if side_rail:
+            rail_or_space = self.rail_side_space if standalone else view.rail
+            self.main.reorder_child(rail_or_space, 0 if left_rail else -1)
+        bottom_rail = bottom and show_rail
         bottom_margin = appearance['card_margin_bottom']
-        self.main.set_margin_bottom(0 if embedded_bottom else bottom_margin)
-        self.board_view.set_margin_bottom(bottom_margin if embedded_bottom else 0)
-        slot.set_visible(embedded_bottom)
+        self.main.set_margin_bottom(0 if bottom_rail or side_rail else bottom_margin)
+        self.board_view.set_margin_bottom(bottom_margin if bottom_rail or side_rail else 0)
+        slot.set_visible(bottom_rail)
         self.configure_app_rail(view)
-        if self.tint_window is None:
-            return
-        if appearance['show_recent_apps'] and appearance['app_rail_standalone']:
-            if self.rail_window is None:
-                window = self.create_rail_surface('poedeck-app-rail', GtkLayerShell.Layer.BOTTOM)
-                GtkLayerShell.auto_exclusive_zone_enable(window)
-                self.rail_window = window
-                self.workspace_rail = self.create_app_rail()
-                window.add(self.workspace_rail.rail)
-            self.configure_app_rail(self.workspace_rail)
-            if self.workspace_rail.position != position:
+        if standalone:
+            window = self.rail_window
+            if view.position != position:
                 # Update anchors together before Wayland maps the rail in its new position.
-                self.rail_window.hide()
+                window.hide()
                 edge = GtkLayerShell.Edge
                 anchors = {
                     edge.TOP: not bottom, edge.BOTTOM: True,
                     edge.LEFT: position == 'left', edge.RIGHT: position == 'right',
                 }
                 for side, anchored in anchors.items():
-                    GtkLayerShell.set_anchor(self.rail_window, side, anchored)
-                    GtkLayerShell.set_margin(self.rail_window, side, 8 if anchored and not bottom else 0)
-                self.workspace_rail.position = position
+                    GtkLayerShell.set_anchor(window, side, anchored)
+                    GtkLayerShell.set_margin(window, side, 8 if anchored and not bottom else 0)
+                view.position = position
             if not bottom:
-                self.rail_window.resize(self.workspace_rail.rail.get_size_request().width, 1)
-        elif self.rail_window is not None:
-            self.rail_window.destroy()
-            self.rail_window = None
-            self.workspace_rail = None
-        self.sync_workspace_rail()
-
-    def sync_workspace_rail(self):
-        window = self.rail_window
-        if window is None:
-            return
-        visible = not self.visible
-        opacity = 1.0 if visible else 0.0
-        # Keep the exclusive zone stable so Hyprland does not re-tile other workspaces.
-        if Gtk.Widget.get_opacity(window) != opacity or not window.get_visible():
-            Gtk.Widget.set_opacity(window, opacity)
+                GtkLayerShell.set_margin(window, GtkLayerShell.Edge.TOP, 0 if self.native_bar_height() else 8)
+                width = view.rail.get_size_request().width
+                self.set_side_rail_space(width)
+                window.resize(width, 1)
             window.show()
-            self.set_layer_input(window, visible)
+
+    def set_side_rail_space(self, width):
+        appearance = self.deck_preferences['appearance']
+        margin = appearance['card_margin_left' if appearance['app_rail_position'] == 'left'
+                            else 'card_margin_right']
+        inset = GtkLayerShell.get_margin(self.window, GtkLayerShell.Edge.LEFT)
+        self.rail_side_space.set_size_request(max(0, width + 8 - margin - inset), -1)
+
+    def reserve_side_rail_space(self, rail, bounds):
+        if self.rail_side_space.get_visible() and rail.get_parent() is self.rail_window:
+            self.set_side_rail_space(bounds.width)
 
     @staticmethod
     def set_layer_input(window, enabled):
@@ -2585,7 +2651,7 @@ class Dashboard:
         appearance = self.deck_preferences['appearance']
         bottom = appearance['app_rail_position'] == 'bottom'
         axis = Gtk.Orientation.HORIZONTAL if bottom else Gtk.Orientation.VERTICAL
-        standalone = view is self.workspace_rail
+        standalone = self.rail_window is not None and view.rail.get_parent() is self.rail_window
         slot = self.bottom_rail_slot
         compact = bottom and appearance['app_rail_bottom_height'] < APP_RAIL_COMPACT_HEIGHT
         inset = 3 if compact else 8
@@ -2636,9 +2702,11 @@ class Dashboard:
         workspace_height = (view.workspace_strip.get_preferred_height().minimum_height
                             if view.workspace_strip.get_visible() else 0)
         height = max(requested, max(app_height, workspace_height) + insets)
-        standalone = view is self.workspace_rail
-        if not standalone and self.bottom_rail_slot.get_size_request().height != height:
-            self.bottom_rail_slot.set_size_request(-1, height)
+        standalone = self.rail_window is not None and view.rail.get_parent() is self.rail_window
+        inset = GtkLayerShell.get_margin(self.window, GtkLayerShell.Edge.BOTTOM) if standalone else 0
+        reserved = max(0, height - inset)
+        if self.bottom_rail_slot.get_size_request().height != reserved:
+            self.bottom_rail_slot.set_size_request(-1, reserved)
         if width is None:
             width = view.rail.get_size_request().width if standalone else -1
         size = view.rail.get_size_request()
@@ -2647,17 +2715,52 @@ class Dashboard:
             if standalone:
                 self.rail_window.resize(width, height)
 
+    def sync_quicklauncher(self):
+        self.sync_native_desktop()
+        process = self.quicklauncher_process
+        if process is not None and process.poll() is None:
+            if quicklauncher.available(self.root):
+                return
+            process.terminate()
+            self.quicklauncher_process = None
+            self.apply_dashboard_size()
+            return
+        try:
+            process = quicklauncher.start(self.root)
+        except OSError as exc:
+            print(f'Could not start PoeDeck Quicklauncher: {exc}', file=sys.stderr)
+            return
+        self.quicklauncher_process = process
+        if process is not None:
+            self.children.append(process)
+        self.apply_dashboard_size()
+
+    def sync_native_desktop(self):
+        process = self.native_desktop_process
+        running = process is not None and process.poll() is None
+        wanted = bool(os.environ.get('WAYLAND_DISPLAY') and quicklauncher.uses_native(self.root))
+        if running and not wanted:
+            process.terminate()
+        elif wanted and not running:
+            try:
+                self.native_desktop_process = subprocess.Popen(
+                    [sys.executable, str(self.root / 'scripts/native_desktop.py')],
+                    stdin=subprocess.DEVNULL, start_new_session=True)
+                self.children.append(self.native_desktop_process)
+            except OSError as error:
+                print(f'Could not start PoeDeck desktop services: {error}', file=sys.stderr)
+
     def sync_dashboard_visibility(self):
         if self.closing:
             return False
         disabled = not (self.preview_window or self.smoke) and (self.root / 'disabled').exists()
         saved = self.settings.deck_preferences['appearance']
-        if disabled and not (self.tint_window is not None and saved['show_recent_apps'] and saved['app_rail_standalone']):
+        if disabled and not (quicklauncher.available(self.root) or
+                             (self.tint_window is not None and saved['show_recent_apps'] and saved['app_rail_standalone'])):
             self.quit()
             return False
         self.visible = not disabled and (self.home_visible or self.preview_window or self.smoke)
         self.set_surface_visible(self.visible, keep_mapped=not disabled)
-        self.sync_workspace_rail()
         if self.visible and self.rail_favourites_window is not None:
             self.rail_favourites_window.hide()
         if disabled != getattr(self, 'dashboard_disabled', None):
@@ -2745,7 +2848,7 @@ class Dashboard:
             self.drawer.set_valign(Gtk.Align.CENTER)
 
     def drawer_host(self):
-        if not self.visible and self.rail_window is not None:
+        if not self.visible and self.tint_window is not None:
             if self.rail_settings_window is None:
                 host = self.create_rail_surface('poedeck-app-rail-settings', GtkLayerShell.Layer.TOP)
                 GtkLayerShell.set_keyboard_mode(host, GtkLayerShell.KeyboardMode.ON_DEMAND)
@@ -2756,6 +2859,8 @@ class Dashboard:
                 self.drawer.set_halign(Gtk.Align.FILL)
                 self.drawer.set_valign(Gtk.Align.FILL)
                 self.rail_settings_window.add(self.drawer)
+                if self.drawer.get_visible():
+                    self.rail_settings_window.show()
             return self.rail_settings_window
         if self.rail_settings_window is not None and self.drawer.get_parent() is self.rail_settings_window:
             self.rail_settings_window.hide()
@@ -2765,18 +2870,30 @@ class Dashboard:
             self.overlay.add_overlay(self.drawer)
         return self.window
 
+    def native_bar_height(self):
+        panel = getattr(self, 'quicklauncher_process', None)
+        if panel is None or panel.poll() is not None:
+            return 0
+        if 'waybar' in Path(panel.args[0]).name:
+            return quicklauncher.HEIGHT
+        prefs = quicklauncher.effective_bar_preferences(self.root)
+        return 0 if prefs['autoHide'] else prefs['height']
+
     def apply_dashboard_size(self):
         if self.tint_window is None: return
         bounds=self.monitor.get_geometry()
         appearance=self.deck_preferences['appearance']
         horizontal=round(bounds.width*(1-appearance.get('dashboard_width',100)/100)/2)
         vertical=round(bounds.height*(1-appearance.get('dashboard_height',100)/100)/2)
+        bar_height = self.native_bar_height()
+        if self.rail_window is not None and GtkLayerShell.get_anchor(self.rail_window, GtkLayerShell.Edge.TOP):
+            GtkLayerShell.set_margin(self.rail_window, GtkLayerShell.Edge.TOP, 0 if bar_height else 8)
         for edge in (GtkLayerShell.Edge.LEFT,GtkLayerShell.Edge.RIGHT):
             for window in (self.window,self.tint_window):
                 GtkLayerShell.set_margin(window,edge,horizontal)
         for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM):
             for window in (self.window,self.tint_window):
-                GtkLayerShell.set_margin(window,edge,vertical)
+                GtkLayerShell.set_margin(window,edge,vertical + (bar_height if edge == GtkLayerShell.Edge.TOP else 0))
 
     def create_tint_surface(self, visual):
         window=Gtk.Window()
@@ -4939,8 +5056,11 @@ class Dashboard:
         self.update_edit_buttons()
 
     def read_installation(self):
+        manifest = install_mapping(self.root / 'install.json')
+        if not manifest.get('ml4w_integration', manifest.get('quicklauncher') != 'native'):
+            return manifest, {'available': False, 'engine': False}
         config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
-        return install_mapping(self.root / 'install.json'), palette_status(config)
+        return manifest, palette_status(config)
 
     def palette_action(self, action):
         if getattr(self, 'palette_busy', False):
@@ -5863,19 +5983,37 @@ class Dashboard:
                 self.open_settings('Favorite Apps')
             self.refresh_rail_favourites_picker(catalog_changed=True)
         self.app_lists = payload
+        workspaces = payload.get('workspaces', {})
+        paths = {}
+        kora = kora_icon_theme()
+        theme = Gtk.IconTheme.get_default()
+        for space in workspaces.get('items', []):
+            for app in space['apps']:
+                icon = app['icon']
+                if icon not in paths:
+                    match = None
+                    if not os.path.isabs(icon):
+                        match = ((kora and kora.lookup_icon(icon, 16, Gtk.IconLookupFlags.FORCE_SIZE))
+                                 or theme.lookup_icon(icon, 16, Gtk.IconLookupFlags.FORCE_SIZE))
+                    paths[icon] = match.get_filename() if match else None
+        self.quicklauncher_workspaces = {
+            **workspaces,
+            'items': [{**space, 'apps': [{**app, 'path': paths[app['icon']]} for app in space['apps']]}
+                      for space in workspaces.get('items', [])],
+        }
         self.render_app_rail()
         return False
 
     def app_rail_actions(self, target=None):
         favourites = self.deck_preferences['appearance']['app_rail_mode'] == 'favorites'
         if target:
-            if favourites:
-                return [('Remove from Favourites', lambda: self.change_rail_favourites('pin-remove', target))]
-            return [('Add to Favourites', lambda: self.change_rail_favourites('pin-add', target))]
+            if target in self.deck_preferences['rail_pins']:
+                return [('Unpin from rail', lambda: self.change_rail_favourites('pin-remove', target))]
+            return [('Pin to rail', lambda: self.change_rail_favourites('pin-add', target))]
         next_mode = 'recent' if favourites else 'favorites'
         actions = [
             (f'Switch to {APP_RAIL_MODES[next_mode]}', lambda: self.switch_app_rail_mode(next_mode)),
-            ('Edit card', self.open_app_rail_context_settings),
+            ('Edit Rail', self.open_app_rail_context_settings),
         ]
         if favourites:
             actions.append(('Add apps', self.open_add_rail_favourites))
@@ -5930,10 +6068,7 @@ class Dashboard:
     def app_picker_context_menu(self, widget, event, identifier):
         if event.button != 3:
             return False
-        if identifier in self.deck_preferences['rail_pins']:
-            actions = [('Already on rail', None)]
-        else:
-            actions = [('Add to rail', lambda: self.change_rail_favourites('pin-add', identifier))]
+        actions = self.app_rail_actions(identifier)
         self.show_rail_context_menu(widget, event, actions)
         return True
 
@@ -6146,8 +6281,6 @@ class Dashboard:
 
     def render_app_rail(self):
         self.render_rail_view(self.dashboard_rail)
-        if self.workspace_rail is not None:
-            self.render_rail_view(self.workspace_rail)
 
     def render_rail_view(self, view):
         if view.rail_dragging:
@@ -6156,8 +6289,23 @@ class Dashboard:
         payload = getattr(self, 'app_lists', {})
         favourites = mode == 'favorites'
         catalog = getattr(self, 'app_catalog', {})
-        items = ([catalog[identifier] for identifier in self.deck_preferences['rail_pins'] if identifier in catalog]
-                 if favourites else payload.get('history', payload.get('recent', [])))
+        pins = self.deck_preferences['rail_pins']
+        pinned = set(pins)
+        running = set(payload.get('running', []))
+        history = payload.get('history', payload.get('recent', []))
+        items = {}
+        if favourites:
+            order = [app['id'] for app in history] + payload.get('running', [])
+            items.update((identifier, catalog[identifier]) for identifier in order
+                         if identifier in running and identifier not in pinned and identifier in catalog)
+        items.update((identifier, catalog[identifier]) for identifier in pins if identifier in catalog)
+        if not favourites:
+            for app in history:
+                items.setdefault(app['id'], app)
+        for identifier in payload.get('running', []):
+            if identifier in catalog:
+                items.setdefault(identifier, catalog[identifier])
+        items = list(items.values())
         appearance = self.deck_preferences['appearance']
         bottom = appearance['app_rail_position'] == 'bottom'
         preferred_size = max(appearance['recent_icon_size'], APP_RAIL_MIN_BOTTOM_ICON_SIZE) if bottom else appearance['recent_icon_size']
@@ -6173,9 +6321,9 @@ class Dashboard:
         elif not bottom:
             available = view.rail.get_size_request().width - self.side_rail_icon_overhead(appearance)
             icon_size = min(icon_size, max(12, available))
-        running = set(payload.get('running', []))
         signature = (mode, icon_size, effect, bottom, compact, show_names, appearance['recent_text_size'],
-                     [(entry['id'], entry.get('name'), entry.get('icon'), entry['id'] in running) for entry in items])
+                     [(entry['id'], entry.get('name'), entry.get('icon'), entry['id'] in running,
+                       entry['id'] in pinned) for entry in items])
         if signature == view.rail_signature:
             if bottom:
                 self.fit_bottom_rail(view)
@@ -6183,10 +6331,7 @@ class Dashboard:
         view.rail_signature = signature
         clear(view.rail_body)
         view.rail_targets = {}
-        if favourites:
-            items = [{'id': None, 'name': 'Search apps', 'icon': 'system-search-symbolic'}, *items]
-        elif not items:
-            view.rail_body.pack_start(label('Open an app to start', 'muted', True), False, False, 0)
+        items = [{'id': None, 'name': 'App launcher', 'icon': 'view-app-grid-symbolic'}, *items]
         for app in items:
             identifier = app['id']
             action = Gtk.Button()
@@ -6223,10 +6368,13 @@ class Dashboard:
             tip = app.get('name', '') + (' · Open' if identifier in running else '')
             if identifier is None:
                 action.connect('clicked', lambda _widget: self.open_add_rail_favourites(browse=True))
-            elif favourites:
-                tip += ' · Drag to swap · Right-click to remove'
+            elif identifier in pinned:
+                tip += ' · Drag to reorder · Right-click to unpin'
+                action.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, view.drag_targets, Gdk.DragAction.MOVE)
+                action.connect('drag-begin', self.begin_rail_drag, view)
+                action.connect('drag-end', self.end_rail_drag, view)
             else:
-                tip += ' · Right-click to add to Favourites'
+                tip += ' · Right-click to pin to rail'
             action.set_tooltip_text(tip)
             if identifier is not None:
                 view.rail_targets[identifier] = action
@@ -6248,69 +6396,76 @@ class Dashboard:
                 return identifier
         return None
 
-    def begin_rail_drag(self, view, gesture, x, y):
-        source = (self.rail_target_at(view, x, y)
-                  if self.deck_preferences['appearance']['app_rail_mode'] == 'favorites' else None)
-        if not source:
-            gesture.set_state(Gtk.EventSequenceState.DENIED)
+    def begin_rail_drag(self, tile, context, view):
+        width, height = tile.get_allocated_width(), tile.get_allocated_height()
+        scale = tile.get_scale_factor()
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width * scale, height * scale)
+        surface.set_device_scale(scale, scale)
+        tile.draw(cairo.Context(surface))
+        surface.set_device_offset(-width * scale / 2, -height * scale / 2)
+        Gtk.drag_set_icon_surface(context, surface)
+        view.rail_dragging = True
+        tile.app_dragged = True
+        tile.set_opacity(.3)
+
+    def rail_pin_drop_location(self, view, source, x, y):
+        pins = self.deck_preferences['rail_pins']
+        target = self.rail_target_at(view, x, y)
+        tile = view.rail_targets.get(target)
+        if target not in pins or tile is source:
+            return None
+        local_x, local_y = view.rail.translate_coordinates(tile, x, y)
+        side = view.rail_body.get_orientation() == Gtk.Orientation.VERTICAL
+        if side:
+            edge = 'top' if local_y < tile.get_allocated_height() / 2 else 'bottom'
+        else:
+            edge = 'left' if local_x < tile.get_allocated_width() / 2 else 'right'
+        return target, edge
+
+    def highlight_rail_target(self, view, location):
+        if location == view.rail_drag_target:
             return
-        view.rail_drag = (x, y, source)
+        if view.rail_drag_target:
+            target, edge = view.rail_drag_target
+            view.rail_targets[target].get_style_context().remove_class('rail-drop-' + edge)
+        if location:
+            target, edge = location
+            view.rail_targets[target].get_style_context().add_class('rail-drop-' + edge)
+        view.rail_drag_target = location
 
-    def update_rail_drag(self, view, gesture, dx, dy):
-        if not view.rail_drag:
-            return
-        x, y, source = view.rail_drag
-        if not view.rail_dragging:
-            if math.hypot(dx, dy) < 8:
-                return
-            view.rail_dragging = True
-            view.rail_targets[source].app_dragged = True
-            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        target = self.rail_target_at(view, x + dx, y + dy)
-        self.highlight_rail_target(view, None if target == source else target)
+    def rail_drag_motion(self, view, context, x, y, time):
+        source = Gtk.drag_get_source_widget(context)
+        if not view.rail_dragging or source not in view.rail_targets.values():
+            return False
+        location = self.rail_pin_drop_location(view, source, x, y)
+        self.highlight_rail_target(view, location)
+        Gdk.drag_status(context, Gdk.DragAction.MOVE if location else Gdk.DragAction(0), time)
+        return True
 
-    def highlight_rail_target(self, view, target):
-        previous = view.rail_targets.get(view.rail_drag_target)
-        if previous:
-            previous.get_style_context().remove_class('favorite-drop')
-        if target:
-            view.rail_targets[target].get_style_context().add_class('favorite-drop')
-        view.rail_drag_target = target
+    def drop_rail_pin(self, view, context, x, y, time):
+        tile = Gtk.drag_get_source_widget(context)
+        source = next((identifier for identifier, widget in view.rail_targets.items() if widget is tile), None)
+        if not view.rail_dragging or source is None:
+            return False
+        location = self.rail_pin_drop_location(view, tile, x, y)
+        if location is None:
+            return False
+        target, edge = location
+        moved = self.change_rail_favourites('pin-move', source, target, edge)
+        Gtk.drag_finish(context, moved, False, time)
+        return True
 
-    def end_rail_drag(self, view, _gesture, dx, dy):
-        if view.rail_drag and view.rail_dragging:
-            x, y, source = view.rail_drag
-            x, y = x + dx, y + dy
-            if not (0 <= x < view.rail.get_allocated_width() and 0 <= y < view.rail.get_allocated_height()):
-                self.change_rail_favourites('pin-remove', source)
-            elif target := self.rail_target_at(view, x, y):
-                self.swap_rail_favourites(source, target)
-        self.cancel_rail_drag(view)
-
-    def cancel_rail_drag(self, view, *_):
-        drag = view.rail_drag
-        view.rail_drag = None
-        if not view.rail_dragging:
-            return
+    def end_rail_drag(self, tile, _context, view):
         self.highlight_rail_target(view, None)
-        tile = view.rail_targets.get(drag[2]) if drag else None
+        tile.set_opacity(1)
 
         def finish():
-            if tile:
-                tile.app_dragged = False
+            tile.app_dragged = False
             view.rail_dragging = False
             self.render_app_rail()
             return False
 
         GLib.idle_add(finish)
-
-    def swap_rail_favourites(self, source, target):
-        if self.deck_preferences['appearance']['app_rail_mode'] != 'favorites' or source == target:
-            return False
-        identifiers = self.deck_preferences['rail_pins']
-        if source not in identifiers or target not in identifiers:
-            return False
-        return self.change_rail_favourites('pin-swap', source, target)
 
     def refresh_rail_favourites_picker(self, *, catalog_changed=False):
         window = self.rail_favourites_window
@@ -6367,7 +6522,7 @@ class Dashboard:
         search = Gtk.SearchEntry(placeholder_text='Find an installed app')
         search.set_text(query)
         search.browse_apps = browse
-        standalone = not self.visible and self.rail_window is not None
+        standalone = not self.visible and self.tint_window is not None
         if standalone:
             parent = self.standalone_favourites_page(search, title)
         else:
@@ -6427,9 +6582,12 @@ class Dashboard:
             pins.append(identifier)
         elif operation == 'pin-remove' and identifier in pins:
             pins.remove(identifier)
-        elif operation == 'pin-swap' and all(item in pins for item in identifiers):
-            first, second = map(pins.index, identifiers)
-            pins[first], pins[second] = pins[second], pins[first]
+        elif operation == 'pin-move':
+            target, edge = identifiers[1:]
+            if identifier == target or identifier not in pins or target not in pins:
+                return False
+            pins.remove(identifier)
+            pins.insert(pins.index(target) + (edge in ('bottom', 'right')), identifier)
         else:
             return False
         if self.transaction and not immediate:
@@ -6487,6 +6645,8 @@ class Dashboard:
 
     def poll_profile(self):
         if self.closing: return False
+        if not self.preview_window and not self.smoke:
+            self.sync_quicklauncher()
         if 'power' in self.cards and not self.paused: self.cards['power'].render()
         return True
 
@@ -6510,9 +6670,12 @@ class Dashboard:
                 self.check_palette()
         else:
             self.palette_checked_at = None
-        if self.visible or (self.rail_window is not None and self.rail_window.get_visible()):
+        if self.visible or self.quicklauncher_process is not None or (self.rail_window is not None and self.rail_window.get_visible()):
             theme_stamps = []
-            for path in (self.root / 'colors.scss', self.root.parent / 'ml4w/colors/colors.json'):
+            paths = [self.root / 'colors.scss']
+            if quicklauncher.mode(self.root) != 'native':
+                paths.append(self.root.parent / 'ml4w/colors/colors.json')
+            for path in paths:
                 try:
                     theme_stamps.append(path.stat().st_mtime_ns)
                 except OSError:
@@ -6520,6 +6683,10 @@ class Dashboard:
             if theme_stamps != self.theme_stamp:
                 self.theme_stamp = theme_stamps
                 self.apply_appearance()
+        bar_height = self.native_bar_height()
+        if bar_height != getattr(self, 'last_bar_height', None):
+            self.last_bar_height = bar_height
+            self.apply_dashboard_size()
         self.children=[child for child in self.children if child.poll() is None]
         return True
 
@@ -6538,6 +6705,8 @@ class Dashboard:
                         command=connection.recv(100).decode(errors='replace').strip()
                         if command=='open-appearance':
                             GLib.idle_add(self.open_settings,'Appearance');connection.sendall(b'ok\n')
+                        elif command == 'toggle-theme':
+                            GLib.idle_add(self.toggle_theme, None); connection.sendall(b'ok\n')
                         elif command=='visibility':
                             GLib.idle_add(self.sync_dashboard_visibility); connection.sendall(b'ok\n')
                         elif command=='quit': GLib.idle_add(self.quit); connection.sendall(b'ok\n')
@@ -6557,6 +6726,10 @@ class Dashboard:
                                 if not ready.is_set():
                                     GLib.source_remove(source)
                                 connection.sendall(b'not-ready\n')
+                        elif command == 'quicklauncher-state':
+                            state = {'workspaces': getattr(self, 'quicklauncher_workspaces', {}),
+                                     'palette': getattr(self, 'quicklauncher_palette', {})}
+                            connection.sendall(json.dumps(state).encode() + b'\n')
                         elif command=='diagnostics': connection.sendall(self.diagnostic_payload.encode()+b'\n')
                         elif command=='reload': GLib.idle_add(self.reload); connection.sendall(b'ok\n')
                 except (OSError,TimeoutError): continue
@@ -6567,12 +6740,12 @@ class Dashboard:
         if self.transaction:
             self.message('Finish your current edits before reloading settings'); return False
         kora_icon_theme.cache_clear()
-        for view in (self.dashboard_rail, self.workspace_rail):
-            if view is not None:
-                view.rail_signature = None
-                view.workspace_strip_signature = None
+        self.dashboard_rail.rail_signature = None
+        self.dashboard_rail.workspace_strip_signature = None
         self.settings=Settings(self.root); self.populate_profiles(); self.apply_appearance(); self.build_cards()
         self.engine.configure(self.data)
+        if not self.preview_window and not self.smoke:
+            self.sync_quicklauncher()
         return self.sync_dashboard_visibility()
 
     def smoke_test(self):
@@ -6717,7 +6890,7 @@ def main():
     parser.add_argument('--check',action='store_true')
     parser.add_argument('--check-session',action='store_true')
     parser.add_argument('--size',default='1440x960',help='Preview/offscreen window size')
-    parser.add_argument('--control',choices=['quit','status','reload','diagnostics','visibility'])
+    parser.add_argument('--control',choices=['quit','status','reload','diagnostics','visibility','toggle-theme'])
     args=parser.parse_args()
     if args.check_session:
         display, _ = Gtk.init_check([])

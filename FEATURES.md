@@ -65,10 +65,11 @@ card to fit more tiles at the same icon size. **All apps** opens Rofi's app
 search, or Walker when Rofi is unavailable. Use the up and down arrows in **Add apps**
 to reorder named rows. Right-click anywhere on the app rail for **Edit card**,
 then use **Show apps** to choose **Recent** or **Favourites**.
-In **Favourites**, the menu also offers **Add apps** with a searchable list of
-installed apps and icons. Drag an app onto another to swap their places, or drop
-it outside the rail to remove it from Favourites. In **Recent**, the menu offers
-**Clean recent apps**, which keeps currently open apps and clears closed apps.
+Both views show pinned and running apps. Right-click an app to **Pin to rail**
+or **Unpin from rail**. Drag a pinned app to the leading or trailing half of
+another pin to insert it there. In **Favourites**, **Add apps** opens a searchable
+list of installed apps. **Recent** also shows recently used apps and offers
+**Clean recent apps** to clear closed apps from that history.
 Under **Edit → App rail**, choose whether to show the rail and move it left,
 right, or bottom. Set the side width or the bottom rail's width and minimum height.
 Below 64 px, the bottom rail reduces padding and scales icons down as needed.
@@ -82,9 +83,10 @@ on the bottom rail. The same page controls app name visibility, text and icon si
 and opacity, rail background and border opacity, and icon animation. Open apps have a dot.
 Enable **Show rail on all workspaces** to keep the rail on the dashboard’s monitor
 when you leave workspace 1 or turn off the dashboard with QuickLauncher.
-The standalone rail reserves space at the selected edge for tiled windows.
-Hyprland applies its outer gaps inside the remaining area. The dashboard uses its
-embedded rail when visible. **Show app rail** hides both placements.
+The standalone rail stays in place when the dashboard appears or disappears.
+PoeDeck leaves room for it in the dashboard, and Hyprland reserves space for it
+when tiling windows. With **Show rail on all workspaces** off, the rail is part
+of the dashboard. **Show app rail** hides the rail in either mode.
 Right-click the standalone rail to edit its settings or manage apps.
 The workspace strip shows the current workspace and other workspaces with open apps.
 Click a workspace to switch to it. On the bottom rail, the strip sits to the
@@ -440,3 +442,26 @@ supported power manager when present and can preflight and install
   services, with a name, URL, and optional icon.
 
 These are deferred ideas.
+
+
+## Native desktop feature inventory
+
+The native install covers the desktop surfaces and actions that PoeDeck
+presents. The compatibility install continues to use your ML4W setup.
+
+| ML4W area reviewed | PoeDeck decision |
+| --- | --- |
+| Status bar, workspaces, dock and application launcher | PoeDeck uses its own bar and app rail. The rail handles search, running apps, and pins. The Quickshell workspace strip includes workspaces 1–5 and shows running app icons. APT uses Waybar as the Hyprland fallback and uses the desktop’s own bar outside Hyprland. |
+| Notification pop-ups, notification centre and quiet mode | PoeDeck provides a styled SwayNC configuration and a GTK fallback with history, dismiss and clear actions, and Do Not Disturb. It respects a notification server already running in the session. |
+| Wallpaper browser, renderer and wallpaper colours | PoeDeck provides a folder carousel, wallpaper restore, and a one- or two-colour palette shared by the dashboard, bar, and notification centre. The user can keep a fixed palette. |
+| Network, Bluetooth, volume, battery, calendar and power | PoeDeck keeps these in the bar. It can start NetworkManager and Blueman tray applets when the corresponding services are active. Power profiles come from the installed power service. |
+| Desktop settings, region capture and locking | PoeDeck exposes its appearance settings, launches HyprMod on Hyprland with an install prompt when needed, captures a region, and delegates locking to the installed locker. |
+| App switcher, full-screen workspace overview, clipboard history, terminal and welcome app | The app rail and workspace strip cover PoeDeck's navigation. The extra desktop-wide utilities stay optional. |
+| Hyprland layouts, window rules, keybindings, monitor arrangements, compositor effects and hardware presets | User-owned compositor settings. PoeDeck manages only its startup and dashboard workspace integration. |
+| Display-manager themes, cursor packs, portal and authentication policies, idle rules, shell setup, package cleanup and dotfiles updates | The distribution or desktop session owns these settings. PoeDeck ships its own visuals and updates its own files. |
+
+The inventory uses publicly documented ML4W features and the installed
+integration as references. The native interface uses PoeDeck layouts, styling,
+and code. [ML4W project and licence](https://github.com/mylinuxforwork/dotfiles)
+ · [ML4W settings overview](https://www.ml4w.com/os/ml4w-apps/dotfiles-app)
+ · [Desktop Notifications Specification](https://xdg.pages.freedesktop.org/xdg-specs/notification/latest-single/)

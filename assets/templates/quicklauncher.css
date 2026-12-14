@@ -1,0 +1,76 @@
+* {
+    font-family: "Fira Sans", "Noto Sans", sans-serif;
+    font-size: 14px;
+}
+window#waybar.poedeck-quicklauncher {
+    background: #151321;
+    color: #f1edff;
+    border-bottom: 1px solid #514569;
+}
+#workspaces button, #custom-dashboard, #custom-deck-update, #clock,
+#custom-notifications, #custom-packages, #battery, #power-profiles-daemon,
+#pulseaudio, #tray, #custom-sidebar, #custom-power {
+    min-height: 26px;
+    margin: 4px 2px;
+    padding: 0 8px;
+    background-color: #242033;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: #eee7fb;
+    text-shadow: none;
+}
+#workspaces button {
+    min-width: 14px;
+    font-weight: 600;
+    box-shadow: none;
+}
+#workspaces button.active, #workspaces button.focused, #custom-dashboard.on,
+#custom-deck-update.running {
+    color: #ffffff;
+    background-color: #44325d;
+    border-color: #715593;
+}
+#workspaces button:hover, #custom-dashboard:hover, #custom-deck-update:hover,
+#clock:hover, #custom-notifications:hover, #custom-packages:hover,
+#power-profiles-daemon:hover, #pulseaudio:hover, #custom-sidebar:hover, #custom-power:hover {
+    background-color: #4b385f;
+    border-color: #8b6ba9;
+}
+
+#custom-dashboard, #custom-notifications, #power-profiles-daemon, #custom-sidebar, #custom-power {
+    min-width: 30px;
+    padding: 0 2px;
+    background-position: center;
+}
+#custom-deck-update, #clock, #custom-packages, #battery, #pulseaudio {
+    padding-left: 28px;
+    background-position: 8px center;
+}
+#custom-dashboard, #custom-deck-update, #clock, #custom-notifications, #custom-packages,
+#battery, #power-profiles-daemon, #pulseaudio, #custom-sidebar, #custom-power {
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+}
+#custom-dashboard { background-image: -gtk-icontheme("video-display-symbolic"); }
+#custom-dashboard.off { color: #a69ab9; }
+#custom-deck-update { background-image: -gtk-icontheme("view-refresh-symbolic"); }
+#clock { background-image: -gtk-icontheme("x-office-calendar-symbolic"); }
+#custom-notifications { background-image: -gtk-icontheme("preferences-system-notifications-symbolic"); }
+#custom-packages { background-image: -gtk-icontheme("software-update-available-symbolic"); }
+#battery { background-image: -gtk-icontheme("battery-level-100-symbolic"); }
+#battery.charging { background-image: -gtk-icontheme("battery-level-100-charged-symbolic"); }
+#power-profiles-daemon { background-image: -gtk-icontheme("power-profile-balanced-symbolic"); }
+#power-profiles-daemon.performance { background-image: -gtk-icontheme("power-profile-performance-symbolic"); }
+#power-profiles-daemon.power-saver { background-image: -gtk-icontheme("power-profile-power-saver-symbolic"); }
+#pulseaudio { background-image: -gtk-icontheme("audio-volume-high-symbolic"); }
+#pulseaudio.muted { background-image: -gtk-icontheme("audio-volume-muted-symbolic"); }
+#custom-sidebar { background-image: -gtk-icontheme("open-menu-symbolic"); }
+#custom-power { background-image: -gtk-icontheme("system-shutdown-symbolic"); }
+
+#custom-packages.current, #custom-packages.pending, #custom-packages.critical {
+    background-color: #303030;
+    font-weight: bold;
+}
+#custom-packages.current { color: #ffffff; }
+#custom-packages.pending { color: #ffab40; }
+#custom-packages.critical { color: #ff5c68; }

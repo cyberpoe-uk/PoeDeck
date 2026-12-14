@@ -154,6 +154,14 @@ class Workspaces(unittest.TestCase):
             {'key': 'name:Development', 'name': 'Development', 'apps': [{'name': 'Code', 'icon': 'code'}]},
         ]})
 
+    def test_hyprctl_queries_use_resolved_wayland_session(self):
+        environment = {'HYPRLAND_INSTANCE_SIGNATURE': 'resolved-instance'}
+        with patch.object(desktop, 'hyprland_environment', return_value=environment), \
+             patch.object(desktop.subprocess, 'run') as run:
+            run.return_value.stdout = '[]'
+            self.assertEqual(desktop.call('hyprctl', 'clients', '-j'), '[]')
+            self.assertEqual(run.call_args.kwargs['env'], environment)
+
     def test_switch_workspace_uses_validated_dispatch_target(self):
         with patch.object(desktop, 'hypr_eval', return_value=True) as dispatch:
             desktop.switch_workspace('3')

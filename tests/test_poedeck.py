@@ -27,10 +27,24 @@ class Installation(unittest.TestCase):
         self.env = patch.dict(os.environ, {'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.home / '.config'),
             'XDG_DATA_HOME': str(self.home / '.local/share'), 'XDG_STATE_HOME': str(self.home / '.local/state'), 'XDG_CACHE_HOME': str(self.home / '.cache')})
         self.env.start()
+        real_run = poedeck.run
+
+        def run_in_fixture(argv, **kwargs):
+            # The fixture uses an isolated HOME but shares the user's D-Bus session.
+            if list(argv[:2]) == ['systemctl', '--user']:
+                return subprocess.CompletedProcess(argv, 0, stdout='', stderr='')
+            return real_run(argv, **kwargs)
+
+        runner = patch.object(poedeck, 'run', side_effect=run_in_fixture)
+        runner.start()
+        self.addCleanup(runner.stop)
         self.root = self.home / '.config/poedeck'
         self.hypr = self.home / '.config/hypr/hyprland.lua'
         self.hypr.parent.mkdir(parents=True)
         self.hypr.write_text('-- keep my compositor config\n')
+        self.ml4w = self.home / '.config/ml4w-statusbar/config.json'
+        self.ml4w.parent.mkdir(parents=True)
+        self.ml4w.write_text('{}')
         self.monitor = patch.object(poedeck, 'monitor_info', return_value={'name': 'TEST-1', 'width': 1920, 'height': 1080, 'scale': 1})
         self.monitor.start()
         icons = patch.object(poedeck, 'ensure_kora_icons')
@@ -98,6 +112,52 @@ class Installation(unittest.TestCase):
         poedeck.configure_session_autostart(self.root, remove=True)
         self.assertFalse(unit.exists())
         self.assertFalse(link.is_symlink())
+
+    def test_native_quicklauncher_install_on_apt_without_hyprland(self):
+        self.hypr.unlink()
+        self.args.launcher = 'native'
+        with patch.object(poedeck, 'apt_platform', return_value=True), \
+             patch.object(poedeck, 'restore_ml4w_palette') as palette:
+            self.install()
+            palette.assert_not_called()
+        manifest = json.loads((self.root / 'install.json').read_text())
+        self.assertEqual(manifest['quicklauncher'], 'native')
+        self.assertTrue(manifest['session_autostart'])
+        self.assertFalse(manifest['ml4w_palette_integration'])
+        self.assertNotIn('hyprland_config', manifest)
+        self.assertTrue((self.root / 'templates/quicklauncher.css').is_file())
+        self.assertTrue((self.root / 'scripts/quicklauncher.py').is_file())
+        self.assertIn('--session', poedeck.session_autostart_path().read_text())
+
+    def test_clean_auto_installs_native_desktop_without_ml4w(self):
+        self.ml4w.unlink()
+        self.install()
+        manifest = json.loads((self.root / 'install.json').read_text())
+        self.assertEqual(manifest['quicklauncher'], 'auto')
+        self.assertFalse(manifest['ml4w_integration'])
+        self.assertFalse(manifest['ml4w_palette_integration'])
+        self.assertTrue((self.root / 'scripts/native_desktop.py').is_file())
+        self.assertTrue((self.root / 'templates/native-desktop.css').is_file())
+        self.assertFalse((self.home / '.config/matugen').exists())
+        self.assertIn('hyprland.start', self.hypr.read_text())
+        self.assertNotIn(' quickshell', poedeck.session_service_paths()[0].read_text())
+
+    def test_native_classic_hyprland_installs_removable_login_hook(self):
+        self.args.launcher = 'native'
+        self.hypr.unlink()
+        classic = self.hypr.with_suffix('.conf')
+        classic.write_text('# user setup\nmonitor = ,preferred,auto,1\n')
+        self.install()
+        contents = classic.read_text()
+        self.assertIn('# BEGIN POEDECK\nexec-once = ', contents)
+        self.assertIn('start.sh', contents)
+        self.assertIn('--session', contents)
+        self.assertNotIn('dofile', contents)
+        manifest = json.loads((self.root / 'install.json').read_text())
+        self.assertEqual(manifest['hyprland_config'], str(classic))
+        with patch.object(poedeck, 'run'), patch.object(poedeck, 'native_control'):
+            poedeck.uninstall(self.root)
+        self.assertEqual(classic.read_text().strip(), '# user setup\nmonitor = ,preferred,auto,1')
 
     def test_apt_autostart_without_hyprland_integration(self):
         self.args.no_integrate = True
@@ -368,6 +428,42 @@ class Installation(unittest.TestCase):
         self.assertIn('librsvg2-common', argv)
         self.assertIn('shared-mime-info', argv)
         self.assertNotIn('pacman-contrib', argv)
+
+    def test_apt_native_bar_uses_quickshell_when_the_repository_offers_it(self):
+        for candidate, package in (('0.3.0-1', 'quickshell'), ('(none)', 'waybar')):
+            with self.subTest(package=package), patch.object(poedeck, 'apt_platform', return_value=True), \
+                 patch.object(poedeck.subprocess, 'check_output', return_value=f'  Candidate: {candidate}\n'), \
+                 patch.object(poedeck, 'run') as install:
+                poedeck.dependencies(native_bar=True)
+            packages = install.call_args.args[0]
+            self.assertEqual(packages[-1], package)
+            for needed in ('swaybg', 'grim', 'slurp', 'wl-clipboard', 'power-profiles-daemon'):
+                self.assertIn(needed, packages)
+            for optional in ('awww', 'matugen', 'sway-notification-center'):
+                self.assertEqual(optional in packages, package == 'quickshell')
+            self.assertIn('rofi', packages)
+
+    def test_apt_native_install_without_hyprland_skips_panel_packages(self):
+        self.args.launcher = 'native'
+        self.args.skip_deps = False
+        self.args.dry_run = True
+        with patch.dict(os.environ, {'XDG_CURRENT_DESKTOP': 'GNOME'}), \
+             patch.object(poedeck, 'apt_platform', return_value=True), \
+             patch.object(poedeck, 'apt_has_package') as policy, \
+             redirect_stdout(io.StringIO()) as output:
+            self.install()
+        packages = next(line.split() for line in output.getvalue().splitlines()
+                        if line.startswith('APT dependencies:'))
+        self.assertIn('rofi', packages)
+        self.assertTrue(set(packages).isdisjoint({'quickshell', 'waybar'}))
+        policy.assert_not_called()
+
+    def test_upgrade_preserves_bar_button_preferences(self):
+        self.install()
+        prefs = self.root / 'bar-preferences.json'
+        prefs.write_text('{"hidden": ["workspaces", "clock"]}')
+        self.install()
+        self.assertEqual(json.loads(prefs.read_text()), {'hidden': ['workspaces', 'clock']})
 
     def test_apt_manual_install_preserves_compositor_config(self):
         self.args.no_integrate = True

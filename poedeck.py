@@ -29,7 +29,7 @@ OPTIONAL_COMMANDS = {
     'gio': 'launching desktop applications', 'checkupdates': 'Arch update counts',
     'kitty': 'terminal actions', 'btop': 'interactive system monitor',
     'nvtop': 'interactive GPU monitor', 'rofi': 'optional desktop prompts',
-    'notify-send': 'desktop notifications', 'matugen': 'wallpaper palette',
+    'notify-send': 'command-line notifications', 'matugen': 'optional ML4W or manual palette generation',
     'playerctl': 'media player controls', 'parec': 'audio visualiser',
     'timeshift': 'system snapshots', 'findmnt': 'mounted share inventory',
     'pkexec': 'authenticated actions such as mounting shares', 'docker': 'container inventory',
@@ -163,7 +163,7 @@ def is_managed_startup_file(path):
     return not path.is_symlink() and path.is_file() and path.read_text().startswith(SERVICE_HEADER)
 
 
-def configure_session_autostart(root, *, quickshell=False, start=False, remove=False):
+def configure_session_autostart(root, *, quickshell=False, xdg=False, start=False, remove=False):
     unit, link = session_service_paths()
     owned_unit = is_managed_startup_file(unit)
     owned_link = link.is_symlink() and link.resolve() == unit.resolve()
@@ -173,7 +173,14 @@ def configure_session_autostart(root, *, quickshell=False, start=False, remove=F
         return
     changed = False
     entry = session_autostart_path()
-    if is_managed_startup_file(entry):
+    if xdg and not remove:
+        if is_managed_startup_file(entry) or not (entry.exists() or entry.is_symlink()):
+            executable = str(root / 'scripts/start.sh').replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%')
+            content = (SERVICE_HEADER + '[Desktop Entry]\nType=Application\nName=PoeDeck\n'
+                       + f'Exec="{executable}" --session\nTerminal=false\n')
+            if not entry.is_file() or entry.read_text() != content:
+                atomic(entry, content, 0o644)
+    elif is_managed_startup_file(entry):
         entry.unlink()
         changed = True
 
@@ -255,9 +262,30 @@ def render(root, *, installed_root=None):
     print(f'Rendered GTK integration in {root}')
 
 
-def dependencies(dry_run=False, *, integrate=True):
+def apt_has_package(package):
+    try:
+        policy = subprocess.check_output(['apt-cache', 'policy', package], text=True,
+                                         timeout=5, env={**os.environ, 'LC_ALL': 'C'})
+    except (OSError, subprocess.SubprocessError):
+        return False
+    candidate = re.search(r'^\s*Candidate:\s*(\S+)', policy, re.MULTILINE)
+    return bool(candidate and candidate[1] != '(none)')
+
+
+def dependencies(dry_run=False, *, integrate=True, native_bar=False, hyprland=True):
     if apt_platform():
         packages = (SOURCE / 'apt-packages.txt').read_text().splitlines()
+        if native_bar:
+            packages.append('rofi')
+        if native_bar and hyprland:
+            packages += ['swaybg', 'grim', 'slurp', 'wl-clipboard', 'libnotify-bin',
+                         'pavucontrol', 'power-profiles-daemon', 'blueman', 'swaylock']
+            if shutil.which('nmcli'):
+                packages.append('network-manager-gnome')
+            for choices in (('awww', 'swww'), ('matugen',), ('sway-notification-center',)):
+                if package := next((name for name in choices if apt_has_package(name)), None):
+                    packages.append(package)
+            packages.append('quickshell' if apt_has_package('quickshell') else 'waybar')
         print('APT dependencies:', ' '.join(packages), flush=True)
         if not dry_run:
             installer = SOURCE / 'installer'
@@ -271,7 +299,12 @@ def dependencies(dry_run=False, *, integrate=True):
         return
     if not shutil.which('pacman'):
         raise RuntimeError('Automatic dependency installation supports Arch-based systems only.')
-    packages = [*PACKAGES, 'hyprland'] if integrate else PACKAGES
+    packages = [*PACKAGES, *(['hyprland'] if integrate else []), *(['quickshell'] if native_bar else [])]
+    if native_bar:
+        packages += ['swaybg', 'grim', 'slurp', 'wl-clipboard', 'libnotify', 'pavucontrol',
+                     'power-profiles-daemon', 'blueman', 'hyprlock', 'rofi', 'awww', 'matugen', 'swaync']
+        if shutil.which('nmcli'):
+            packages.append('network-manager-applet')
     missing = [p for p in packages if subprocess.run(['pacman', '-Q', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
     if missing:
         argv = ['sudo', 'pacman', '-S', '--needed', *missing]
@@ -342,7 +375,9 @@ def doctor(root):
                 version = run(['hyprctl', 'version', '-j'], capture_output=True, text=True, timeout=3)
                 data = json.loads(version.stdout)
                 match = re.search(r'(\d+)\.(\d+)', data.get('version', '') or data.get('tag', ''))
-                if not match or tuple(map(int, match.groups())) < (0, 55):
+                if Path(manifest['hyprland_config']).suffix == '.conf':
+                    workspace = 'classic Hyprland startup configured'
+                elif not match or tuple(map(int, match.groups())) < (0, 55):
                     workspace = 'requires Hyprland 0.55+ with Lua'
                 else:
                     workspace = 'configured, Hyprland session reachable'
@@ -363,7 +398,12 @@ def doctor(root):
         if not shutil.which(command):
             limitations.append(f'{command} not installed ({feature})')
     config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
-    if not (config / 'ml4w/scripts/ml4w-wallpaper').is_file():
+    if manifest.get('quicklauncher') != 'ml4w':
+        if not any(shutil.which(command) for command in ('swaybg', 'awww', 'swww')):
+            limitations.append('Install swaybg to apply wallpapers from PoeDeck')
+        if not all(shutil.which(command) for command in ('grim', 'slurp')):
+            limitations.append('Install grim and slurp for region screenshots')
+    elif not (config / 'ml4w/scripts/ml4w-wallpaper').is_file():
         limitations.append('ML4W wallpaper integration not configured')
     if failures:
         print('Core startup failures:')
@@ -378,12 +418,23 @@ def doctor(root):
     return int(bool(failures))
 
 
-def hook_text(root):
-    return BEGIN + '\ndofile(' + json.dumps(str(root / 'hyprland.lua'), ensure_ascii=False) + ')\n' + END
+def hook_text(root, config=None, *, native=False):
+    startup = shlex.join([str(root / 'scripts/start.sh'), '--session'])
+    if native and config is not None and config.suffix == '.conf':
+        content = 'exec-once = ' + startup
+    else:
+        content = 'dofile(' + json.dumps(str(root / 'hyprland.lua'), ensure_ascii=False) + ')'
+        if native:
+            content += ('\nhl.on("hyprland.start", function() hl.exec_cmd('
+                        + json.dumps(startup, ensure_ascii=False) + ') end)')
+    markers = (THEME_BEGIN, THEME_END) if config is not None and config.suffix == '.conf' else (BEGIN, END)
+    return markers[0] + '\n' + content + '\n' + markers[1]
 
 
 def without_hook(text):
-    return re.sub(r'(?m)^' + BEGIN + r'\n.*?^' + END + r'\n?', '', text, flags=re.S)
+    for begin, end in ((BEGIN, END), (THEME_BEGIN, THEME_END)):
+        text = re.sub(r'(?ms)^' + begin + r'\n.*?^' + end + r'\n?', '', text)
+    return text
 
 
 def chosen_name(args, root):
@@ -478,31 +529,53 @@ def install(args, root):
         raise RuntimeError('Run install from a cloned PoeDeck repository.')
     config_home = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
     hypr = Path(args.hyprland_config).expanduser().resolve() if args.hyprland_config else config_home / 'hypr/hyprland.lua'
+    launcher = runpy.run_path(os.fspath(assets / 'scripts/quicklauncher.py'))
+    launcher_mode = getattr(args, 'launcher', None) or launcher['mode'](root)
+    native_bar = launcher_mode != 'ml4w'
+    ml4w_integration = launcher_mode == 'ml4w' or (launcher_mode == 'auto' and (
+        (config_home / 'ml4w/scripts/ml4w-wallpaper').is_file() or
+        (config_home / 'quickshell/StatusbarApp/StatusbarWindow.qml').is_file() or
+        (config_home / 'ml4w-statusbar/config.json').is_file()))
+    native_session = not ml4w_integration
+    if not staged and native_session and not hypr.is_file() and not args.hyprland_config:
+        classic = config_home / 'hypr/hyprland.conf'
+        if classic.is_file():
+            hypr = classic
+        else:
+            args.no_integrate = True
+    hyprland_session = bool(args.hyprland_config or launcher['is_hyprland']() or
+                            (not os.environ.get('XDG_CURRENT_DESKTOP') and hypr.is_file()))
+    if not staged and apt_platform() and not hyprland_session:
+        args.no_integrate = True
     binpath = Path.home() / '.local/bin/poedeck'
     launcher = Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'applications/poedeck-settings.desktop'
     matugen = config_home / 'matugen/config.toml'
-    matugen_text = matugen.read_text() if not args.no_integrate and matugen.exists() else ''
+    matugen_text = matugen.read_text() if ml4w_integration and not args.no_integrate and matugen.exists() else ''
     name = chosen_name(args, root)
-    if not args.no_integrate:
+    if ml4w_integration and not args.no_integrate:
         import tomllib
         parsed = tomllib.loads(matugen_text)
         if 'poedeck' in parsed.get('templates', {}) and THEME_BEGIN not in matugen_text:
             raise RuntimeError('Matugen already has an unmanaged templates.poedeck entry.')
     if not args.no_integrate:
-        if not hypr.is_file() or hypr.suffix != '.lua':
+        supported_configs = ('.lua', '.conf') if native_session else ('.lua',)
+        if not hypr.is_file() or hypr.suffix not in supported_configs:
             raise RuntimeError('An existing Hyprland Lua configuration is required. Start Hyprland once or use --hyprland-config PATH / --no-integrate.')
     if args.dry_run:
         if not args.skip_deps:
-            dependencies(True, integrate=not args.no_integrate)
+            dependencies(True, integrate=not args.no_integrate, native_bar=native_bar,
+                         hyprland=hyprland_session)
         print(f'Would back up and install into {root}; preserve settings, palette and state.')
         print(f'Would install CLI: {binpath}')
+        print(f'Quicklauncher mode: {launcher_mode}')
         print('No integration requested.' if args.no_integrate else f'Would append a managed block to {hypr}')
         if not args.no_integrate or getattr(args, 'autostart', False):
             print(f'Would register login startup at {session_service_paths()[0]}.')
         return
     show_install_progress(0, 'Preparing dependencies' if not args.skip_deps else 'Using installed dependencies')
     if not args.skip_deps:
-        dependencies(integrate=not args.no_integrate)
+        dependencies(integrate=not args.no_integrate, native_bar=native_bar,
+                     hyprland=hyprland_session)
     show_install_progress(1, 'Backing up existing settings')
     # Versioned snapshots are never overwritten; uninstall does not delete user data.
     backup = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'poedeck/backups' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -518,7 +591,8 @@ def install(args, root):
     if not staged and launcher.exists():
         shutil.copy2(launcher, backup / launcher.name)
     if not args.no_integrate:
-        shutil.copy2(hypr, backup / 'hyprland.lua')
+        shutil.copy2(hypr, backup / hypr.name)
+    if not args.no_integrate and ml4w_integration:
         if matugen.exists():
             shutil.copy2(matugen, backup / 'matugen.toml')
         matugen_text = matugen.read_text() if matugen.exists() else ''
@@ -526,7 +600,7 @@ def install(args, root):
     preserved = {}
     existing_install = any((root / marker).is_file() for marker in ('dashboard-id', 'install.json'))
     legacy_backup = backup / 'retired-legacy-eww'
-    for preserved_name in ('settings.json', 'colors.scss', 'disabled', 'layout.json', 'dashboard.json'):
+    for preserved_name in ('settings.json', 'colors.scss', 'disabled', 'layout.json', 'dashboard.json', 'bar-preferences.json'):
         path = root / preserved_name
         if path.is_file():
             preserved[preserved_name] = path.read_bytes()
@@ -587,6 +661,8 @@ def install(args, root):
     if isinstance(calendar, str) and 1 <= len(calendar) <= 200 and not any(ord(c) < 32 for c in calendar):
         new_settings['calendar'] = calendar
     atomic(root / 'settings.json', json.dumps(new_settings, indent=2) + '\n')
+    if 'bar-preferences.json' in preserved:
+        atomic(root / 'bar-preferences.json', preserved['bar-preferences.json'].decode(), 0o600)
     if 'disabled' in preserved:
         (root / 'disabled').write_bytes(preserved['disabled'])
     if 'dashboard.json' in preserved:
@@ -604,7 +680,7 @@ def install(args, root):
         shutil.copy2(SOURCE / manifest_name, root / manifest_name)
     show_install_progress(3, 'Configuring launchers and desktop integration')
     render(root, installed_root=getattr(args, 'update_target', None) if staged else None)
-    if not args.no_integrate:
+    if ml4w_integration and not args.no_integrate:
         run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
     cli = '#!/usr/bin/env bash\nexec /usr/bin/python3 ' + shlex.quote(str(root / 'poedeck.py')) + ' --root ' + shlex.quote(str(root)) + ' "$@"\n'
     if not staged:
@@ -620,17 +696,20 @@ def install(args, root):
            '\nIcon=preferences-desktop-display\nTerminal=false\nCategories=Settings;DesktopSettings;\n')
     # The in-app updater skips rewriting compositor integration. Maintain the
     # palette hook if this installation already opted into integration.
-    palette_enabled = (not args.no_integrate or manifest.get('ml4w_palette_integration', False)
-                       or bool(manifest.get('hyprland_config')))
+    palette_enabled = ml4w_integration and (not args.no_integrate or
+                                            manifest.get('ml4w_palette_integration', False) or
+                                            bool(manifest.get('hyprland_config')))
     manifest.update({'bin': str(binpath), 'backup': str(backup), 'settings_launcher': str(launcher),
                      'package_backend': 'apt' if apt_platform() else 'pacman',
-                     'ml4w_palette_integration': palette_enabled})
+                     'ml4w_palette_integration': palette_enabled, 'ml4w_integration': ml4w_integration,
+                     'quicklauncher': launcher_mode})
     metadata = runpy.run_path(os.fspath(root / 'scripts/dashboard_install.py'))
     manifest['installation'] = metadata['provenance'](SOURCE)
     if not args.no_integrate:
         previous = hypr.read_text()
-        atomic(hypr, without_hook(previous).rstrip() + '\n\n' + hook_text(root) + '\n', hypr.stat().st_mode & 0o777)
+        atomic(hypr, without_hook(previous).rstrip() + '\n\n' + hook_text(root, hypr, native=native_session) + '\n', hypr.stat().st_mode & 0o777)
         manifest['hyprland_config'] = str(hypr)
+    if ml4w_integration and not args.no_integrate:
         if 'config' not in parsed:
             matugen_text = '[config]\n' + matugen_text
         clean_theme = re.sub(r'(?ms)^# BEGIN POEDECK\n.*?^# END POEDECK\n?', '', matugen_text)
@@ -640,10 +719,12 @@ def install(args, root):
         atomic(matugen, clean_theme.rstrip() + '\n\n' + block)
         manifest['matugen_config'] = str(matugen)
     manifest['session_autostart'] = bool(manifest.get('hyprland_config') or
-                                         manifest.get('session_autostart') or getattr(args, 'autostart', False))
+                                         manifest.get('session_autostart') or getattr(args, 'autostart', False) or
+                                         native_session)
     atomic(manifest_path, json.dumps(manifest, indent=2) + '\n')
     if not staged and manifest['session_autostart']:
-        configure_session_autostart(root, quickshell=bool(manifest.get('hyprland_config')),
+        configure_session_autostart(root, quickshell=ml4w_integration and bool(manifest.get('hyprland_config')),
+                                    xdg=native_session and not manifest.get('hyprland_config'),
                                     start=not args.no_start)
     show_install_progress(4, 'Checking icons and finishing setup')
     if not staged:
@@ -679,9 +760,10 @@ def uninstall(root):
         hypr = Path(manifest['hyprland_config'])
         if hypr.exists():
             text = hypr.read_text()
-            if hook_text(root) in text:
+            if any(block in text for block in (hook_text(root),
+                   hook_text(root, hypr, native=not manifest.get('ml4w_integration', manifest.get('quicklauncher') != 'native')))):
                 atomic(hypr, without_hook(text), hypr.stat().st_mode & 0o777)
-            elif BEGIN in text:
+            elif BEGIN in text or hypr.suffix == '.conf' and THEME_BEGIN in text:
                 raise RuntimeError('Managed block was edited; remove it manually before uninstalling.')
     if manifest.get('matugen_config'):
         matugen = Path(manifest['matugen_config'])
@@ -717,6 +799,8 @@ def main():
     ins.add_argument('--skip-deps', action='store_true')
     ins.add_argument('--dry-run', action='store_true')
     ins.add_argument('--no-integrate', action='store_true')
+    ins.add_argument('--launcher', choices=('auto', 'native', 'ml4w'),
+                     help='top bar provider (default: keep current choice, or auto on new installs)')
     ins.add_argument('--autostart', action='store_true', help='start at graphical login even with --no-integrate')
     ins.add_argument('--hyprland-config')
     ins.add_argument('--name')
@@ -745,14 +829,17 @@ def main():
             manifest_path = root / 'install.json'
             if manifest_path.is_file():
                 manifest = json.loads(manifest_path.read_text())
+                ml4w_integration = manifest.get('ml4w_integration', manifest.get('quicklauncher') != 'native')
                 if manifest.get('session_autostart') or manifest.get('hyprland_config'):
-                    configure_session_autostart(root, quickshell=bool(manifest.get('hyprland_config')), start=True)
-                if manifest.get('hyprland_config'):
+                    configure_session_autostart(root, quickshell=ml4w_integration and bool(manifest.get('hyprland_config')),
+                                                xdg=not ml4w_integration and not manifest.get('hyprland_config'),
+                                                start=True)
+                if ml4w_integration and manifest.get('hyprland_config'):
                     try:
                         run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
                     except (OSError, subprocess.SubprocessError) as exc:
                         print(f'WARNING: Could not restore the PoeDeck status bar controls: {exc}', file=sys.stderr)
-                if manifest.get('ml4w_palette_integration', bool(manifest.get('hyprland_config'))):
+                if ml4w_integration and manifest.get('ml4w_palette_integration', bool(manifest.get('hyprland_config'))):
                     restore_ml4w_palette(root)
             native_control(root, 'reload')
     elif args.action == 'start':
