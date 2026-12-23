@@ -472,6 +472,19 @@ class DashboardControl(unittest.TestCase):
                 run.assert_not_called()
                 notice.assert_called_once_with('An update is already running.')
 
+    def test_update_refreshes_only_this_installations_ml4w_module(self):
+        root = Path.home() / '.config/poedeck'
+        module = Path.home() / '.config/quickshell/StatusbarApp/DashboardModule.qml'
+        c.refresh_dashboard_module(root)
+        self.assertFalse(module.exists())
+        module.parent.mkdir(parents=True)
+        module.write_text('property string dashboardRoot: "/other"')
+        c.refresh_dashboard_module(root)
+        self.assertEqual(module.read_text(), 'property string dashboardRoot: "/other"')
+        module.write_text('property string dashboardRoot: ' + json.dumps(str(root)))
+        c.refresh_dashboard_module(root)
+        self.assertEqual(module.read_text(), c.render_dashboard_module(root))
+
     def test_quickshell_integration_adds_two_button_module_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -516,6 +529,11 @@ class DashboardControl(unittest.TestCase):
             self.assertIn(str(root), module)
             self.assertIn('toggleButton', module)
             self.assertIn('updateButton', module)
+            self.assertIn('maintenance.toggle()', module)
+            self.assertIn('model: ["Reload ", "Update "]', module)
+            self.assertIn('"/scripts/dashboard_native.py", "--root", root, "--control", "reload"', module)
+            self.assertIn('"/scripts/dashboard-control.py", "--root", root, "update"', module)
+            self.assertNotIn('execDetached', module.split('id: updateButton', 1)[1])
             self.assertIn('id: monitorIcon', module)
             self.assertIn('visible: !dashboardControls.dashboardEnabled', module)
             self.assertNotRegex(module, r'[\ue000-\uf8ff\U000f0000-\U0010fffd]')

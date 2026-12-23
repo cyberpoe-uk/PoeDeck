@@ -331,6 +331,13 @@ def guard_candidate(root, fd, token):
             while process.poll() is None:
                 if select.select([control], [], [], .1)[0]:
                     handed_off = control.read(1) == b'1'
+                    if handed_off:
+                        # Staging skips external integrations. Refresh only our own
+                        # existing module once the new dashboard has been accepted.
+                        try:
+                            refresh_dashboard_module(root)
+                        except (OSError, ValueError) as error:
+                            print(f'Could not refresh the ML4W dashboard controls: {error}', flush=True)
                     return 0
             return process.returncode
         finally:
@@ -524,18 +531,33 @@ def _place_dashboard_before_launcher(text):
     return pattern.sub(lambda match: match.group(1) + ', '.join(json.dumps(name) for name in modules[match.group(2)]) + match.group(4), text)
 
 
+def render_dashboard_module(root):
+    source = Path(__file__).with_name('DashboardModule.qml')
+    return (source.read_text().replace('"@@DASHBOARD_ROOT@@"', json.dumps(str(root)))
+            .replace('"@@DASHBOARD_NAME@@"', json.dumps(DASHBOARD_NAME)))
+
+
+def refresh_dashboard_module(root):
+    module = Path.home() / '.config/quickshell/StatusbarApp/DashboardModule.qml'
+    if not module.is_file() or module.is_symlink():
+        return
+    previous = module.read_text()
+    if f'property string dashboardRoot: {json.dumps(str(root))}' not in previous:
+        return
+    rendered = render_dashboard_module(root)
+    if previous != rendered:
+        module.write_text(rendered)
+
+
 def install_quickshell(root, statusbar=None):
     statusbar = statusbar or Path.home() / '.config/quickshell/StatusbarApp'
     window = statusbar / 'StatusbarWindow.qml'
     if not window.is_file():
         return False
-    source = Path(__file__).with_name('DashboardModule.qml')
-    if not source.is_file():
-        raise RuntimeError('Bundled QuickShell dashboard module is missing.')
     original = window.read_text()
     updated = _add_quickshell_module(original)
     integration_changed = updated != original
-    rendered = source.read_text().replace('"@@DASHBOARD_ROOT@@"', json.dumps(str(root))).replace('"@@DASHBOARD_NAME@@"', json.dumps(DASHBOARD_NAME))
+    rendered = render_dashboard_module(root)
     module_path = statusbar / 'DashboardModule.qml'
     if not module_path.is_file() or module_path.read_text() != rendered:
         module_path.write_text(rendered)

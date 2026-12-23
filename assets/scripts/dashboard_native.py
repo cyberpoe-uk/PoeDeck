@@ -1769,6 +1769,7 @@ class Dashboard:
         self.tint_window=None
         self.blur_window=None
         self.surface_visible = None
+        self.workspace_popups = []
         self.window=Gtk.OffscreenWindow() if smoke else Gtk.Window(title='PoeDeck')
         self.window.set_app_paintable(True)
         visual=self.window.get_screen().get_rgba_visual()
@@ -2952,6 +2953,42 @@ class Dashboard:
             except OSError as error:
                 print(f'Could not start PoeDeck desktop services: {error}', file=sys.stderr)
 
+    def suspend_dashboard_popups(self):
+        # Wayland popups have their own surfaces and input grabs. Hiding the
+        # dashboard by opacity alone leaves those surfaces on every workspace.
+        def collect(widget):
+            if not widget.get_mapped():
+                return
+            if isinstance(widget, Gtk.MenuButton):
+                popup = widget.get_popover()
+                if popup is not None and popup.get_visible():
+                    self.workspace_popups.append(widget)
+                    collect(popup)
+            elif isinstance(widget, Gtk.ComboBox):
+                if widget.props.popup_shown:
+                    self.workspace_popups.append(widget)
+            elif isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    collect(child)
+
+        collect(self.window)
+        for widget in reversed(self.workspace_popups):
+            if isinstance(widget, Gtk.MenuButton):
+                widget.get_popover().hide()
+            else:
+                widget.popdown()
+
+    def restore_dashboard_popups(self):
+        for widget in self.workspace_popups:
+            # Settings or cards may have been rebuilt while off the dashboard.
+            if not widget.get_mapped() or not widget.is_sensitive() or widget.get_toplevel() != self.window:
+                continue
+            if isinstance(widget, Gtk.MenuButton):
+                widget.set_active(True)
+            else:
+                widget.popup()
+        self.workspace_popups.clear()
+
     def sync_dashboard_visibility(self):
         if self.closing:
             return False
@@ -2961,8 +2998,15 @@ class Dashboard:
                              (self.tint_window is not None and saved['show_recent_apps'] and saved['app_rail_standalone'])):
             self.quit()
             return False
+        was_visible = self.visible
         self.visible = not disabled and (self.home_visible or self.preview_window or self.smoke)
+        if was_visible and not self.visible:
+            self.suspend_dashboard_popups()
+        if disabled:
+            self.workspace_popups.clear()
         self.set_surface_visible(self.visible, keep_mapped=not disabled)
+        if self.visible and not was_visible:
+            self.restore_dashboard_popups()
         if self.rail_window is not None:
             self.rail_window.set_visible(self.deck_preferences['appearance']['app_rail_standalone'] or self.visible)
         if self.visible and self.rail_favourites_window is not None:
@@ -3874,7 +3918,8 @@ class Dashboard:
         search.connect('activate', activate_search)
 
         def open_picker(_popup):
-            search.set_text('')
+            if chooser not in self.workspace_popups:
+                search.set_text('')
             font_list.invalidate_filter()
             set_chooser_family(self.deck_preferences['appearance'][key] or self.deck_preferences['appearance']['font_family'])
             search.grab_focus()

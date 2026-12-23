@@ -1,5 +1,6 @@
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
@@ -51,6 +52,92 @@ Item {
             dashboardControls.now = Date.now() / 1000
             disabledMarker.reload()
             updateState.reload()
+        }
+    }
+    onUpdatingChanged: if (updating) maintenance.visible = false
+    PopupWindow {
+        id: maintenance
+        visible: false
+        HyprlandFocusGrab {
+            windows: [maintenance]
+            active: maintenance.visible
+            onCleared: maintenance.visible = false
+        }
+        color: "transparent"
+        implicitWidth: 236
+        implicitHeight: actions.implicitHeight + 16
+        anchor.window: dashboardControls.QsWindow.window
+
+        function toggle(): void {
+            if (visible) {
+                visible = false
+                return
+            }
+            // Keep the popup in place when ML4W's auto-hiding pill slides away.
+            const point = updateButton.mapToItem(null, updateButton.width / 2, updateButton.height)
+            anchor.rect.x = Math.round(Math.max(0, Math.min(anchor.window.width - width, point.x - width / 2)))
+            anchor.rect.y = Math.round(point.y + 10)
+            actions.selected = 0
+            visible = true
+        }
+
+        function choose(update: bool): void {
+            visible = false
+            if (dashboardControls.updating) return
+            const root = dashboardControls.dashboardRoot
+            if (update) {
+                dashboardControls.pendingUntil = Date.now() / 1000 + 3
+                Quickshell.execDetached(["/usr/bin/python3", root + "/scripts/dashboard-control.py", "--root", root, "update"])
+            } else {
+                Quickshell.execDetached(["/usr/bin/python3", root + "/scripts/dashboard_native.py", "--root", root, "--control", "reload"])
+            }
+        }
+
+        onVisibleChanged: if (visible) actions.forceActiveFocus()
+        Rectangle {
+            anchors.fill: parent
+            radius: 14
+            color: Theme.background
+            border.color: Theme.primary
+            Column {
+                id: actions
+                anchors.centerIn: parent
+                width: parent.width - 16
+                spacing: 4
+                property int selected: 0
+                Keys.onEscapePressed: maintenance.visible = false
+                Keys.onUpPressed: selected = 1 - selected
+                Keys.onDownPressed: selected = 1 - selected
+                Keys.onReturnPressed: maintenance.choose(selected === 1)
+                Keys.onEnterPressed: maintenance.choose(selected === 1)
+                Repeater {
+                    model: ["Reload ", "Update "]
+                    delegate: Rectangle {
+                        required property int index
+                        required property string modelData
+                        width: actions.width
+                        height: 36
+                        radius: 9
+                        color: actions.selected === index ? Theme.primary : "transparent"
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 12
+                            text: parent.modelData + dashboardControls.dashboardName
+                            color: actions.selected === parent.index ? Theme.background : Theme.primary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 14
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onEntered: actions.selected = parent.index
+                            onClicked: maintenance.choose(parent.index === 1)
+                        }
+                    }
+                }
+            }
         }
     }
     RowLayout {
@@ -114,16 +201,13 @@ Item {
         }
         Rectangle {
             id: updateButton
-            Controls.ToolTip.visible: updateMouse.containsMouse
+            Controls.ToolTip.visible: updateMouse.containsMouse && !maintenance.visible
             Controls.ToolTip.text: dashboardControls.updating ? dashboardControls.updateStage + " " + dashboardControls.dashboardName + "…"
-                : dashboardControls.updateStatus.state === "failed" ? dashboardControls.updateStatus.detail : "Update " + dashboardControls.dashboardName
+                : dashboardControls.updateStatus.state === "failed" ? dashboardControls.updateStatus.detail : "Reload or update " + dashboardControls.dashboardName
             Controls.ToolTip.delay: 350
             property bool focused: false
             function activate(): void {
-                if (dashboardControls.updating) return
-                dashboardControls.pendingUntil = Date.now() / 1000 + 3
-                Quickshell.execDetached(["/usr/bin/python3", dashboardControls.dashboardRoot + "/scripts/dashboard-control.py",
-                                         "--root", dashboardControls.dashboardRoot, "update"])
+                if (!dashboardControls.updating) maintenance.toggle()
             }
             implicitWidth: dashboardControls.showUpdateStatus ? 136 : 32; implicitHeight: 28; radius: 14
             color: updateMouse.containsMouse && !dashboardControls.updating ? Theme.primary : "transparent"

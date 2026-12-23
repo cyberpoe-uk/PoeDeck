@@ -127,9 +127,54 @@ class LayerStartup(unittest.TestCase):
             import dashboard_native
         self.native = dashboard_native
 
+    def test_workspace_transition_preserves_dashboard_dropdown_and_draft(self):
+        native = self.native
+        Gtk = native.Gtk
+        app = native.Dashboard.__new__(native.Dashboard)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        app.root = Path(directory.name)
+        app.preview_window = app.smoke = app.closing = app.dashboard_disabled = False
+        app.home_visible = app.visible = True
+        app.rail_window = app.rail_favourites_window = app.blur_window = app.tint_window = None
+        app.settings = SimpleNamespace(deck_preferences={'appearance': {}})
+        app.workspace_popups = []
+        app.window = Gtk.Window()
+        self.addCleanup(app.window.destroy)
+        app.header_controls = Gtk.Box()
+        app.window.add(app.header_controls)
+        picker, caption, choices = app.header_picker('Decks')
+        selected = MagicMock()
+        app.populate_picker(picker, caption, choices, ['Home', 'Work'], 'Home', selected)
+        draft = Gtk.Entry(text='Unsaved changes')
+        app.header_controls.add(draft)
+        app.window.show_all()
+        picker.set_active(True)
+        popup = picker.get_popover()
+        self.assertTrue(popup.get_mapped())
+        # Match the layer-shell dashboard, which remains mapped between workspaces.
+        app.set_surface_visible = MagicMock()
+        for _ in range(2):
+            app.home_visible = False
+            app.sync_dashboard_visibility()
+            app.sync_dashboard_visibility()
+            self.assertFalse(popup.get_mapped())
+            self.assertIsNot(Gtk.grab_get_current(), popup)
+            app.home_visible = True
+            app.sync_dashboard_visibility()
+            self.assertTrue(popup.get_mapped())
+            self.assertEqual(draft.get_text(), 'Unsaved changes')
+            selected.assert_not_called()
+        app.home_visible = False
+        app.sync_dashboard_visibility()
+        picker.destroy()
+        app.home_visible = True
+        app.sync_dashboard_visibility()
+        self.assertFalse(app.workspace_popups)
+
     def test_restart_off_home_does_not_map_dashboard_over_the_apps_rail(self):
         native = self.native
-        dashboard = SimpleNamespace(window=MagicMock(), tint_window=MagicMock(), surface_visible=None)
+        dashboard = SimpleNamespace(window=MagicMock(), tint_window=MagicMock(), blur_window=None, surface_visible=None)
         dashboard.set_layer_input = native.Dashboard.set_layer_input
         with patch.object(native.Gtk.Widget, 'set_opacity'), patch.object(native.GtkLayerShell, 'set_keyboard_mode'):
             native.Dashboard.set_surface_visible(dashboard, False, keep_mapped=True)
@@ -145,14 +190,17 @@ class LayerStartup(unittest.TestCase):
 
     def test_first_standalone_rail_map_accepts_pointer_input(self):
         native = self.native
-        rail = MagicMock()
-        dashboard = SimpleNamespace(rail_window=rail, visible=False, set_layer_input=native.Dashboard.set_layer_input)
-        rail.get_visible.return_value = False
-        with patch.object(native.Gtk.Widget, 'get_opacity', return_value=1), patch.object(native.Gtk.Widget, 'set_opacity'):
-            native.Dashboard.sync_workspace_rail(dashboard)
-        rail.show.assert_called_once()
-        rail.input_shape_combine_region.assert_called_once_with(None)
-        rail.get_window().set_pass_through.assert_called_once_with(False)
+        rail = native.Gtk.Window()
+        self.addCleanup(rail.destroy)
+        dashboard = SimpleNamespace(
+            root=ROOT, visible=False, home_visible=False, closing=False, preview_window=False,
+            smoke=False, dashboard_disabled=False, rail_window=rail, set_surface_visible=MagicMock(),
+            settings=SimpleNamespace(deck_preferences={'appearance': {}}),
+            deck_preferences={'appearance': {'app_rail_standalone': True}})
+        native.Dashboard.sync_dashboard_visibility(dashboard)
+        self.assertTrue(rail.get_mapped())
+        self.assertFalse(rail.get_window().get_pass_through())
+
 
 
 class SurfaceVisibility(unittest.TestCase):
