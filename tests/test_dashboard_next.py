@@ -158,15 +158,33 @@ class Configuration(unittest.TestCase):
         self.assertEqual(data['deck_preferences']['appearance']['recent_text_size'], 14)
         self.assertEqual(data['deck_preferences']['appearance']['recent_icon_size'], 40)
 
+    def test_rail_indicator_and_blur_defaults_and_persistence(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = model.Settings(root)
+            appearance = store.deck_preferences['appearance']
+            for key in ('rail_indicator', 'dashboard_blur'):
+                appearance.pop(key)
+            model.validate(store.data)
+            self.assertEqual(appearance['rail_indicator'], 'glow')
+            self.assertEqual(appearance['dashboard_blur'], 'off')
+            for stand, mode in [('dot', 'whole'), ('glow', 'cards'), ('glow', 'off')]:
+                store.deck_preferences['appearance'].update(rail_indicator=stand, dashboard_blur=mode)
+                store.save()
+                saved = model.Settings(root).deck_preferences['appearance']
+                self.assertEqual((saved['rail_indicator'], saved['dashboard_blur']), (stand, mode))
+
     def test_validation_rejects_bad_intervals_coordinates_and_layouts(self):
         for mutate in [
+            lambda d:d['deck_preferences']['appearance'].update(rail_indicator='invalid'),
+            lambda d:d['deck_preferences']['appearance'].update(dashboard_blur=True),
             lambda d:d['deck_preferences']['refresh'].update(cpu=0),
             lambda d:d['deck_preferences']['refresh'].update(cpu=True),
             lambda d:d['deck_preferences']['refresh'].update(cpu=100000),
             lambda d:d['deck_preferences']['appearance'].update(opacity=float('nan')),
             lambda d:d['deck_preferences']['appearance'].update(scale=0),
             lambda d:d['deck_preferences']['appearance'].update(scale=3),
-            lambda d:d['deck_preferences']['appearance'].update(recent_text_size=8),
+            lambda d:d['deck_preferences']['appearance'].update(recent_text_size=0),
+            lambda d:d['deck_preferences']['appearance'].update(recent_text_size=49),
             lambda d:d['deck_preferences']['appearance'].update(recent_icon_size=81),
             lambda d:d['deck_preferences']['appearance'].update(recent_icon_size=True),
             lambda d:d['profiles']['Daily']['layouts'].update(display={'arch':[.9,0,.5,.2]}),
@@ -285,7 +303,7 @@ class Collectors(unittest.TestCase):
         mounts=collect.mounted_shares(payload)
         self.assertEqual(len(mounts),2)
         issues=collect.health_issues({'shares':mounts},['/mnt/a','/mnt/missing'])
-        self.assertEqual(issues,[{'card':'shares','text':'Share disconnected: /mnt/missing'}])
+        self.assertEqual(issues,[{'card':'shares','target':'/mnt/missing','text':'Share disconnected: /mnt/missing'}])
         self.assertEqual(collect.health_issues({},['/mnt/missing']),[])
 
     def test_health_summary_reports_actionable_conditions(self):

@@ -174,6 +174,47 @@ def mount_is_active(target):
         return any(unescape_mount_field(line.split()[4]) == str(target) for line in mounts)
 
 
+SHARE_TYPES = {'nfs', 'nfs4', 'cifs', 'smb3'}
+
+
+def configured_share(target):
+    if (not isinstance(target, str) or not target.startswith('/') or target.startswith('//')
+            or target == '/' or os.path.normpath(target) != target or not target.isprintable()):
+        return False
+    try:
+        lines = checked_read(FSTAB)[0].decode().splitlines()
+    except (OSError, ValueError):
+        return False
+    matches = [line.split() for line in lines if os.path.normpath(fstab_target(line)) == target]
+    return (len(matches) == 1 and len(matches[0]) >= 3
+            and unescape_mount_field(matches[0][1]) == target and matches[0][2] in SHARE_TYPES)
+
+
+def share_active(target):
+    with Path('/proc/self/mountinfo').open() as mounts:
+        for line in mounts:
+            if unescape_mount_field(line.split()[4]) == target:
+                kind = line.split(' - ', 1)[1].split()[0]
+                if kind in SHARE_TYPES:
+                    return True
+                if kind != 'autofs':
+                    raise RuntimeError('Another filesystem already occupies this mount point.')
+    return False
+
+
+def retry_share(target):
+    if not configured_share(target):
+        raise ValueError('Check the network share entry in /etc/fstab.')
+    if share_active(target):
+        return 'The share is already mounted.'
+    run('/usr/bin/systemctl', 'daemon-reload', timeout=20)
+    run('/usr/bin/timeout', '--kill-after=3', '35', '/usr/bin/mount', '--target', target,
+        timeout=42, timeout_message='Mount timed out. Check the network and server, then try again.')
+    if not share_active(target):
+        raise RuntimeError('The share is still disconnected. Check the server and credentials.')
+    return 'Share mounted and verified.'
+
+
 def mount_request(payload):
     kind = payload.get('type')
     if kind not in MOUNT_TYPES:
@@ -358,7 +399,7 @@ def apply_system_setting(action, payload, on_progress=None):
 
 if __name__ == '__main__':
     try:
-        if os.geteuid() != 0 or len(sys.argv) != 2 or sys.argv[1] not in ('mount', 'lid'):
+        if os.geteuid() != 0 or len(sys.argv) != 2 or sys.argv[1] not in ('mount', 'lid', 'retry-share'):
             raise ValueError('Administrator authentication is required.')
         os.umask(0o022)
         payload = json.loads(sys.stdin.read(16384))
@@ -366,6 +407,8 @@ if __name__ == '__main__':
             raise ValueError('Invalid system settings request.')
         if sys.argv[1] == 'lid':
             print(set_lid(payload))
+        elif sys.argv[1] == 'retry-share':
+            print(retry_share(payload.get('target')))
         else:
             import pwd
             account = pwd.getpwuid(int(os.environ['PKEXEC_UID']))

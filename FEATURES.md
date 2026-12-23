@@ -9,6 +9,37 @@ Install with `bash install.sh`, then run `poedeck doctor` and
 `poedeck start`. The installer checks the GTK dependencies. A compiler and an
 AUR helper are not needed for the dashboard itself.
 
+## Top bar
+
+Open **Edit dashboard → Top bar** to switch between **PoeDeck Native** and
+**ML4W**. The choice is saved immediately for all workspaces. ML4W requires
+Hyprland and the ML4W QuickShell status bar. PoeDeck uses its native bar
+when the selected ML4W bar is unavailable. Switching back disables only
+ML4W’s status bar and keeps your native bar customisations.
+
+## Theme Manager
+
+Open **Bar Settings → Theme Manager**. Choose Follow wallpaper, Cobalt Night,
+Sage Forest, Rose Quartz, Amethyst, Amber Dusk or Arctic Mist separately for
+dark and light mode. Pick a colour swatch to edit a custom palette. The six
+[upstream dark palettes](assets/templates/themes/README.md) include their MIT
+notice. PoeDeck generates the light variants.
+
+Choose Classic to keep the existing shape and opacity, or preview Glass,
+Material, Floating, Minimal, Angular or Chrome. Use **Keep my settings** to
+retain individual overrides. **Remember this theme** links the selection to
+the wallpaper file path. Changing to an unlinked image restores the default
+profile. **Save** and clicking outside apply changes. **Close** discards them.
+
+Enter a name and select **Add** to save the current combination in My themes.
+Select an entry to apply or remove it. Export writes the current profile to
+a new JSON file. Import previews a profile before saving. Packs include palette,
+style, gradient and button settings. They exclude wallpaper paths and layouts.
+
+For a fresh installation try `bash install.sh --theme cobalt-night`. Omitting
+the option preserves existing preferences and defaults to following the wallpaper
+on new installs.
+
 ## Zoom
 
 Use **− / percentage / +** beside the profile selector to scale the dashboard
@@ -63,7 +94,7 @@ PoeDeck keeps the resulting arrangement as the manual order. In Manual mode,
 drop a tile onto a row heading to move it there. Each row wraps as needed. Resize the
 card to fit more tiles at the same icon size. **All apps** opens Rofi's app
 search, or Walker when Rofi is unavailable. Use the up and down arrows in **Add apps**
-to reorder named rows. Right-click anywhere on the app rail for **Edit card**,
+to reorder named rows. Right-click empty space on the app rail for **Edit Rail**,
 then use **Show apps** to choose **Recent** or **Favourites**.
 Both views show pinned and running apps. Right-click an app to **Pin to rail**
 or **Unpin from rail**. Drag a pinned app to the leading or trailing half of
@@ -72,8 +103,15 @@ list of installed apps. **Recent** also shows recently used apps and offers
 **Clean recent apps** to clear closed apps from that history.
 Under **Edit → App rail**, choose whether to show the rail and move it left,
 right, or bottom. Set the side width or the bottom rail's width and minimum height.
+Under **Edit Rail → Rail appearance**, **Running indicator** defaults to
+**Glow stand**. Open apps have a downward glow and closed apps a thin line.
+Choose **Dot** for the original running indicator instead.
+On Hyprland, **Rail appearance → Blur behind the rail** works independently
+of the top bar. Even at zero opacity, blur uses a 3% fill so the compositor
+can detect the rail. Turn off blur to restore full transparency.
 Below 64 px, the bottom rail reduces padding and scales icons down as needed.
-Increasing icon size also increases the bottom rail’s height or the side rail’s width.
+Larger icons and visible labels expand the rail only when they need more room.
+Smaller icons and labels leave its saved dimensions unchanged. App text accepts 1–48 px.
 The bottom rail keeps the selected icon size as it grows, with a 24 px baseline
 that scales down only when space is tight. Reducing a side rail's width reduces
 its icon size. Left, right and bottom remember
@@ -95,6 +133,28 @@ left of centered apps, or in the middle when apps are aligned left or right.
 when they have open apps or are active.
 Turn it off in the App rail settings if you prefer to show only apps.
 
+## Bar settings
+
+Right-click an empty part of the top bar and choose **Bar settings → Desktop**
+to follow the wallpaper or pick one to four custom colours. One colour gives
+a solid tint. Choose a direction, mirror the colours or change gradient
+opacity. The preview shows the tint even when the bar itself is transparent.
+**Appearance → Top bar button size** scales workspace buttons, icons, tray
+items and button spacing. **Top bar text size** sets labels and the clock from
+1–54 px. Increasing either size raises the saved height only when needed.
+To shrink the bar again, change **Height**. This also caps the rendered sizes
+until there is enough room.
+
+Use **Bar settings → Buttons** to follow the background, use a solid colour,
+or set a separate two-to-four-colour gradient with its own direction, mirror
+and tint opacity. Hover over the preview and press it to check the different
+states. Switching back to **Follow background** keeps your custom colours.
+
+The **Desktop** tab also contains the light/dark switch, wallpaper picker,
+GTK font and icon matching, SDDM login wallpaper and profile picture.
+Save or click outside to keep changes. Escape discards unsaved previews.
+Without a native bar, run `python3 ~/.config/poedeck/scripts/quicklauncher.py bar-settings`.
+
 ## Edit
 
 Edit opens a centered menu with rows for **Appearance**, **Decks & layouts**, and
@@ -106,6 +166,22 @@ The header puts the PoeDeck logo on the left, date and time in the middle,
 and controls on the right. Kernel, uptime, package counts, and updates share
 the **System** card with the hostname and hardware details. New installations
 start with the bundled Daily card arrangement, which reflows on narrower displays.
+The native quicklauncher estimates the background behind its left, center and
+right controls from the wallpaper's top strip, bar gradient and opacity.
+In **Edit → Appearance → Colours & transparency**, choose **Dashboard blur**
+on Hyprland. **Cards only** follows the visible cards and their rounded corners.
+**Whole dashboard** includes the header and gaps. **Off** is the default.
+Adjust card and workspace corner radii separately under **Appearance → General**.
+The top bar and app rail keep their own blur settings.
+
+The dashboard tint extends behind the bar. Native text rendering keeps labels
+free of outlines. Bar settings lets you change text and button sizes separately.
+The bar grows to fit larger controls. On Hyprland with blur enabled, a 3% minimum
+fill lets the compositor blur a transparent bar on every workspace.
+The quicklauncher's refresh menu offers **Reload PoeDeck** to reread local
+settings and **Update PoeDeck** to install a release. **Updates** on the System
+card opens the package manager in a centered 800 × 520 floating terminal on
+the current Hyprland workspace.
 Reload and updates preserve saved layouts and appearance. On Wayland,
 PoeDeck uses monitor bounds, so an always-visible launcher cannot shrink it.
 
@@ -188,7 +264,11 @@ one hour; collection gaps are not filled with invented samples.
 
 Open **Health** to choose which checks the health bar reports. Set expected
 mount paths and VPNs in that menu and select **Save** to apply the changes.
-Click the health summary to inspect warnings or run the enabled checks again.
+Click the health summary and select a warning for troubleshooting steps.
+**Check again** refreshes the list. **Configure health monitors** opens settings.
+For a disconnected share with a unique NFS or SMB entry in /etc/fstab, **Fix now**
+requests administrator approval, reloads systemd, retries that mount and checks
+the kernel mount table. It leaves the file and other mounts unchanged.
 Health checks can run even when their cards are hidden.
 
 The health strip reports disks at least 90% full, failed system/user services,
@@ -200,6 +280,13 @@ VPNs in Edit → Cards. Monitoring a VPN is opt-in.
 Hover over a card's ↻ button to see its last update time. Collection errors and
 stale readings change the button to a warning indicator, with details on hover.
 Cards reserve their full body height for content, without an update footer.
+Enable **Audio** under **Edit → Cards** to choose the default output and input.
+The card refreshes every five seconds and excludes playback monitors. Apps
+that explicitly selected a device can keep using it. The card needs a modern
+`pactl` with JSON support (libpulse on Arch, pulseaudio-utils on Debian and
+Ubuntu) and either PulseAudio or PipeWire with pipewire-pulse. It does not
+require a particular desktop or compositor.
+
 The shared audio visualiser pauses whenever the dashboard is hidden. While
 visible, it draws orange, red, purple and blue waveforms directly at 15 fps on
 AC or 10 fps on battery, avoiding per-frame SVG file decoding.

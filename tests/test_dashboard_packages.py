@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'assets/scripts'))
 spec = importlib.util.spec_from_file_location('packages', ROOT / 'assets/scripts/packages.py')
 packages = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packages)
@@ -184,7 +185,7 @@ class PackageDataTests(unittest.TestCase):
         process.stdin = io.StringIO()
         process.communicate.return_value = ('-1\x1fnot-a-selected-package\n', '')
         process.poll.return_value = 0
-        with patch.object(packages.subprocess, 'Popen', return_value=process):
+        with patch.object(packages, 'repository_names', return_value=['core', 'extra', 'AUR']), patch.object(packages.subprocess, 'Popen', return_value=process):
             self.assertIsNone(packages.package_picker(lambda: ['alpha']))
 
 
@@ -214,6 +215,43 @@ class PackageDataTests(unittest.TestCase):
 
 
 class AptBrowserTests(unittest.TestCase):
+    def test_components_filter_packages_without_changing_backend(self):
+        fields = [{'Filename': 'pool/universe/a/alpha/alpha.deb'}, {'Section': 'contrib/utils'},
+                  {'Filename': 'pool/main/b/beta/beta.deb'}]
+        rows = [dict(name=str(i), source='APT', repository=packages.apt_component(f))
+                for i, f in enumerate(fields)]
+        self.assertEqual([p['repository'] for p in rows], ['universe', 'contrib', 'main'])
+        self.assertEqual(packages.ranked(rows, {}, 'universe'), [rows[0]])
+        self.assertEqual(rows[0]['source'], 'APT')
+        with patch.object(packages, 'run', return_value='main\nuniverse\nmain\n'):
+            self.assertEqual(packages.repository_names.__wrapped__(True), ['main', 'universe', 'Local'])
+
+    def test_repository_buttons_preserve_text_even_without_selected_result(self):
+        for code, name in ((12, None), (13, 'core'), (14, 'extra'), (15, 'AUR')):
+            process = Mock(returncode=code)
+            process.stdin = io.StringIO()
+            process.communicate.return_value = ('-1\x1ftest query\n', '')
+            process.poll.return_value = code
+            with patch.object(packages, 'repository_names', return_value=['core', 'extra', 'AUR']), \
+                    patch.object(packages.subprocess, 'Popen', return_value=process):
+                self.assertEqual(packages.package_picker(lambda: []),
+                                 dict(repository=name, query='test query'))
+
+    def test_first_row_is_a_package_and_extra_sources_remain_accessible(self):
+        sources = ['core', 'extra', 'multilib', 'custom', 'testing', 'AUR']
+        choices, rules = packages.repository_buttons(sources, 'AUR')
+        self.assertIn('AUR', choices)
+        self.assertIn('More…', rules)
+        process = Mock(returncode=0)
+        process.stdin = io.StringIO()
+        process.communicate.return_value = ('0\x1fapp\n', '')
+        process.poll.return_value = 0
+        with patch.object(packages, 'repository_names', return_value=sources), \
+                patch.object(packages.subprocess, 'Popen', return_value=process):
+            self.assertEqual(packages.package_picker(lambda: ['app']),
+                             dict(index=0, query='app', details=False))
+
+
     def test_search_uses_cached_apt_metadata_and_installed_versions(self):
         def command(argv, **kwargs):
             if argv[0] == 'dpkg-query':
@@ -262,20 +300,16 @@ class PopupTests(unittest.TestCase):
         backend.start()
         self.addCleanup(backend.stop)
 
-    def test_rofi_inherits_user_config_and_preserves_alphabetical_order(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / 'rofi/config.rasi'
-            config.parent.mkdir()
-            config.write_text('window { width: 56em; height: 35em; }')
-            with patch.dict(packages.os.environ, {'XDG_CONFIG_HOME': tmp}), \
-                 patch.object(packages.subprocess, 'run', return_value=Mock(returncode=0, stdout='1')) as run:
-                self.assertEqual(packages.choose(['alpha', 'zebra'], 'Packages'), 1)
+    def test_rofi_uses_launcher_theme_and_preserves_alphabetical_order(self):
+        with patch.object(packages.subprocess, 'run', return_value=Mock(returncode=0, stdout='1')) as run:
+            self.assertEqual(packages.choose(['alpha', 'zebra'], 'Repository'), 1)
             argv = run.call_args.args[0]
             self.assertIn('-no-sort', argv)
             self.assertEqual(argv[argv.index('-matching') + 1], 'normal')
-            self.assertEqual(argv[argv.index('-config') + 1], str(config))
-            self.assertNotIn('-theme-str', argv)
-            self.assertNotIn('-width', argv)
+            self.assertIn('-no-config', argv)
+            self.assertEqual(argv[argv.index('-theme') + 1], str(ROOT / 'assets/templates/launcher.rasi'))
+            self.assertIn('placeholder: "Repository"', argv[-1])
+            self.assertIn('placeholder: "Search packages"', packages.package_theme('Packages', search=True)[-1])
 
     def test_picker_opens_before_loading_and_returns_repository_shortcut_query(self):
         process = Mock(returncode=10)
@@ -283,9 +317,9 @@ class PopupTests(unittest.TestCase):
         process.communicate.return_value = ('-1\x1fspotify\n', '')
         process.poll.return_value = 10
         def loader():
-            self.assertIn('Choose repository', process.stdin.getvalue())
+            self.assertTrue(launch.called)
             return ['spotify']
-        with patch.object(packages.subprocess, 'Popen', return_value=process) as launch:
+        with patch.object(packages, 'repository_names', return_value=['core', 'extra', 'AUR']), patch.object(packages.subprocess, 'Popen', return_value=process) as launch:
             result = packages.package_picker(loader)
         self.assertEqual(result, {'filter': True, 'query': 'spotify'})
         argv = launch.call_args.args[0]

@@ -1,5 +1,5 @@
 .poedeck-notifications {
-    background: @SURFACE@;
+    background: @GRADIENT@;
     color: @TEXT@;
     border: 1px solid @ACCENT@;
     border-radius: 14px;
@@ -11,8 +11,8 @@
     padding: 7px;
 }
 .poedeck-notifications button {
-    background-image: linear-gradient(125deg, alpha(@START@, .22), alpha(@END@, .25));
-    color: @TEXT@;
+    background: @BUTTON@;
+    color: @BUTTON_TEXT@;
     border-radius: 7px;
 }
 .poedeck-notifications .summary {
@@ -20,21 +20,20 @@
     font-size: 1.08em;
 }
 .poedeck-quicklauncher-panel {
-    background-image: linear-gradient(145deg, alpha(@START@, .25), @SURFACE@ 52%, alpha(@END@, .25));
-    background-color: @SURFACE@;
+    background: @GRADIENT@;
     color: @TEXT@;
     border: 1px solid @ACCENT@;
     border-radius: 14px;
 }
 .poedeck-quicklauncher-panel button {
-    background: @PANEL@;
-    color: @TEXT@;
+    background: @BUTTON@;
+    color: @BUTTON_TEXT@;
     border-radius: 7px;
 }
 .poedeck-quicklauncher-panel button:hover,
 .poedeck-quicklauncher-panel button.selected {
     border-color: @ACCENT@;
-    background-image: linear-gradient(125deg, alpha(@START@, .25), alpha(@END@, .25));
+    background: @HOVER@;
 }
 
 .poedeck-wallpaper-overlay {
@@ -53,6 +52,27 @@
 .poedeck-bar-editor {
     font-size: 12px;
 }
+.poedeck-bar-editor notebook,
+.poedeck-bar-editor notebook header,
+.poedeck-bar-editor notebook stack,
+.poedeck-bar-editor notebook scrolledwindow,
+.poedeck-bar-editor notebook viewport,
+.poedeck-bar-editor notebook tab {
+    background: transparent;
+    color: @TEXT@;
+    border-color: alpha(@TEXT@, .18);
+    box-shadow: none;
+}
+.poedeck-bar-editor notebook tab:hover {
+    background: alpha(@START@, .16);
+}
+.poedeck-bar-editor notebook tab:checked {
+    background: alpha(@END@, .20);
+    box-shadow: inset 0 -2px @ACCENT@;
+}
+.poedeck-bar-editor notebook label {
+    color: @TEXT@;
+}
 .poedeck-bar-editor button, .poedeck-bar-editor spinbutton, .poedeck-bar-editor entry {
     min-height: 20px;
     min-width: 16px;
@@ -61,4 +81,41 @@
 .poedeck-bar-editor check {
     min-height: 12px;
     min-width: 12px;
+}
+
+menu, popover {
+    background: @GRADIENT@;
+    color: @TEXT@;
+}
+menu menuitem:hover, popover modelbutton:hover, .poedeck-notifications button:hover {
+    background: @HOVER@;
+}
+
+.poedeck-quicklauncher-panel combobox,
+.poedeck-quicklauncher-panel combobox > box,
+.poedeck-quicklauncher-panel spinbutton,
+.poedeck-quicklauncher-panel viewport,
+.poedeck-quicklauncher-panel stack,
+.poedeck-quicklauncher-panel flowbox,
+.poedeck-quicklauncher-panel flowboxchild {
+    background: transparent;
+    border: none;
+    padding: 0;
+    box-shadow: none;
+}
+.poedeck-quicklauncher-panel spinbutton > entry,
+.poedeck-quicklauncher-panel entry {
+    background: @PANEL@;
+    color: @TEXT@;
+    border-radius: 6px;
+}
+
+.poedeck-quicklauncher-panel button label, .poedeck-notifications button label {
+    color: @BUTTON_TEXT@;
+    text-shadow: none;
+}
+.poedeck-quicklauncher-panel button:active,
+.poedeck-quicklauncher-panel button:checked,
+.poedeck-notifications button:active {
+    background: @SELECTED@;
 }

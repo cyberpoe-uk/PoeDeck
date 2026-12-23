@@ -14,6 +14,8 @@ from collections import Counter
 from dataclasses import dataclass
 from itertools import count
 
+from surface_theme import desktop_css
+
 import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
@@ -88,7 +90,16 @@ def colors_for_image(pixbuf, single_color=False):
         return '#' + ''.join(f'{round(channel * 255):02x}'
                              for channel in colorsys.hsv_to_rgb((key + .5) / 24, saturation, value))
 
-    return {'accent': color(first, .30, .99), 'background': color(first, .24, .08),
+    # Sample the bar's three zones from the already downscaled wallpaper.
+    strip = {}
+    for group, center in [('left', .1), ('center', .5), ('right', .9)]:
+        offsets = [y * stride + x * channels for y in range(max(1, round(height * .03)))
+                   for x in range(width) if abs((x + .5) / width - center) <= .12]
+        if offsets:
+            strip['bar_' + group] = '#' + ''.join(
+                f'{sum(rgb[i + c] for i in offsets) // len(offsets):02x}' for c in range(3))
+
+    return {**strip, 'accent': color(first, .30, .99), 'background': color(first, .24, .08),
             'card': color(first, .21, .14), 'foreground': '#f4effa', 'muted': '#a29aaf',
             'secondary': color(second, .22, .91), 'border': color(first, .23, .34),
             'button_primary': color(first, .38, .78), 'button_secondary': color(second, .30, .85),
@@ -96,23 +107,6 @@ def colors_for_image(pixbuf, single_color=False):
             'wallpaper_gradient_start': color(first, .56, .75),
             'wallpaper_gradient_end': color(second, .59, .67)}
 
-
-def desktop_css(root, template='native-desktop.css'):
-    try:
-        palette = dict(re.findall(r'\$(\w+):\s*(#[0-9a-fA-F]{6})',
-                                  (root / 'colors.scss').read_text()))
-    except OSError:
-        palette = {}
-    dashboard = read_state(root / 'dashboard.json')
-    light = dashboard.get('deck_preferences', {}).get('appearance', {}).get('theme_mode') == 'light'
-    tokens = {'SURFACE': '#f1f4fa' if light else '#161421', 'PANEL': '#ffffff' if light else '#242031',
-              'TEXT': '#28243a' if light else '#f5f0ff', 'ACCENT': palette.get('accent', '#aa9dff'),
-              'START': palette.get('wallpaper_gradient_start', '#7886be'),
-              'END': palette.get('wallpaper_gradient_end', '#933e9e')}
-    css = (root / 'templates' / template).read_text()
-    for key, value in tokens.items():
-        css = css.replace('@' + key + '@', value)
-    return css.encode()
 
 @dataclass
 class Notice:
@@ -313,7 +307,7 @@ class Desktop:
         self.stop_wallpaper()
         self.wallpaper = process
         self.wallpaper_generation += 1
-        self.observed_wallpaper = path
+        self.note_wallpaper(path)
         if not restore:
             self.wallpaper_signature = (path, path.stat().st_mtime_ns)
 
@@ -342,8 +336,14 @@ class Desktop:
                 return paths.get(monitor) or next(iter(paths.values()))
         return None
 
+    def note_wallpaper(self, path):
+        self.observed_wallpaper = path
+        state = self.root / 'state/active-wallpaper.json'
+        state.parent.mkdir(parents=True, exist_ok=True)
+        GLib.file_set_contents(str(state), json.dumps({'path': str(path)}).encode())
+
     def poll_wallpaper(self):
-        if self.wallpaper_polling or self.state.get('palette_mode') == 'keep':
+        if self.wallpaper_polling:
             return True
         self.wallpaper_polling = True
         generation = self.wallpaper_generation
@@ -355,6 +355,9 @@ class Desktop:
 
         def update(detected, palette):
             self.wallpaper_polling = False
+            if detected and mode == 'keep' and generation == self.wallpaper_generation and detected != signature:
+                self.note_wallpaper(detected[0])
+                self.wallpaper_signature = detected
             if detected and palette and generation == self.wallpaper_generation:
                 try:
                     self.write_palette(palette)
@@ -362,7 +365,7 @@ class Desktop:
                     print(f'Could not follow wallpaper colours: {error}', flush=True)
                 else:
                     self.wallpaper_signature = detected
-                    self.observed_wallpaper = detected[0]
+                    self.note_wallpaper(detected[0])
             return False
 
         def observe():
@@ -371,7 +374,7 @@ class Desktop:
                 path = own_wallpaper or self.current_wallpaper(monitor)
                 if path:
                     detected = (path, path.stat().st_mtime_ns)
-                    if detected != signature:
+                    if detected != signature and mode != 'keep':
                         palette = self.wallpaper_palette(path, mode)
             except (OSError, GLib.Error, ValueError):
                 pass

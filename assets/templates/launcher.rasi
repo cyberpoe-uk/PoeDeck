@@ -1,26 +1,35 @@
 * {
     background-color: transparent;
-    text-color: #f4edff;
+    text-color: #f5f0ff;
     font: "Sans 12";
 }
 window {
-    width: 520px;
-    padding: 16px;
+    width: 46em;
+    location: center;
+    anchor: center;
     border: 1px;
     border-color: #8071ac;
-    border-radius: 14px;
-    background-color: #211b30ef;
+    border-radius: 20px;
+    background-color: #211b30;
 }
-mainbox { spacing: 10px; }
+mainbox { spacing: 0px; children: [ banner, listview, message ]; }
+banner {
+    expand: false;
+    background-color: #483965;
+    padding: 32px 24px;
+    children: [ inputbar ];
+}
 inputbar {
-    padding: 10px;
-    border-radius: 8px;
-    background-color: #302642;
+    padding: 14px 18px;
+    border-radius: 12px;
+    background-color: #211b30ee;
     children: [ entry ];
 }
 entry { placeholder: "Search apps"; }
-listview { lines: 7; spacing: 4px; }
-element { padding: 7px 10px; spacing: 9px; border-radius: 7px; }
+listview { lines: 8; fixed-height: true; spacing: 5px; margin: 16px; }
+element { padding: 8px 14px; spacing: 14px; border-radius: 10px; }
 element selected { background-color: #554178; }
-element-icon { size: 22px; }
+element-icon { size: 28px; }
 element-text { vertical-align: 0.5; }
+message { padding: 0px 24px 16px; }
+textbox { horizontal-align: 0.5; }

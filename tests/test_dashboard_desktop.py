@@ -26,6 +26,16 @@ def window(name, order=0, address='0x123'):
 
 
 class DesktopEntries(unittest.TestCase):
+    def test_rofi_uses_running_rail_launcher(self):
+        with patch.object(desktop.shutil, 'which', return_value='/usr/bin/rofi'), \
+                patch.object(sys, 'argv', ['desktop.py', 'launcher', 'rofi']), \
+                patch.object(desktop.socket, 'socket') as client, patch.object(desktop.os, 'execv') as launch:
+            connection = client.return_value.__enter__.return_value
+            connection.recv.return_value = b'ok\n'
+            desktop.main()
+            connection.sendall.assert_called_once_with(b'app-launcher\n')
+            launch.assert_not_called()
+
     def test_launcher_uses_rofi_and_falls_back_to_walker(self):
         for available, expected in (
             ({'rofi': '/usr/bin/rofi', 'walker': '/usr/bin/walker'}, ['/usr/bin/rofi', '-show', 'drun']),

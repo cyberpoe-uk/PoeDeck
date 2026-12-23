@@ -269,6 +269,54 @@ class EditLayoutGeometry(unittest.TestCase):
         self.pump()
         self.assertEqual(app.canvas_size, before)
 
+    def test_audio_card_switch(self):
+        app = self.app
+        app.begin()
+        app.samples['audio'] = {'value': {kind: {'options': [('one', 'One'), ('two', 'Two')],
+                                                'default': 'one'} for kind in ('sink', 'source')}}
+        self.assertTrue(app.toggle_card('audio', True))
+        self.pump()
+        card = app.cards['audio']
+        output, microphone = [line.get_children()[1] for line in card.body.get_children()]
+        self.assertEqual(microphone.get_active_id(), 'one')
+        with patch.object(self.native, 'select_audio_device') as select, patch.object(app.engine, 'request') as request:
+            output.set_active_id('two')
+            self.pump()
+            select.assert_called_once_with('sink', 'two')
+            request.assert_any_call('audio')
+        app.cancel()
+
+    def test_share_guidance_and_verified_refresh(self):
+        app, Gtk = self.app, self.native.Gtk
+        target = '/mnt/test'
+        app.settings.data['expected_shares'] = [target]
+        app.samples['shares'] = {'value': []}
+        app.update_health()
+        app.show_health()
+
+        def buttons(widget):
+            if isinstance(widget, Gtk.Button):
+                yield widget
+            elif isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from buttons(child)
+
+        def find(title):
+            return next(b for b in buttons(app.drawer) if b.get_label() == title)
+
+        self.assertIs(find('Check again').get_parent(), find('Configure health monitors').get_parent())
+        with patch.object(self.native, 'configured_share', return_value=True), patch.object(
+                app, 'run_system_setting') as run:
+            find('Share disconnected: ' + target).clicked()
+            find('Fix now').clicked()
+            self.assertEqual(run.call_args.args[:3], ('retry-share', {'target': target}, 'shares'))
+        with patch.object(app.engine, 'request') as request:
+            find('Check again').clicked()
+            request.assert_any_call('shares')
+        app.samples['shares']['value'] = [{'target': target}]
+        app.update_health()
+        self.assertNotIn('Share disconnected: ' + target, [b.get_label() for b in buttons(app.drawer)])
+
     def test_health_menu_previews_settings_and_applies_only_on_save(self):
         app, Gtk = self.app, self.native.Gtk
         app.samples['network'] = {'value': {'state': 'Offline'}}
@@ -285,7 +333,7 @@ class EditLayoutGeometry(unittest.TestCase):
             app.health_summary.clicked()
             configure = next(widget for widget in descendants(app.drawer)
                              if isinstance(widget, Gtk.Button)
-                             and widget.get_label() == 'Configure health monitoring')
+                             and widget.get_label() == 'Configure health monitors')
             configure.clicked()
             check = next(widget for widget in descendants(app.drawer)
                          if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'Network connectivity')
@@ -609,6 +657,7 @@ class EditLayoutGeometry(unittest.TestCase):
 
     def test_app_rail_recent_and_favourites_have_different_controls(self):
         app, Gtk = self.app, self.native.Gtk
+        app.deck_preferences['appearance']['rail_indicator'] = 'dot'
         recent = {'id': 'recent.desktop', 'name': 'Recent fixture', 'icon': ''}
         pinned = {'id': 'pinned.desktop', 'name': 'Favourite fixture', 'icon': ''}
         other = {'id': 'other.desktop', 'name': 'Other favourite', 'icon': ''}
@@ -816,8 +865,24 @@ class EditLayoutGeometry(unittest.TestCase):
         return {widget.get_accessible().get_name(): widget for widget in descendants(app.drawer)
                 if isinstance(widget, (Gtk.ComboBoxText, Gtk.SpinButton, Gtk.CheckButton))}
 
+    def test_rail_blur_preview_cancel_and_save(self):
+        app = self.app
+        for commit in (False, True):
+            app.open_settings('App rail')
+            blur = self.app_rail_controls()['Blur behind the rail (Hyprland)']
+            self.assertFalse(blur.get_active())
+            blur.set_active(True)
+            self.assertTrue(app.deck_preferences['appearance']['app_rail_blur'])
+            if commit:
+                app.save()
+            else:
+                app.cancel()
+            app.reload()
+            self.assertEqual(app.deck_preferences['appearance']['app_rail_blur'], commit)
+
     def test_app_rail_position_and_appearance_preview_and_save(self):
         app, Gtk = self.app, self.native.Gtk
+        app.deck_preferences['appearance']['rail_indicator'] = 'dot'
         app.edit_menu()
         app.edit_actions['App rail'].clicked()
         controls = self.app_rail_controls()
@@ -857,7 +922,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.pump()
         self.assertAlmostEqual(app.dashboard_rail.rail.get_allocated_width(), app.main.get_allocated_width() * .6, delta=1)
         bottom_height = controls['Bottom rail height (px)'].get_value_as_int()
-        self.assertGreater(bottom_height, 130)
+        self.assertEqual(bottom_height, 130)
         self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), bottom_height)
         tile = app.dashboard_rail.rail_targets[recent['id']]
         icon_frame, title = tile.get_child().get_children()
@@ -914,6 +979,7 @@ class EditLayoutGeometry(unittest.TestCase):
 
     def test_bottom_rail_fits_selected_icon_size_with_labels_and_animation(self):
         app, Gtk = self.app, self.native.Gtk
+        app.deck_preferences['appearance']['rail_indicator'] = 'dot'
         item = {'id': 'fixture.desktop', 'name': 'Fixture app', 'icon': ''}
         app.receive_apps({'history': [item], 'running': [item['id']]})
         app.open_settings('App rail')
@@ -924,7 +990,7 @@ class EditLayoutGeometry(unittest.TestCase):
         controls['App icon size'].set_value(40)
 
         def tile_parts():
-            content = app.dashboard_rail.rail_body.get_children()[0].get_child()
+            content = app.dashboard_rail.rail_targets['fixture.desktop'].get_child()
             frame = content.get_children()[0]
             image = next(child for child in frame.get_children() if isinstance(child, Gtk.Image))
             indicator = next(child for child in frame.get_children()
@@ -947,13 +1013,14 @@ class EditLayoutGeometry(unittest.TestCase):
         controls['App animation'].set_active_id('bounce')
         self.pump()
         self.assertGreater(app.dashboard_rail.rail.get_allocated_height(), 75)
-        tile = app.dashboard_rail.rail_body.get_children()[0]
+        tile = app.dashboard_rail.rail_targets['fixture.desktop']
         _, tile_y = tile.translate_coordinates(app.dashboard_rail.rail_scroll, 0, 0)
         self.assertGreaterEqual(tile_y, 0)
         self.assertLessEqual(tile_y + tile.get_allocated_height(), app.dashboard_rail.rail_scroll.get_allocated_height())
 
     def test_compact_bottom_rail_scales_icons_when_shrunk(self):
         app, Gtk = self.app, self.native.Gtk
+        app.deck_preferences['appearance']['rail_indicator'] = 'dot'
         item = {'id': 'fixture.desktop', 'name': 'Fixture app', 'icon': ''}
         app.receive_apps({'history': [item]})
         app.open_settings('App rail')
@@ -987,11 +1054,38 @@ class EditLayoutGeometry(unittest.TestCase):
         controls['Bottom rail height (px)'].set_value(80)
         controls['App icon size'].set_value(40)
         self.pump()
-        self.assertEqual(controls['Bottom rail height (px)'].get_value_as_int(), 92)
-        self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), 92)
+        self.assertEqual(controls['Bottom rail height (px)'].get_value_as_int(), 80)
+        self.assertEqual(app.dashboard_rail.rail.get_allocated_height(), 80)
+
+    def test_rail_text_and_icons_only_grow_to_fit(self):
+        app = self.app
+        app.open_settings('App rail')
+        controls = self.app_rail_controls()
+        controls['Show app names'].set_active(True)
+        width, font = controls['Side rail width'], controls['App text size']
+        width.set_value(55)
+        font.set_value(8)
+        self.assertEqual(width.get_value_as_int(), 55)
+        font.set_value(32)
+        grown = width.get_value_as_int()
+        self.assertGreater(grown, 55)
+        font.set_value(8)
+        self.assertEqual(width.get_value_as_int(), grown)
+        controls['Position'].set_active_id('bottom')
+        height = controls['Bottom rail height (px)']
+        height.set_value(40)
+        font.set_value(30)
+        grown = height.get_value_as_int()
+        self.assertGreater(grown, 40)
+        font.set_value(7)
+        self.assertEqual(height.get_value_as_int(), grown)
+        app.save()
+        app.reload()
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_bottom_height'], grown)
 
     def test_side_rail_width_and_icon_size_are_linked(self):
         app = self.app
+        app.deck_preferences['appearance']['rail_indicator'] = 'dot'
         app.open_settings('App rail')
         controls = self.app_rail_controls()
         controls['Position'].set_active_id('right')
@@ -1003,13 +1097,13 @@ class EditLayoutGeometry(unittest.TestCase):
             'active': '1', 'items': [{'key': '1', 'name': '1', 'apps': [fixture]}]}})
         self.pump()
         self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), 64)
-        icon_frame = app.dashboard_rail.rail_body.get_children()[0].get_child().get_children()[0]
+        icon_frame = app.dashboard_rail.rail_targets['fixture.desktop'].get_child().get_children()[0]
         icon = icon_frame.get_child().get_children()[0]
         self.assertEqual(icon.get_pixel_size(), 36)
         controls['Side rail width'].set_value(44)
         self.pump()
         self.assertEqual(app.dashboard_rail.rail.get_allocated_width(), 44)
-        icon_frame = app.dashboard_rail.rail_body.get_children()[0].get_child().get_children()[0]
+        icon_frame = app.dashboard_rail.rail_targets['fixture.desktop'].get_child().get_children()[0]
         self.assertLess(icon_frame.get_child().get_children()[0].get_pixel_size(), 36)
         self.assertEqual(controls['App icon size'].get_value_as_int(), 36)
         controls['App icon size'].set_value(42)

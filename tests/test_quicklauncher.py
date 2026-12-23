@@ -1,3 +1,4 @@
+import json
 import os
 import fcntl
 from io import BytesIO
@@ -49,6 +50,31 @@ class Quicklauncher(unittest.TestCase):
             self.assertEqual(quicklauncher.bar_preferences(root)['groups'], settings['groups'])
             self.assertEqual(quicklauncher.bar_preferences(root)['height'], 62)
 
+    def test_text_and_icons_have_independent_sizes_and_reserve_room(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prefs = quicklauncher.bar_preferences(root)
+            self.assertEqual(prefs['textSize'], 14)
+            prefs.update(height=32, buttonSize=27, textSize=24)
+            quicklauncher.write_bar_preferences(root / 'bar-preferences.json', prefs)
+            self.assertEqual(quicklauncher.bar_height(quicklauncher.bar_preferences(root)), 44)
+            prefs.update(buttonSize=79, textSize=14)
+            self.assertEqual(quicklauncher.bar_height(prefs), 48)
+            self.assertEqual(quicklauncher.bar_height(prefs, 'textSize'), 32)
+
+    def test_previous_workspace_size_becomes_bar_button_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'bar-preferences.json'
+            path.write_text('{"workspaceSize":27,"opacity":0}')
+            prefs = quicklauncher.bar_preferences(root)
+            self.assertEqual(prefs['buttonSize'], 27)
+            self.assertEqual(prefs['opacity'], 0)
+            self.assertNotIn('workspaceSize', prefs)
+            prefs['buttonSize'] = 41
+            quicklauncher.write_bar_preferences(path, prefs)
+            self.assertEqual(quicklauncher.bar_preferences(root)['buttonSize'], 41)
+
     def test_centering_workspaces_swaps_in_the_previous_center_group(self):
         with tempfile.TemporaryDirectory() as directory:
             prefs = quicklauncher.bar_preferences(Path(directory))
@@ -90,6 +116,46 @@ class Quicklauncher(unittest.TestCase):
     def test_update_count_uses_system_card_thresholds(self):
         self.assertEqual([quicklauncher.update_count_state(count) for count in (-1, 0, 10, 11, 50, 51)],
                          ['unknown', 'current', 'current', 'pending', 'pending', 'critical'])
+
+    def test_dashboard_provider_switch_and_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(quicklauncher, 'native_supported', return_value=True), \
+                patch.object(quicklauncher, 'ml4w_installed', return_value=True), \
+                patch.object(quicklauncher, 'ml4w_running', return_value=True) as running, \
+                patch.object(quicklauncher, 'ml4w_enabled', return_value=False) as enabled, \
+                patch.object(quicklauncher, 'set_ml4w_bar') as toggle:
+            root = Path(temporary)
+            path = root / 'bar-preferences.json'
+            path.write_text('{"height": 45}')
+            quicklauncher.select_bar(root, 'ml4w')
+            toggle.assert_called_once_with(True)
+            enabled.return_value = True
+            self.assertFalse(quicklauncher.available(root))
+            self.assertEqual(json.loads(path.read_text()), {'height': 45, 'barProvider': 'ml4w'})
+            running.return_value = False
+            self.assertTrue(quicklauncher.available(root))
+            running.return_value = True
+            quicklauncher.select_bar(root, 'native')
+            toggle.assert_called_with(False)
+            self.assertTrue(quicklauncher.available(root))
+            self.assertEqual(quicklauncher.bar_preferences(root)['barProvider'], 'native')
+
+    def test_unavailable_provider_and_failed_save_preserve_current_bar(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(quicklauncher, 'native_supported', return_value=True), \
+                patch.object(quicklauncher, 'ml4w_installed', return_value=False) as installed, \
+                patch.object(quicklauncher, 'ml4w_running', return_value=True), \
+                patch.object(quicklauncher, 'ml4w_enabled', return_value=False), \
+                patch.object(quicklauncher, 'set_ml4w_bar') as toggle:
+            root = Path(temporary)
+            with self.assertRaises(RuntimeError):
+                quicklauncher.select_bar(root, 'ml4w')
+            toggle.assert_not_called()
+            installed.return_value = True
+            with patch.object(quicklauncher, 'write_bar_preferences', side_effect=OSError), self.assertRaises(OSError):
+                quicklauncher.select_bar(root, 'ml4w')
+            self.assertEqual([item.args for item in toggle.call_args_list], [(True,), (False,)])
+            self.assertFalse((root / 'bar-preferences.json').exists())
 
     def test_automatic_mode_uses_native_when_installed_ml4w_bar_is_down(self):
         with tempfile.TemporaryDirectory() as temporary:

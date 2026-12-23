@@ -26,6 +26,8 @@ import time
 import cairo
 import gi
 import quicklauncher
+import theme_manager
+from surface_theme import rounded_path, blend_colors, rgb_channels, gradient_css, surface_stops, apply_gradient, button_styles, button_css
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('PangoCairo', '1.0')
@@ -59,14 +61,14 @@ def add_shutdown_signal(signum, callback):
 
 
 from dashboard_model import (CARDS, REFRESH, SOURCES, SOURCE_TITLES,
-    DEFAULT_APPEARANCE, CARD_RADIUS_LIMIT, APP_RAIL_MODES, APP_RAIL_MIN_WIDTH, APP_RAIL_MAX_WIDTH, APP_RAIL_BOTTOM_WIDTH, APP_RAIL_BOTTOM_HEIGHT, APP_RAIL_COMPACT_HEIGHT, APP_RAIL_MIN_BOTTOM_ICON_SIZE, APP_RAIL_POSITION_SIZES, HEALTH_CHECKS, CLOCK_OPTIONS, CLOCK_TIME_FORMATS, CLOCK_DATE_FORMATS,
+    DEFAULT_APPEARANCE, RAIL_INDICATORS, DASHBOARD_BLUR, CARD_RADIUS_LIMIT, APP_RAIL_MODES, APP_RAIL_MIN_WIDTH, APP_RAIL_MAX_WIDTH, APP_RAIL_BOTTOM_WIDTH, APP_RAIL_BOTTOM_HEIGHT, APP_RAIL_COMPACT_HEIGHT, APP_RAIL_MIN_BOTTOM_ICON_SIZE, APP_RAIL_POSITION_SIZES, HEALTH_CHECKS, CLOCK_OPTIONS, CLOCK_TIME_FORMATS, CLOCK_DATE_FORMATS,
     DECK_TEMPLATES, deck_names, switch_deck, change_deck, first_install_settings, FAVORITE_SORTS, favorite_order,
     Settings, Transaction, History, atomic_json, read_json,
     default_layout, valid_move, resolve_layout, insert_card, fit_layout_height, fill_layout,
     card_pixel_bounds, enforce_card_spacing, reclaim_card_space, spaced, central_drop_target, measure_gaps, transform, validate)
 from dashboard_fonts import BUNDLED_FONTS, DEFAULT_FONT, expose_bundled_font
 from dashboard_install import installation_details, mapping as install_mapping, palette_status
-from dashboard_collect import Engine, health_issues, health_sources, search_weather_locations
+from dashboard_collect import select_audio_device, Engine, health_issues, health_sources, search_weather_locations
 from processes import terminate_process
 from service_health import service_details
 from weather_visual import condition as weather_condition, icon_svg as weather_icon_svg
@@ -76,7 +78,7 @@ from snapshots_admin import LEVELS as SNAPSHOT_LEVELS
 from sddm_wallpaper import (MAX_IMAGE_BYTES, profile_picture_path, save_profile_picture,
                             save_wallpaper, wallpaper_status)
 from boot_options import boot_options, restart_as_admin
-from system_settings import LID_CHOICES, LID_KEYS, LID_LABELS, apply_system_setting, mount_request
+from system_settings import LID_CHOICES, LID_KEYS, LID_LABELS, apply_system_setting, configured_share, mount_request
 
 ROOT = Path(__file__).resolve().parent.parent
 LIGHT_COLORS = {'accent': '#3657a1', 'background': '#f1f4fa', 'card': '#ffffff',
@@ -88,16 +90,6 @@ KORA_ICON_THEME = 'kora'
 GRAPH_COLORS = ((.80,.69,.98),(.45,.82,.74),(.95,.69,.45))
 METRIC_COLORS = dict(zip(('cpu','ram','temperature'),GRAPH_COLORS))
 METRIC_COLORS.update(rx_bps=GRAPH_COLORS[0],tx_bps=GRAPH_COLORS[1],watts=GRAPH_COLORS[0])
-
-
-def rgb_channels(color):
-    return tuple(int(color[index:index+2], 16) for index in (1, 3, 5))
-
-
-def blend_colors(base, tint, strength):
-    channels = (round(first * (1 - strength) + second * strength)
-                for first, second in zip(rgb_channels(base), rgb_channels(tint)))
-    return '#{:02x}{:02x}{:02x}'.format(*channels)
 
 
 def relative_luminance(color):
@@ -144,6 +136,7 @@ def css_font_family(family):
 
 def box(vertical=True, spacing=6):
     return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=spacing)
+
 
 
 def label(text='', style='', wrap=False):
@@ -409,6 +402,31 @@ def write_gtk_settings(font_name, icon_theme):
         GLib.file_set_contents(str(path), content.encode())
 
 
+def match_gtk_appearance(root):
+    family = Settings(root).deck_preferences['appearance']['font_family']
+    settings = Gtk.Settings.get_default()
+    current_font = Pango.FontDescription.from_string(settings.props.gtk_font_name)
+    font = Pango.FontDescription()
+    font.set_family(family)
+    if family == DEFAULT_FONT:
+        font.set_weight(Pango.Weight.SEMIBOLD)
+    size = current_font.get_size() or 11 * Pango.SCALE
+    if current_font.get_size_is_absolute():
+        font.set_absolute_size(size)
+    else:
+        font.set_size(size)
+    icon_theme = KORA_ICON_THEME if kora_icon_theme() is not None else settings.props.gtk_icon_theme_name
+    try:
+        if family in BUNDLED_FONTS:
+            expose_bundled_font(root, family)
+        write_gtk_settings(font.to_string(), icon_theme)
+    except (OSError, GLib.Error, subprocess.SubprocessError) as exc:
+        message = f'Could not finish updating GTK appearance. {exc}'
+    else:
+        message = f'Applied {font.to_string()} and {icon_theme}. Reopen GTK apps to see the change.'
+    return message
+
+
 def application_icon(icon, size):
     fallback = 'application-x-executable'
     icon = icon or fallback
@@ -432,6 +450,41 @@ def application_icon(icon, size):
             image.set_from_icon_name(icon, Gtk.IconSize.DND)
     image.set_pixel_size(size)
     return image
+
+
+def align_rail_icon(image, size):
+    """Align the painted bottom edge, ignoring transparent icon-theme padding."""
+    pixbuf = image.get_pixbuf()
+    if pixbuf is None and image.get_storage_type() == Gtk.ImageType.ICON_NAME:
+        name, _ = image.get_icon_name()
+        try:
+            pixbuf = Gtk.IconTheme.get_default().load_icon(name, size, Gtk.IconLookupFlags.FORCE_SIZE)
+        except GLib.Error:
+            return
+    if pixbuf is None:
+        return
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    bottom = height
+    if pixbuf.get_has_alpha():
+        pixels = pixbuf.get_pixels()
+        stride = pixbuf.get_rowstride()
+        while bottom > 0:
+            offset = (bottom - 1) * stride
+            if max(pixels[offset+3:offset+4*width:4]) >= 48:
+                break
+            bottom -= 1
+    if not bottom:
+        return
+    canvas = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, size, size)
+    canvas.fill(0)
+    pixbuf.copy_area(0, max(0, bottom-size), min(width, size), min(bottom, size),
+                     canvas, max(0, (size-width)//2), max(0, size-bottom))
+    image.set_from_pixbuf(canvas)
+    image.set_pixel_size(size)
+
+
+def stand_height(appearance, compact):
+    return (5 if compact else 10) if appearance['rail_indicator'] == 'glow' else 0
 
 
 class Waveform(Gtk.DrawingArea):
@@ -846,6 +899,11 @@ class Card(Gtk.EventBox):
             self.render_pending = None
         # Keep text editing and process filtering stable while readings change.
         if self.key in ('notes','tasks') and self.body.get_children(): return
+        if self.key == 'audio':
+            state = (self.value('audio'), self.source_error('audio'))
+            if state == getattr(self, 'audio_state', None) or getattr(self, 'audio_busy', False):
+                return
+            self.audio_state = state
         if self.key == 'session' and hasattr(self, 'idle_entries'):
             self.refresh_idle_controls(); return
         if self.key == 'processes' and hasattr(self, 'process_list'):
@@ -931,6 +989,30 @@ class Card(Gtk.EventBox):
             row(contents,'Interface',network.get('interface','—')); row(contents,'Tailscale IP',network.get('tailscale','—'))
             contents.pack_start(button('Addresses and routes',lambda:self.app.run('launch.sh','network')),False,False,0)
             details.add(contents); self.body.pack_start(details,False,False,0)
+        elif key == 'audio':
+            data, error = self.audio_state
+            if error or not data:
+                self.text(error or 'Looking for audio devices…', 'warning' if error else 'muted')
+            else:
+                for kind, title in [('sink', 'Output'), ('source', 'Input')]:
+                    device = data[kind]
+                    line = box(False, 8)
+                    line.pack_start(label(title), False, False, 0)
+                    picker = Gtk.ComboBoxText()
+                    picker.get_accessible().set_name(title + ' device')
+                    for cell in picker.get_cells():
+                        cell.set_property('ellipsize', Pango.EllipsizeMode.END)
+                        cell.set_property('max-width-chars', 32)
+                    for name, description in device['options']:
+                        picker.append(name, description)
+                    if not picker.set_active_id(device['default']):
+                        picker.prepend_text('Choose device' if device['options'] else 'No device')
+                        picker.set_active(0)
+                    picker.set_sensitive(bool(device['options']))
+                    picker.set_tooltip_text(picker.get_active_text())
+                    picker.connect('changed', self.change_audio, kind)
+                    line.pack_start(picker, True, True, 0)
+                    self.body.pack_start(line, False, False, 0)
         elif key == 'shares':
             shares = self.value('shares',[])
             error = self.source_error('shares')
@@ -1274,6 +1356,33 @@ class Card(Gtk.EventBox):
                     self.text(str(name).replace('_',' ').title(),'freshness',False); self.text(str(value)[:1000])
         self.body.show_all()
         GLib.idle_add(lambda: (adjustment.set_value(min(position,adjustment.get_upper())),False)[1])
+
+    def change_audio(self, picker, kind):
+        name = picker.get_active_id()
+        if not name or getattr(self, 'audio_busy', False):
+            return
+        self.audio_busy = True
+        self.body.set_sensitive(False)
+
+        def finish(message):
+            if self.app.closing or self.app.cards.get('audio') is not self:
+                return False
+            self.audio_busy = False
+            self.body.set_sensitive(True)
+            self.audio_state = None
+            self.app.message(message)
+            self.app.engine.request('audio')
+            return False
+
+        def switch():
+            try:
+                select_audio_device(kind, name)
+                message = 'Default audio ' + ('output' if kind == 'sink' else 'input') + ' changed.'
+            except (OSError, subprocess.SubprocessError, ValueError, RuntimeError):
+                message = 'Could not select that device. Check its connection and try again.'
+            GLib.idle_add(finish, message)
+
+        threading.Thread(target=switch, daemon=True, name='poedeck-audio').start()
 
     def render_snapshots(self):
         clear(self.snapshot_controls)
@@ -1658,6 +1767,7 @@ class Dashboard:
         self.theme={}
         self.history=History(self.root/'state/history.sqlite3')
         self.tint_window=None
+        self.blur_window=None
         self.surface_visible = None
         self.window=Gtk.OffscreenWindow() if smoke else Gtk.Window(title='PoeDeck')
         self.window.set_app_paintable(True)
@@ -1677,6 +1787,9 @@ class Dashboard:
             for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM,GtkLayerShell.Edge.LEFT,GtkLayerShell.Edge.RIGHT):
                 GtkLayerShell.set_anchor(self.window,edge,True)
             self.tint_window=self.create_tint_surface(visual)
+            if quicklauncher.is_hyprland():
+                self.blur_window=self.create_tint_surface(visual, blur=True)
+                threading.Thread(target=self.prepare_layer_blur, args=('dashboard',), daemon=True).start()
         else:
             self.style_tint(self.window)
             self.window.set_default_size(*size)
@@ -1699,7 +1812,6 @@ class Dashboard:
         self.header_controls.set_valign(Gtk.Align.CENTER)
         self.header_controls.get_style_context().add_class('header-controls')
         right_header.pack_start(self.header_controls, False, False, 0)
-        self.theme_picker = None
         self.theme_icon = Gtk.Image()
         self.theme_button = Gtk.Button()
         self.theme_button.add(self.theme_icon)
@@ -1808,6 +1920,9 @@ class Dashboard:
         self.board_view=scroll(self.board)
         self.board_view.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC)
         self.board_view.get_child().connect('size-allocate',self.schedule_allocate)
+        for adjustment in (self.board_view.get_hadjustment(), self.board_view.get_vadjustment()):
+            adjustment.connect('value-changed', self.refresh_blur_mask)
+        self.board_view.connect('size-allocate', self.refresh_blur_mask)
         self.dashboard_content.pack_start(self.board_view,True,True,0)
         self.main.pack_start(self.dashboard_content,True,True,0)
         self.main.pack_start(self.bottom_rail_slot, False, False, 0)
@@ -1915,8 +2030,6 @@ class Dashboard:
         self.theme_button.get_accessible().set_name(title)
         if self.theme_logo is not None:
             self.theme_logo.set_visible_child_name(mode)
-        if self.theme_picker is not None and self.theme_picker.get_active_id() != mode:
-            self.theme_picker.set_active_id(mode)
 
     def change_zoom(self,delta=0,reset=False):
         if self.note_timer:
@@ -2057,7 +2170,7 @@ class Dashboard:
         if self.boot_restarting:
             return
         content = self.drawer_page('Restart into another system?', editable=False,
-                                   settings_gradient=True, fixed_size=(600, 300), footer=False)
+                                   fixed_size=(600, 300), footer=False)
         content.pack_start(label(entry['label'], 'heading', wrap=True), False, False, 0)
         detail = 'Save any open work before restarting. This selection applies to the next boot only.'
         if entry['kind'] == 'loader':
@@ -2170,6 +2283,11 @@ class Dashboard:
         self.clock.reorder_child(self.clock_date, 0 if position in ('above', 'left') else 1)
         self.update_clock(datetime.datetime.now())
 
+    def surface_settings(self):
+        prefs = quicklauncher.effective_bar_preferences(self.root)
+        mode = self.deck_preferences['appearance']['theme_mode']
+        return (*theme_manager.surface_specs(prefs, mode), prefs['theme'])
+
     def apply_appearance(self):
         appearance=self.deck_preferences['appearance']
         zoom=appearance.get('scale',1)
@@ -2210,15 +2328,39 @@ class Dashboard:
         elif 'wallpaper_gradient_start' in colors:
             colors['background'] = blend_colors(colors['background'], panel_accent, .19)
             colors['card'] = blend_colors(colors['card'], panel_accent, .12)
+        self.gradient_settings = self.surface_settings()
+        theme = self.gradient_settings[2]
+        selected = theme_manager.colors_for(theme, mode)
+        if selected:
+            colors.update(selected, wallpaper_gradient_start=selected['accent'],
+                          wallpaper_gradient_end=selected['secondary'])
+        style = theme_manager.styling(theme)
+        self.theme_radius = theme_manager.card_radius(theme, appearance)
+        keep = theme['keep']
+        if 'bar' in keep:
+            style.update(bar=None)
+        style['barRadius'] = None if 'bar' in keep else style['radius']
+        rail_radius = appearance['card_radius'] if 'rail' in keep else self.theme_radius
         self.quicklauncher_palette = {
+            'style': style,
+            'accent': colors['accent'],
+            'fontFamily': dashboard_family,
+            'fontWeight': dashboard_weight,
             'start': colors.get('wallpaper_gradient_start', colors['accent']),
             'end': colors.get('wallpaper_gradient_end', colors.get('secondary', colors['accent'])),
+            'wallpaperTop': [colors.get('bar_' + group, colors['background']) for group in ('left', 'center', 'right')],
             'surface': colors['background'],
             'foreground': colors['foreground'],
             'card': colors['card'],
             'border': colors['border'],
             'light': light,
         }
+        apply_gradient(self.quicklauncher_palette, self.gradient_settings[0])
+        buttons = button_styles(self.quicklauncher_palette, self.gradient_settings[1])
+        self.quicklauncher_palette['buttons'] = buttons
+        bar = getattr(self, 'quicklauncher_process', None)
+        if bar is not None and bar.args[0] == 'waybar':
+            quicklauncher.write_waybar_style(self.root, self.quicklauncher_palette)
         metric_colors = LIGHT_METRIC_COLORS if light else METRIC_COLORS
         metric_css='\n'.join(
             f".metric-{metric} {{ color: rgb({','.join(str(round(c*255)) for c in color)}); }}\n"
@@ -2231,21 +2373,14 @@ class Dashboard:
         def mix(base, tint, strength):
             return blend_colors(colors[base], colors[tint], strength)
 
-        start = next(key for key in ('wallpaper_gradient_start', 'button_primary', 'accent') if key in colors)
-        end = next(key for key in ('wallpaper_gradient_end', 'button_tertiary', 'secondary', 'accent') if key in colors)
-        def button_gradient(first, second):
-            if light:
-                first, second = first * .46, second * .55
-            return f"linear-gradient(145deg, {mix('card', start, first)}, {mix('card', end, second)})"
-
-        button_normal = button_gradient(.47, .22)
-        button_hover = button_gradient(.63, .28)
-        button_selected = button_gradient(.70, .34)
-        panel_base = '#ffffff' if light else colors['background']
-        panel_tint = blend_colors(panel_base, panel_accent, .62 if light else .27)
-        panel_background = f'linear-gradient(145deg, {panel_base}, {panel_tint})'
-        calendar_day = f"linear-gradient(145deg, {rgba(start, .16)}, {rgba(end, .08)})"
-        colors['layout_card'] = self.deck_preferences.get('card_background') or colors['card']
+        palette = self.quicklauncher_palette
+        panel_background = gradient_css(palette)
+        button_normal = button_css(buttons)
+        button_hover = button_css(buttons, 'hover')
+        button_selected = button_css(buttons, 'selected')
+        calendar_day = gradient_css(palette, colors['card'], .12)
+        card_override = self.deck_preferences.get('card_background')
+        colors['layout_card'] = (card_override if not selected or 'cards' in keep else None) or colors['card']
         layout_opacity = appearance['opacity']
         title_shadow = 'none' if light else f"0 0 5px {rgba('accent', .55)}, 0 1px 2px rgba(0,0,0,.85)"
         indicator_shadow = 'none' if light else '0 0 2px #000, 0 1px 2px #000'
@@ -2254,18 +2389,27 @@ class Dashboard:
         if rail_opacity is None:
             rail_opacity = layout_opacity
 
-        def rail_gradient(first, second):
-            if light:
-                first, second = first * .46, second * .55
-            return f"linear-gradient(145deg, {rgba(mix('card', start, first), tile_opacity)}, {rgba(mix('card', end, second), tile_opacity)})"
+        if self.rail_blur_enabled():
+            # Keep the rail above Hyprland's ignore_alpha cutoff at zero opacity.
+            rail_opacity = max(.03, rail_opacity)
+        rail_base = (card_override if not selected or 'rail' in keep else None) or colors['background']
+        if style['opacity'] is not None and 'rail' not in keep:
+            rail_opacity = style['opacity']
+        rail_background = gradient_css(palette, rail_base, opacity=rail_opacity)
+
+        stand_shadow = ('inset 0 -1px 0 ' + rgba('foreground', .18)
+                        if appearance['rail_indicator'] == 'dot' else 'none')
+        def rail_gradient(state):
+            return button_css(buttons, state, tile_opacity)
+
         css=f'''
         window {{ background: transparent; color: {colors['foreground']}; }}
-        window.dashboard-tint {{ background: {rgba('background', layout_opacity)}; }}
+        window.dashboard-tint {{ background: {rgba('background', layout_opacity)}; border-radius: {appearance['workspace_radius']}px; }}
         * {{ font-family: {dashboard_font}, monospace; font-weight: {dashboard_weight}; font-size: {font}px; }}
         .player-transport label {{ font-family: "DejaVu Sans"; font-weight: 400; }}
-        .card {{ background: {rgba('layout_card', layout_opacity)}; border: 1px solid {colors['border']}; border-radius: {appearance['card_radius']}px; }}
-        .rail {{ background: {rgba('layout_card', rail_opacity)}; border: 1px solid {rgba('border', rail_opacity)}; border-radius: {appearance['card_radius']}px; }}
-        .edit-cover {{ background: rgba(180,150,240,.035); border-radius: {appearance['card_radius']}px; }}
+        .card {{ background: {rgba('layout_card', layout_opacity)}; border: 1px solid {colors['border']}; border-radius: {self.theme_radius}px; }}
+        .rail {{ background: {rail_background}; border: 1px solid {rgba('border', rail_opacity)}; border-radius: {rail_radius}px; }}
+        .edit-cover {{ background: rgba(180,150,240,.035); border-radius: {self.theme_radius}px; }}
         .card:hover {{ border-color: {colors['muted']}; }}
         treeview.snapshot-list {{ background: transparent; color: {colors['foreground']}; }}
         treeview.snapshot-list header button {{
@@ -2306,7 +2450,7 @@ class Dashboard:
         .freshness {{ font-size: {max(8,round((appearance['font_size']-3)*zoom))}px; }}
         .favorite-name {{ font-size: 12px; }}
         button.favorite-drop {{ box-shadow: inset 0 0 0 2px {colors['accent']}; }}
-        .rail .app-name {{ font-size: {round(recent_text*zoom)}px; }}
+        .rail .app-name {{ font-size: {max(1,round(recent_text*zoom))}px; }}
         .rail .freshness {{ font-size: {max(8,round((recent_text-3)*zoom))}px; }}
         .calendar-day {{ min-height: {round(24*zoom)}px; padding: {max(1,round(2*zoom))}px 0; }}
         .calendar-event-dot {{ background-color: {colors['accent']}; border-radius: 50%; }}
@@ -2345,8 +2489,15 @@ class Dashboard:
         .card-system button.updates-critical {{
             background: #303030; text-shadow: none;
         }}
-        button, combobox, entry, spinbutton {{ color: {colors['foreground']}; background: {rgba('card',.95)}; border: 1px solid {colors['border']}; border-radius: 6px; padding: {max(2,round(4*zoom))}px {max(3,round(7*zoom))}px; }}
+        button, entry, spinbutton > entry {{ color: {colors['foreground']}; background: {rgba('card',.95)}; border: 1px solid {colors['border']}; border-radius: 6px; padding: {max(2,round(4*zoom))}px {max(3,round(7*zoom))}px; }}
         .header-controls button {{ min-height: 20px; min-width: 16px; padding: 2px 6px; }}
+        combobox, combobox > box, spinbutton, stackswitcher {{
+            background: transparent; padding: 0; border: none; box-shadow: none;
+        }}
+        .drawer viewport, .drawer scrolledwindow, .drawer stack, .drawer list, .drawer list row,
+        .drawer flowbox, .drawer flowboxchild, popover viewport {{
+            background-color: transparent; background-image: none; box-shadow: none;
+        }}
         .header-controls combobox {{ min-height: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }}
         button {{
             background: {button_normal};
@@ -2369,7 +2520,7 @@ class Dashboard:
         }}
         button.dashboard-reset:hover {{ background: {'#f7ced8' if light else '#703a4a'}; }}
         button.rail-workspace {{
-            background: {rgba('layout_card', .78)}; border-color: {colors['border']};
+            background: {button_css(buttons, opacity=.78)}; border-color: {colors['border']};
             border-radius: 8px; padding: 2px 5px; min-height: 0;
         }}
         button.rail-workspace:hover {{ background: {button_hover}; }}
@@ -2379,23 +2530,23 @@ class Dashboard:
         }}
         .rail-workspace label {{ font-size: {max(10, round(font * .85))}px; }}
         button.rail-tile {{
-            background: {rail_gradient(.47, .22)}; border-color: {rgba('border', tile_opacity)};
+            background: {rail_gradient('normal')}; border-color: {rgba('border', tile_opacity)};
             border-radius: {appearance['app_tile_radius']}px;
             padding-left: 4px; padding-right: 4px;
-            box-shadow: inset 0 -1px 0 {rgba('foreground', .18)};
+            box-shadow: {stand_shadow};
         }}
         .rail.rail-compact button.rail-tile {{ min-height: 0; padding-top: 0; padding-bottom: 0; }}
         button.rail-tile.rail-drop-top {{ box-shadow: inset 0 3px {colors['accent']}; }}
         button.rail-tile.rail-drop-bottom {{ box-shadow: inset 0 -3px {colors['accent']}; }}
         button.rail-tile.rail-drop-left {{ box-shadow: inset 3px 0 {colors['accent']}; }}
         button.rail-tile.rail-drop-right {{ box-shadow: inset -3px 0 {colors['accent']}; }}
-        button.rail-tile:not(.rail-highlight):hover {{ background: {rail_gradient(.63, .28)}; }}
-        button.rail-tile:not(.rail-highlight):active {{ background: {rail_gradient(.70, .34)}; }}
+        button.rail-tile:not(.rail-highlight):hover {{ background: {rail_gradient('hover')}; }}
+        button.rail-tile:not(.rail-highlight):active {{ background: {rail_gradient('selected')}; }}
         button.rail-tile.rail-icon-hovered {{
-            background-image: linear-gradient({rgba('accent', .45)}, {rgba('accent', .30)});
+            background-image: {rail_gradient('hover')};
         }}
         button.rail-tile.rail-icon-activated {{
-            background-image: linear-gradient({rgba('accent', .9)}, {rgba('accent', .65)});
+            background-image: {rail_gradient('selected')};
         }}
         button.rail-tile.rail-icon-hovered image, button.rail-tile.rail-icon-activated image {{
             -gtk-icon-shadow: 0 0 5px #fff;
@@ -2407,7 +2558,7 @@ class Dashboard:
         button.health-summary {{
             background: {rgba('layout_card', .64)};
             border-color: {colors['border']};
-            border-radius: {appearance['card_radius']}px;
+            border-radius: {self.theme_radius}px;
             box-shadow: none;
             text-shadow: none;
         }}
@@ -2427,10 +2578,9 @@ class Dashboard:
         progressbar trough {{ min-height: 6px; background: {colors['border']}; }}
         progressbar progress {{ min-height: 6px; background: {colors['accent']}; }}
         {metric_css}
-        .drawer {{ background: {colors['background']}; border: 1px solid {colors['accent']}; border-radius: 10px; }}
-        .drawer.settings-gradient {{ background: {panel_background}; }}
-        popover, menu {{ background: {colors['background']}; color: {colors['foreground']}; }}
-        menu.rail-context {{ background: {colors['card']}; border: 1px solid {colors['border']}; }}
+        .drawer {{ background: {panel_background}; border: 1px solid {colors['accent']}; border-radius: 10px; }}
+        popover, menu {{ background: {panel_background}; color: {colors['foreground']}; }}
+        menu.rail-context {{ border: 1px solid {colors['border']}; }}
         menu menuitem, menu menuitem label, menu.rail-context menuitem label,
         popover modelbutton, popover label {{
             color: {colors['foreground']}; text-shadow: none;
@@ -2444,23 +2594,43 @@ class Dashboard:
         menu menuitem {{ padding: 6px 12px; }}
         scrollbar slider {{ min-width: 5px; min-height: 20px; background: {colors['border']}; border-radius: 3px; }}
         '''
+        if style['radius'] is not None:
+            css += f'''
+            .drawer {{ border-radius: {style['radius']}px; }}
+            button:not(.rail-tile):not(.rail-workspace) {{ border-radius: {style['button']}px; }}
+            .card {{ border-left: {style['edge']}px solid {colors['accent']}; }}
+            '''
+            if style['name'] == 'Minimal':
+                css += '.card { border: none; } .card-title { text-shadow: none; }'
+            elif style['name'] == 'Glass':
+                css += '.card { border-color: ' + rgba('accent', .48) + '; }'
         overrides = self.deck_preferences.get('card_colors', {})
         opacities = self.deck_preferences.get('card_opacity', {})
         title_color = mix('accent', 'foreground', .22)
         for key in CARDS:
             value = overrides.get(key, colors['layout_card'])
-            opacity = opacities.get(key, layout_opacity)
+            opacity = opacities.get(key, layout_opacity if 'geometry' in keep else style['opacity'] or layout_opacity)
             selector = f'.card-{key}'
             css += f"\n{selector} {{ background: {rgba(value, opacity)}; }}"
             surface = blend_colors(colors['background'], value, opacity)
             css += self.surface_text_css(selector, surface, colors, title_color,
                                          metric_colors, light, appearance['text_colour'])
-        rail_surface = blend_colors(colors['background'], colors['layout_card'], rail_opacity)
+        rail_stops = surface_stops(palette, rail_base)
+        midpoint = blend_colors(rail_stops['left'], rail_stops['right'], .5)
+        rail_surface = blend_colors(colors['background'], midpoint, rail_opacity)
         css += self.surface_text_css('.rail', rail_surface, colors, title_color,
                                      metric_colors, light, appearance['text_colour'])
         if light:
             # The selected button has its own light fill, separate from the rail background.
             css += f"\n.rail button.rail-workspace-current label {{ color: {colors['foreground']}; }}"
+        if buttons['custom']:
+            css += f'''
+            button:not(.dashboard-reset):not(.health-summary):not(.process-row):not(.calendar-day),
+            .drawer button:not(.dashboard-reset) label, .card button label,
+            .rail button.rail-tile label, .rail button.rail-workspace label {{
+                color: {buttons['ink']}; text-shadow: none;
+            }}
+            '''
         self.apply_dashboard_size()
         self.provider.load_from_data(css.encode())
         self.sync_theme_controls(mode)
@@ -2564,6 +2734,17 @@ class Dashboard:
         view.rail.set_no_show_all(True)
         return view
 
+    def rail_blur_enabled(self):
+        return (self.tint_window is not None and self.deck_preferences['appearance']['app_rail_blur']
+                and quicklauncher.is_hyprland())
+
+    def prepare_layer_blur(self, surface):
+        try:
+            quicklauncher.ensure_layer_blur(surface)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f'Could not enable {surface} blur: {error}', file=sys.stderr)
+            GLib.idle_add(self.message, f'Hyprland could not enable {surface} blur.')
+
     def position_app_rail(self):
         appearance = self.deck_preferences['appearance']
         bottom = appearance['app_rail_position'] == 'bottom'
@@ -2571,14 +2752,24 @@ class Dashboard:
         slot = self.bottom_rail_slot
         view = self.dashboard_rail
         show_rail = appearance['show_recent_apps']
-        standalone = bool(self.tint_window is not None and show_rail and appearance['app_rail_standalone'])
-        if standalone and self.rail_window is None:
-            self.rail_window = self.create_rail_surface('poedeck-app-rail', GtkLayerShell.Layer.TOP)
+        blur = self.rail_blur_enabled()
+        # An embedded rail cannot be blurred without blurring the whole dashboard.
+        standalone = bool(self.tint_window is not None and show_rail and (appearance['app_rail_standalone'] or blur))
+        namespace = 'poedeck-app-rail-blur' if blur else 'poedeck-app-rail'
+        if standalone and (self.rail_window is None or GtkLayerShell.get_namespace(self.rail_window) != namespace):
+            if self.rail_window is not None:
+                self.rail_window.remove(view.rail)
+                self.rail_window.destroy()
+                view.position = None
+            if blur:
+                threading.Thread(target=self.prepare_layer_blur, args=('rail',), daemon=True, name='poedeck-rail-blur').start()
+            self.rail_window = self.create_rail_surface(namespace, GtkLayerShell.Layer.TOP)
             GtkLayerShell.auto_exclusive_zone_enable(self.rail_window)
         parent = self.rail_window if standalone else slot if bottom else self.main
         previous = view.rail.get_parent()
         if previous is not parent:
-            previous.remove(view.rail)
+            if previous is not None:
+                previous.remove(view.rail)
             if parent is self.main:
                 parent.pack_start(view.rail, False, False, 0)
             else:
@@ -2618,21 +2809,19 @@ class Dashboard:
                 }
                 for side, anchored in anchors.items():
                     GtkLayerShell.set_anchor(window, side, anchored)
-                    GtkLayerShell.set_margin(window, side, 8 if anchored and not bottom else 0)
                 view.position = position
             if not bottom:
-                GtkLayerShell.set_margin(window, GtkLayerShell.Edge.TOP, 0 if self.native_bar_height() else 8)
                 width = view.rail.get_size_request().width
                 self.set_side_rail_space(width)
                 window.resize(width, 1)
-            window.show()
+            window.set_visible(appearance['app_rail_standalone'] or self.visible)
 
     def set_side_rail_space(self, width):
         appearance = self.deck_preferences['appearance']
         margin = appearance['card_margin_left' if appearance['app_rail_position'] == 'left'
                             else 'card_margin_right']
         inset = GtkLayerShell.get_margin(self.window, GtkLayerShell.Edge.LEFT)
-        self.rail_side_space.set_size_request(max(0, width + 8 - margin - inset), -1)
+        self.rail_side_space.set_size_request(max(0, width - margin - inset), -1)
 
     def reserve_side_rail_space(self, rail, bounds):
         if self.rail_side_space.get_visible() and rail.get_parent() is self.rail_window:
@@ -2658,10 +2847,13 @@ class Dashboard:
         view.rail_layout.set_border_width(0)
         view.rail_scroll.set_margin_start(0 if bottom else 3)
         view.rail_scroll.set_margin_end(0 if bottom else 3)
-        view.rail_layout.set_margin_start(inset if bottom else 0)
-        view.rail_layout.set_margin_end(inset if bottom else 0)
+        # Paint to the screen edges while keeping the existing icon positions.
+        edge_padding = 8 if standalone and not bottom else 0
+        rail_side = appearance['app_rail_position']
+        view.rail_layout.set_margin_start(inset if bottom else edge_padding * (rail_side == 'left'))
+        view.rail_layout.set_margin_end(inset if bottom else edge_padding * (rail_side == 'right'))
         view.rail_layout.set_margin_top(0 if compact else inset)
-        view.rail_layout.set_margin_bottom(4 if bottom else inset)
+        view.rail_layout.set_margin_bottom(4 if bottom else inset + edge_padding)
         style = view.rail.get_style_context()
         if compact:
             style.add_class('rail-compact')
@@ -2687,21 +2879,25 @@ class Dashboard:
                 slot.queue_allocate()
             width = round(self.monitor.get_geometry().width * width_percent / 100) if standalone else -1
         if not bottom:
-            view.rail.set_size_request(width, -1)
+            view.rail.set_size_request(width + edge_padding, -1)
         else:
             self.fit_bottom_rail(view, width)
         view.rail.set_visible(appearance['show_recent_apps'])
 
-    def fit_bottom_rail(self, view, width=None):
-        appearance = self.deck_preferences['appearance']
-        requested = round(appearance['app_rail_bottom_height'] * appearance['scale'])
+    @staticmethod
+    def bottom_rail_content_height(view):
         style = view.rail.get_style_context()
         border = style.get_border(style.get_state())
         insets = border.top + border.bottom + view.rail_layout.get_margin_top() + view.rail_layout.get_margin_bottom()
         app_height = view.rail_body.get_preferred_height().minimum_height
         workspace_height = (view.workspace_strip.get_preferred_height().minimum_height
                             if view.workspace_strip.get_visible() else 0)
-        height = max(requested, max(app_height, workspace_height) + insets)
+        return max(app_height, workspace_height) + insets
+
+    def fit_bottom_rail(self, view, width=None):
+        appearance = self.deck_preferences['appearance']
+        requested = round(appearance['app_rail_bottom_height'] * appearance['scale'])
+        height = max(requested, self.bottom_rail_content_height(view))
         standalone = self.rail_window is not None and view.rail.get_parent() is self.rail_window
         inset = GtkLayerShell.get_margin(self.window, GtkLayerShell.Edge.BOTTOM) if standalone else 0
         reserved = max(0, height - inset)
@@ -2716,6 +2912,8 @@ class Dashboard:
                 self.rail_window.resize(width, height)
 
     def sync_quicklauncher(self):
+        if getattr(self, 'switching_bar', False):
+            return
         self.sync_native_desktop()
         process = self.quicklauncher_process
         if process is not None and process.poll() is None:
@@ -2726,7 +2924,7 @@ class Dashboard:
             self.apply_dashboard_size()
             return
         try:
-            process = quicklauncher.start(self.root)
+            process = quicklauncher.start(self.root, getattr(self, 'quicklauncher_palette', None))
         except OSError as exc:
             print(f'Could not start PoeDeck Quicklauncher: {exc}', file=sys.stderr)
             return
@@ -2738,7 +2936,11 @@ class Dashboard:
     def sync_native_desktop(self):
         process = self.native_desktop_process
         running = process is not None and process.poll() is None
-        wanted = bool(os.environ.get('WAYLAND_DISPLAY') and quicklauncher.uses_native(self.root))
+        # Changing only the bar must not tear down an active wallpaper or notification service.
+        override = quicklauncher.read_settings(self.root / 'bar-preferences.json').get('barProvider')
+        wanted = bool(os.environ.get('WAYLAND_DISPLAY') and
+                      (quicklauncher.uses_native(self.root) or override == 'native'
+                       or (running and override == 'ml4w')))
         if running and not wanted:
             process.terminate()
         elif wanted and not running:
@@ -2761,6 +2963,8 @@ class Dashboard:
             return False
         self.visible = not disabled and (self.home_visible or self.preview_window or self.smoke)
         self.set_surface_visible(self.visible, keep_mapped=not disabled)
+        if self.rail_window is not None:
+            self.rail_window.set_visible(self.deck_preferences['appearance']['app_rail_standalone'] or self.visible)
         if self.visible and self.rail_favourites_window is not None:
             self.rail_favourites_window.hide()
         if disabled != getattr(self, 'dashboard_disabled', None):
@@ -2886,23 +3090,31 @@ class Dashboard:
         horizontal=round(bounds.width*(1-appearance.get('dashboard_width',100)/100)/2)
         vertical=round(bounds.height*(1-appearance.get('dashboard_height',100)/100)/2)
         bar_height = self.native_bar_height()
-        if self.rail_window is not None and GtkLayerShell.get_anchor(self.rail_window, GtkLayerShell.Edge.TOP):
-            GtkLayerShell.set_margin(self.rail_window, GtkLayerShell.Edge.TOP, 0 if bar_height else 8)
         for edge in (GtkLayerShell.Edge.LEFT,GtkLayerShell.Edge.RIGHT):
             for window in (self.window,self.tint_window):
                 GtkLayerShell.set_margin(window,edge,horizontal)
-        for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM):
-            for window in (self.window,self.tint_window):
-                GtkLayerShell.set_margin(window,edge,vertical + (bar_height if edge == GtkLayerShell.Edge.TOP else 0))
+        # Only the interactive surface needs clearance below the bar.
+        GtkLayerShell.set_margin(self.window, GtkLayerShell.Edge.TOP, vertical + bar_height)
+        GtkLayerShell.set_margin(self.tint_window, GtkLayerShell.Edge.TOP, 0 if bar_height else vertical)
+        for window in (self.window, self.tint_window):
+            GtkLayerShell.set_margin(window, GtkLayerShell.Edge.BOTTOM, vertical)
 
-    def create_tint_surface(self, visual):
+        if self.blur_window is not None:
+            for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+                GtkLayerShell.set_margin(self.blur_window, edge, GtkLayerShell.get_margin(self.tint_window, edge))
+            self.blur_window.queue_draw()
+
+    def create_tint_surface(self, visual, *, blur=False):
         window=Gtk.Window()
         window.set_app_paintable(True)
         if visual: window.set_visual(visual)
-        self.style_tint(window)
+        if blur:
+            window.connect('draw', self.draw_blur_mask)
+        else:
+            self.style_tint(window)
         GtkLayerShell.init_for_window(window)
-        GtkLayerShell.set_namespace(window,'poedeck-tint')
-        GtkLayerShell.set_layer(window,GtkLayerShell.Layer.BACKGROUND)
+        GtkLayerShell.set_namespace(window, 'poedeck-dashboard-blur' if blur else 'poedeck-tint')
+        GtkLayerShell.set_layer(window, GtkLayerShell.Layer.BOTTOM if blur else GtkLayerShell.Layer.BACKGROUND)
         GtkLayerShell.set_monitor(window,self.monitor)
         GtkLayerShell.set_exclusive_zone(window,-1)
         for edge in (GtkLayerShell.Edge.TOP,GtkLayerShell.Edge.BOTTOM,GtkLayerShell.Edge.LEFT,GtkLayerShell.Edge.RIGHT):
@@ -2921,6 +3133,8 @@ class Dashboard:
         if not visible and (not keep_mapped or self.surface_visible is None):
             self.window.hide()
             self.tint_window.hide()
+            if self.blur_window is not None:
+                self.blur_window.hide()
             self.surface_visible = None
             return
         if visible == self.surface_visible:
@@ -2931,11 +3145,55 @@ class Dashboard:
         GtkLayerShell.set_keyboard_mode(
             self.window, GtkLayerShell.KeyboardMode.ON_DEMAND if visible
             else GtkLayerShell.KeyboardMode.NONE)
-        for window in (self.tint_window, self.window):
+        # Map the input-transparent blur mask below the interactive dashboard.
+        for window in (self.tint_window, self.blur_window, self.window):
+            if window is None:
+                continue
             Gtk.Widget.set_opacity(window, 1.0 if visible else 0.0)
             window.show()
+        if self.blur_window is not None:
+            self.blur_window.queue_draw()
         self.set_layer_input(self.window, visible)
         self.surface_visible = visible
+
+    def refresh_blur_mask(self, *_):
+        if self.blur_window is not None and self.deck_preferences['appearance']['dashboard_blur'] == 'cards':
+            self.blur_window.queue_draw()
+
+    def draw_blur_mask(self, window, cr):
+        cr.set_operator(cairo.OPERATOR_CLEAR)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        appearance = self.deck_preferences['appearance']
+        mode = appearance['dashboard_blur']
+        if mode == 'off' or not self.visible:
+            return True
+        # Hyprland ignores alpha <= .02. Keep this independent of card opacity.
+        cr.set_source_rgba(0, 0, 0, .03)
+        rounded_path(cr, 0, 0, window.get_allocated_width(), window.get_allocated_height(),
+                     appearance['workspace_radius'])
+        cr.clip()
+        if mode == 'whole':
+            cr.paint()
+            return True
+        top = (GtkLayerShell.get_margin(self.window, GtkLayerShell.Edge.TOP)
+               - GtkLayerShell.get_margin(window, GtkLayerShell.Edge.TOP))
+        cr.translate(0, top)
+        viewport = self.board_view.get_child()
+        origin = viewport.translate_coordinates(self.window, 0, 0)
+        if origin is None:
+            return True
+        cr.rectangle(*origin, viewport.get_allocated_width(), viewport.get_allocated_height())
+        cr.clip()
+        for card in self.cards.values():
+            origin = card.translate_coordinates(self.window, 0, 0)
+            if origin is None or not card.get_mapped():
+                continue
+            x, y = origin
+            w, h = card.get_allocated_width(), card.get_allocated_height()
+            rounded_path(cr, x, y, w, h, getattr(self, 'theme_radius', appearance['card_radius']))
+        cr.fill()
+        return True
 
     def draw_tint(self, window, context):
         Gtk.render_background(window.get_style_context(), context, 0, 0,
@@ -2981,9 +3239,12 @@ class Dashboard:
         for key in self.profile['visible']:
             card=Card(self,key)
             self.cards[key]=card
+            card.connect('size-allocate', self.refresh_blur_mask)
+            card.connect('map', self.refresh_blur_mask)
             self.fixed.put(card,0,0)
             card.show_all(); card.set_editing(self.editing)
         self.reflow()
+        self.refresh_blur_mask()
 
     def layout_for_size(self,width,height):
         zoom=self.deck_preferences['appearance'].get('scale',1)
@@ -3109,7 +3370,7 @@ class Dashboard:
 
     def edit_menu(self):
         content = self.drawer_page('Edit dashboard', editable=bool(self.transaction), compact=True,
-                                   reopen=self.edit_menu, settings_gradient=True)
+                                   reopen=self.edit_menu)
 
         fit_tip = ('Fit the cards into the available space in this draft.' if self.transaction else
                    'Fit the cards into the available space and save the result immediately.')
@@ -3117,8 +3378,7 @@ class Dashboard:
             ('Appearance', (
                 ('Appearance', lambda: self.open_settings('Appearance'),
                  'Change colours, transparency, fonts, card corners, and dashboard size.'),
-                ('Match dashboard icons & font', self.match_dashboard_appearance,
-                 'Apply the current dashboard font and icon theme to your GTK apps now.'),
+                ('Top bar', self.top_bar_settings, 'Choose the native PoeDeck bar or ML4W.'),
                 ('Clock & date', lambda: self.open_settings('Clock & date'),
                  'Change the clock font and style, formats, and date position.'),
             )),
@@ -3153,7 +3413,6 @@ class Dashboard:
                 self.edit_actions[text] = control
                 menu_row.add(control)
             content.pack_start(menu_row, False, False, 0)
-        self.add_match_appearance_status(content)
         content.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
         reset = button('Reset dashboard to defaults…', self.confirm_dashboard_reset)
         reset.set_halign(Gtk.Align.END)
@@ -3162,9 +3421,73 @@ class Dashboard:
         content.pack_start(reset, False, False, 0)
         reveal(self.drawer)
 
+    def top_bar_settings(self):
+        content = self.drawer_page('Top bar', editable=False, compact=True, footer=False,
+                                   reopen=self.top_bar_settings)
+        generation = self.drawer_generation
+        current = label('', 'heading')
+        content.pack_start(current, False, False, 0)
+        content.pack_start(label('Choose a top bar for all workspaces. Changes apply immediately and are saved.',
+                                 wrap=True), False, False, 0)
+        row = box(False, 8)
+        content.pack_start(row, False, False, 4)
+        notice = label('', wrap=True)
+        content.pack_start(notice, False, False, 0)
+
+        def refresh(error=''):
+            supported = quicklauncher.native_supported(self.root)
+            installed = quicklauncher.ml4w_installed()
+            busy = getattr(self, 'switching_bar', False)
+            native = self.quicklauncher_process
+            active = native is not None and native.poll() is None
+            name = 'PoeDeck Native' if active else 'ML4W' if installed and not quicklauncher.available(self.root) else 'None'
+            current.set_text('Current bar · ' + name)
+            native_button.set_sensitive(supported and not busy)
+            ml4w_button.set_sensitive(installed and not busy)
+            if not supported:
+                notice.set_text('A supported Wayland session with QuickShell or Waybar is required.')
+            elif not installed:
+                notice.set_text('ML4W is unavailable. It requires Hyprland and the ML4W QuickShell status bar.')
+            else:
+                notice.set_text(error or ('Switching…' if busy else 'Your PoeDeck bar settings are kept when switching.'))
+
+        def finish(error):
+            self.switching_bar = False
+            if self.closing:
+                return False
+            self.sync_quicklauncher()
+            self.apply_dashboard_size()
+            if generation == self.drawer_generation:
+                refresh(error)
+            elif self.drawer_route and self.drawer_route[0] == 'Top bar':
+                self.top_bar_settings()
+            return False
+
+        def choose(choice):
+            if getattr(self, 'switching_bar', False):
+                return
+            self.switching_bar = True
+            refresh()
+
+            def switch():
+                try:
+                    quicklauncher.select_bar(self.root, choice)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                    GLib.idle_add(finish, f'Could not switch bars. {exc}')
+                else:
+                    GLib.idle_add(finish, 'Top bar saved.')
+            threading.Thread(target=switch, daemon=True).start()
+
+        native_button = button('PoeDeck Native', lambda: choose('native'))
+        ml4w_button = button('ML4W', lambda: choose('ml4w'))
+        for control in (native_button, ml4w_button):
+            row.pack_start(control, True, True, 0)
+        refresh()
+        reveal(self.drawer)
+
     def confirm_dashboard_reset(self):
         content = self.drawer_page('Reset dashboard to defaults?', editable=False,
-                                   reopen=self.confirm_dashboard_reset, settings_gradient=True, footer=False)
+                                   reopen=self.confirm_dashboard_reset, footer=False)
         content.pack_start(label(
             'Restore the original decks, layouts, card appearance, and refresh intervals. '
             'Custom decks and layouts are removed. Notes, tasks, and integrations are kept. '
@@ -3197,36 +3520,6 @@ class Dashboard:
         self.engine.configure(self.data)
         self.sync_dashboard_visibility()
         self.message('Dashboard reset to defaults')
-
-    def add_match_appearance_status(self, parent):
-        self.match_appearance_status = label('', wrap=True)
-        self.match_appearance_status.set_no_show_all(True)
-        parent.pack_start(self.match_appearance_status, False, False, 0)
-
-    def match_dashboard_appearance(self):
-        family = self.deck_preferences['appearance']['font_family']
-        settings = Gtk.Settings.get_default()
-        current_font = Pango.FontDescription.from_string(settings.props.gtk_font_name)
-        font = Pango.FontDescription()
-        font.set_family(family)
-        if family == DEFAULT_FONT:
-            font.set_weight(Pango.Weight.SEMIBOLD)
-        size = current_font.get_size() or 11 * Pango.SCALE
-        if current_font.get_size_is_absolute():
-            font.set_absolute_size(size)
-        else:
-            font.set_size(size)
-        icon_theme = KORA_ICON_THEME if kora_icon_theme() is not None else settings.props.gtk_icon_theme_name
-        try:
-            if family in BUNDLED_FONTS:
-                expose_bundled_font(self.root, family)
-            write_gtk_settings(font.to_string(), icon_theme)
-        except (OSError, GLib.Error, subprocess.SubprocessError) as exc:
-            message = f'Could not finish updating GTK appearance. {exc}'
-        else:
-            message = f'Applied {font.to_string()} and {icon_theme}. Reopen GTK apps to see the change.'
-        self.match_appearance_status.set_text(message)
-        self.match_appearance_status.show()
 
     def edit_layout(self):
         self.begin(); self.drawer.hide()
@@ -3344,14 +3637,9 @@ class Dashboard:
         if card is not None and hasattr(card, 'process_list'):
             card.update_process_selection()
 
-    def drawer_page(self, title, editable=True, *, compact=False, reopen=None, settings_gradient=False, footer=True, search=None, fixed_size=None):
+    def drawer_page(self, title, editable=True, *, compact=False, reopen=None, footer=True, search=None, fixed_size=None):
         if self.close_wallpaper_picker is not None:
             self.close_wallpaper_picker()
-        style = self.drawer.get_style_context()
-        if settings_gradient:
-            style.add_class('settings-gradient')
-        else:
-            style.remove_class('settings-gradient')
         if not self.drawer.get_visible():
             self.drawer_history.clear()
         elif self.drawer_route and self.drawer_route[0] != title:
@@ -3486,7 +3774,7 @@ class Dashboard:
         self.editing=False; self.control_stack.set_visible_child(self.healthbar)
         for card in self.cards.values(): card.set_editing(False)
         content = self.drawer_page(section, reopen=lambda: self.open_settings(section, tab),
-                                   settings_gradient=True, footer=section not in ('Appearance', 'Decks', 'Layouts'))
+                                   footer=section not in ('Appearance', 'Decks', 'Layouts'))
         if section == 'Appearance':
             self.appearance_tabs(content, tab)
         else:
@@ -3512,7 +3800,7 @@ class Dashboard:
     def card_refresh_settings(self, key):
         title = CARDS[key][0]
         content = self.drawer_page(f'{title} refresh intervals',
-                                   reopen=lambda: self.card_refresh_settings(key), settings_gradient=True)
+                                   reopen=lambda: self.card_refresh_settings(key))
         sources = SOURCES[key] + (('health',) if key == 'system' else ())
         for source in sources:
             caption = 'Health checks' if source == 'health' else SOURCE_TITLES.get(source, title)
@@ -3642,28 +3930,12 @@ class Dashboard:
         self.deck_preferences['appearance'][key] = choice
         self.apply_appearance()
 
-    def theme_picker_destroyed(self, picker):
-        if self.theme_picker is picker:
-            self.theme_picker = None
-
     def appearance_settings(self,parent):
         def section(title):
             parent.pack_start(label(title, 'heading'), False, False, 0)
 
         parent.pack_start(label('Appearance applies to all layouts in this deck.', 'muted'), False, False, 0)
-        section('Theme and typography')
-        theme_row = box(False, 8)
-        theme_row.pack_start(label('Theme'), True, True, 0)
-        theme_picker = Gtk.ComboBoxText()
-        for mode, title in (('dark', 'Dark'), ('light', 'Light')):
-            theme_picker.append(mode, title)
-        theme_picker.set_active_id(self.deck_preferences['appearance']['theme_mode'])
-        theme_picker.get_accessible().set_name('Theme')
-        theme_picker.connect('changed', lambda widget: self.set_theme_mode(widget.get_active_id()))
-        theme_picker.connect('destroy', self.theme_picker_destroyed)
-        self.theme_picker = theme_picker
-        theme_row.pack_end(theme_picker, False, False, 0)
-        parent.pack_start(theme_row, False, False, 0)
+        section('Dashboard typography')
         self.font_family_setting(parent, 'Dashboard font', 'font_family')
         font_size = Gtk.SpinButton.new_with_range(9, 24, 1)
         font_size.set_value(self.deck_preferences['appearance']['font_size'])
@@ -3677,10 +3949,6 @@ class Dashboard:
         font_row.pack_start(label('Font size'), True, True, 0)
         font_row.pack_end(font_size, False, False, 0)
         parent.pack_start(font_row, False, False, 0)
-        match = button('Match dashboard icons & font', self.match_dashboard_appearance,
-                       'Apply the current dashboard font and icon theme to your GTK apps now.')
-        parent.pack_start(match, False, False, 0)
-        self.add_match_appearance_status(parent)
         appearance=self.deck_preferences['appearance']
         section('Dashboard size')
         for title,key,low,high in [('Dashboard width (%)','dashboard_width',40,100),
@@ -3699,21 +3967,24 @@ class Dashboard:
             spin.connect('value-changed',resized)
             line.pack_end(spin,False,False,0);parent.pack_start(line,False,False,0)
         section('Card shape and spacing')
-        corners = box(False, 8)
-        corners.pack_start(label('Card corner radius'), True, True, 0)
-        radius = Gtk.SpinButton.new_with_range(0, CARD_RADIUS_LIMIT, 1)
-        radius.set_value(self.deck_preferences['appearance']['card_radius'])
-        radius.get_accessible().set_name('Card corner radius')
-        radius.set_tooltip_text('Corner radius for cards and the app rail in this deck')
-        corners.pack_end(radius, False, False, 0)
-        parent.pack_start(corners, False, False, 0)
+        for key, title, tip in (
+                ('card_radius', 'Card corner radius', 'Corner radius for cards and the app rail in this deck'),
+                ('workspace_radius', 'Workspace corner radius', 'Rounding for the dashboard background and its blur')):
+            corners = box(False, 8)
+            corners.pack_start(label(title), True, True, 0)
+            radius = Gtk.SpinButton.new_with_range(0, CARD_RADIUS_LIMIT, 1)
+            radius.set_value(appearance[key])
+            radius.get_accessible().set_name(title)
+            radius.set_tooltip_text(tip)
+            corners.pack_end(radius, False, False, 0)
+            parent.pack_start(corners, False, False, 0)
 
-        def change_radius(widget):
-            self.transaction.checkpoint()
-            self.deck_preferences['appearance']['card_radius'] = widget.get_value_as_int()
-            self.apply_appearance()
+            def change_radius(widget, setting=key):
+                self.transaction.checkpoint()
+                self.deck_preferences['appearance'][setting] = widget.get_value_as_int()
+                self.apply_appearance()
 
-        radius.connect('value-changed', change_radius)
+            radius.connect('value-changed', change_radius)
         for edge in ('left', 'right', 'bottom'):
             key = 'card_margin_' + edge
             title = edge.capitalize() + ' edge (px)'
@@ -3771,36 +4042,28 @@ class Dashboard:
         parent.pack_start(button('Restore appearance defaults',self.reset_appearance),False,False,0)
 
     def appearance_tabs(self, parent, current_tab):
-        image_tabs = {}
-
-        def refresh_save(*_):
-            action = image_tabs.get(stack.get_visible_child_name())
-            save.set_sensitive(action is None or bool(action[1] and action[1]()))
-
-        def save_selected_tab():
-            action = image_tabs.get(stack.get_visible_child_name())
-            if action is None:
-                self.save()
-            elif action[0] is not None:
-                action[0]()
-
-        def build_sddm(panel):
-            image_tabs['sddm'] = self.sddm_appearance_settings(panel, refresh_save)
-
-        def build_profile_picture(panel):
-            image_tabs['profile-picture'] = self.sddm_appearance_settings(panel, refresh_save, profile_picture=True)
-
         stack = self.settings_tabs(parent, (
             ('general', 'General', self.appearance_settings),
             ('colours', 'Colours & transparency', self.card_colour_settings),
-            ('sddm', 'SDDM login', build_sddm),
-            ('profile-picture', 'Profile picture', build_profile_picture),
         ), current_tab, spacing=8)
-        save = self.add_drawer_footer(save_action=save_selected_tab)
-        stack.connect('notify::visible-child-name', refresh_save)
-        refresh_save()
+        self.add_drawer_footer()
         self.remember_settings_tab('Appearance', stack, current_tab,
                                    lambda selected: self.open_settings('Appearance', selected))
+
+    def open_login_image(self, profile_picture):
+        title = 'Profile picture' if profile_picture else 'SDDM login'
+        parent = self.drawer_page(title, editable=False, reopen=lambda: self.open_login_image(profile_picture))
+        save_image = Gtk.Button(label='Save image')
+
+        def refresh():
+            save_image.set_sensitive(bool(ready and ready()))
+
+        apply, ready = self.sddm_appearance_settings(parent, refresh, profile_picture=profile_picture)
+        if apply:
+            save_image.connect('clicked', lambda *_: apply())
+            parent.pack_start(save_image, False, False, 0)
+            refresh()
+        reveal(self.drawer)
 
     def sddm_appearance_settings(self, parent, refresh_save, *, profile_picture=False):
         image_name = 'profile picture' if profile_picture else 'wallpaper'
@@ -3894,11 +4157,7 @@ class Dashboard:
                 message = error or f'{image_name.capitalize()} saved. SDDM will show it next time the login screen opens.'
                 if self.drawer_generation == generation and self.drawer.get_visible():
                     if destination:
-                        if self.drawer_history and self.drawer_history[-1] == self.edit_menu:
-                            self.close_panel()
-                        else:
-                            self.drawer_route = None
-                            self.edit_menu()
+                        self.close_panel()
                     else:
                         notice.set_text(message)
                         select.set_sensitive(True)
@@ -4389,23 +4648,19 @@ class Dashboard:
                     **sizes, previous: {setting: appearance[setting] for setting in APP_RAIL_POSITION_SIZES[previous]},
                 }
                 changes.update(sizes.get(value, {}))
-            elif key == 'recent_icon_size' and value > previous:
-                zoom = appearance['scale']
-                if bottom:
-                    previous = max(previous, APP_RAIL_MIN_BOTTOM_ICON_SIZE)
-                    current = max(appearance[dimension],
-                                  math.ceil(self.bottom_rail_slot.get_size_request().height / zoom))
-                    minimum = value + math.ceil(self.compact_rail_overhead(self.dashboard_rail, appearance) / zoom)
-                    if current < APP_RAIL_COMPACT_HEIGHT and minimum <= current:
-                        new_dimension = current
-                    else:
-                        new_dimension = max(current + value - previous, min(minimum, APP_RAIL_COMPACT_HEIGHT))
-                    limit = APP_RAIL_BOTTOM_HEIGHT[1]
-                else:
-                    padding = self.side_rail_icon_overhead(appearance)
-                    new_dimension = max(appearance[dimension], value + math.ceil(padding / zoom))
-                    limit = APP_RAIL_MAX_WIDTH
-                changes[dimension] = min(limit, round(new_dimension))
+            grow = (key == 'recent_icon_size' or
+                    (key == 'recent_text_size' and appearance['app_rail_show_names'])) and value > previous
+            zoom = appearance['scale']
+            if grow and bottom and appearance[dimension] < APP_RAIL_COMPACT_HEIGHT:
+                # Make room before compact mode scales the new icon down.
+                draft = {**appearance, **changes}
+                pixels = round(max(APP_RAIL_MIN_BOTTOM_ICON_SIZE, draft['recent_icon_size']) * zoom)
+                pixels += self.compact_rail_overhead(self.dashboard_rail, draft)
+                if pixels > round(appearance[dimension] * zoom):
+                    changes[dimension] = min(APP_RAIL_COMPACT_HEIGHT, math.ceil(pixels / zoom))
+            elif grow and not bottom and key == 'recent_icon_size':
+                minimum = value + math.ceil(self.side_rail_icon_overhead(appearance) / zoom)
+                changes[dimension] = min(APP_RAIL_MAX_WIDTH, max(appearance[dimension], minimum))
             self.transaction.checkpoint()
             appearance.update(changes)
             for setting, updated in changes.items():
@@ -4414,6 +4669,22 @@ class Dashboard:
                     with control.handler_block(handler):
                         control.set_value(updated)
             self.apply_appearance()
+            if grow and (bottom or key == 'recent_text_size'):
+                view = self.dashboard_rail
+                # GTK measures the current font, padding, animation travel and workspace strip.
+                if bottom:
+                    required = self.bottom_rail_content_height(view)
+                    limit = APP_RAIL_BOTTOM_HEIGHT[1]
+                else:
+                    required = view.rail_body.get_preferred_width().natural_width + 8
+                    limit = APP_RAIL_MAX_WIDTH
+                if required > round(appearance[dimension] * zoom):
+                    appearance[dimension] = min(limit, math.ceil(required / zoom))
+                    control, handler = spins[dimension]
+                    with control.handler_block(handler):
+                        control.set_value(appearance[dimension])
+                    self.position_app_rail()
+                    self.render_app_rail()
             self.schedule_allocate()
 
         def section(title):
@@ -4443,6 +4714,7 @@ class Dashboard:
             check.set_active(appearance[key])
             check.connect('toggled', lambda widget: preview(key, widget.get_active()))
             parent.pack_start(check, False, False, 0)
+            return check
 
         def spin(caption, key, limits, *, step=1):
             control = Gtk.SpinButton.new_with_range(*limits, step)
@@ -4487,11 +4759,15 @@ class Dashboard:
         spin('App icon size', 'recent_icon_size', (16, 80))
         position.connect('changed', update_dimensions)
         update_dimensions(position)
-        spin('App text size', 'recent_text_size', (9, 24))
+        spin('App text size', 'recent_text_size', (1, 48))
         choice('App animation', 'app_rail_effect',
                (('highlight', 'Highlight'), ('bounce', 'Bounce'), ('wiggle', 'Wiggle'), ('none', 'Off')))
 
         section('Rail appearance')
+        choice('Running indicator', 'rail_indicator', RAIL_INDICATORS.items())
+        blur = toggle('Blur behind the rail (Hyprland)', 'app_rail_blur')
+        blur.set_sensitive(quicklauncher.is_hyprland())
+        blur.set_tooltip_text('Blur the background behind the app rail independently of the top bar.')
         opacity = Gtk.SpinButton.new_with_range(0, 1, .05)
         opacity.set_digits(2)
         opacity.set_tooltip_text('Fade the rail background and border without fading the apps')
@@ -4672,7 +4948,7 @@ class Dashboard:
         current = self.data['active_deck' if is_deck else 'active_profile']
         names = deck_names(self.data) if is_deck else sorted(self.data['profiles'], key=str.casefold)
         content = self.drawer_page(f'Choose a {kind} to {action}', editable=False,
-                                   reopen=lambda: self.organizer_target_picker(kind, action), settings_gradient=True)
+                                   reopen=lambda: self.organizer_target_picker(kind, action))
         ordered = [current, *(name for name in names if name != current)]
         for name in ordered:
             title = f'{name} (current)' if name == current else name
@@ -4688,7 +4964,7 @@ class Dashboard:
         current = self.data['active_deck' if is_deck else 'active_profile']
         caption = {'add': 'Add', 'rename': 'Rename', 'duplicate': 'Duplicate', 'remove': 'Remove'}[action]
         content = self.drawer_page(f'{caption} {kind}', editable=False,
-                                   reopen=lambda: self.organizer_action(kind, action, target), settings_gradient=True, footer=False)
+                                   reopen=lambda: self.organizer_action(kind, action, target), footer=False)
         name = template = None
         if action == 'remove':
             description = f'Remove “{target}” and its layouts?' if is_deck else f'Remove “{target}”?'
@@ -4958,6 +5234,25 @@ class Dashboard:
         parent.pack_start(line, False, False, 0)
 
     def card_colour_settings(self,parent):
+        blur_row = box(False, 8)
+        blur_row.pack_start(label('Dashboard blur (Hyprland)'), True, True, 0)
+        blur = Gtk.ComboBoxText()
+        blur.get_accessible().set_name('Dashboard blur')
+        for mode, title in DASHBOARD_BLUR.items():
+            blur.append(mode, title)
+        blur.set_active_id(self.deck_preferences['appearance']['dashboard_blur'])
+        blur.set_sensitive(quicklauncher.is_hyprland())
+
+        def preview_blur(widget):
+            self.transaction.checkpoint()
+            self.deck_preferences['appearance']['dashboard_blur'] = widget.get_active_id()
+            if self.blur_window is not None:
+                self.blur_window.queue_draw()
+
+        blur.connect('changed', preview_blur)
+        blur_row.pack_end(blur, False, False, 0)
+        parent.pack_start(blur_row, False, False, 0)
+
         text_row = box(False, 8)
         text_row.pack_start(label('Text colour'), True, True, 0)
         choices = Gtk.ComboBoxText()
@@ -5390,7 +5685,7 @@ class Dashboard:
         else: self.message('That mount folder is no longer available')
 
     def show_mount_types(self):
-        content = self.drawer_page('Add a network mount', editable=False, settings_gradient=True,
+        content = self.drawer_page('Add a network mount', editable=False,
                                    fixed_size=(620, 480), reopen=self.show_mount_types)
         content.pack_start(button('NFS', lambda: self.show_mount_form('nfs')), False, False, 0)
         content.pack_start(button('SMB / Windows share', lambda: self.show_mount_form('smb')), False, False, 0)
@@ -5398,7 +5693,7 @@ class Dashboard:
 
     def show_mount_form(self, kind):
         title = 'Add an NFS mount' if kind == 'nfs' else 'Add an SMB mount'
-        content = self.drawer_page(title, editable=False, settings_gradient=True, fixed_size=(620, 480),
+        content = self.drawer_page(title, editable=False, fixed_size=(620, 480),
                                    reopen=lambda: self.show_mount_form(kind))
         notice = label('', 'muted', wrap=True)
         notice.set_selectable(True)
@@ -5452,7 +5747,7 @@ class Dashboard:
         actions = policy.get('actions')
         if not actions:
             return
-        content = self.drawer_page('Laptop lid', editable=False, settings_gradient=True,
+        content = self.drawer_page('Laptop lid', editable=False,
                                    fixed_size=(620, 380))
         controls = {}
         for key, title in zip(LID_KEYS, ('On battery', 'Plugged in', 'Docked or using an external display')):
@@ -5538,7 +5833,7 @@ class Dashboard:
                 self.show_mount_result(status, failed=bool(error))
             self.engine.request(source)
             if self.drawer_generation == generation and self.drawer.get_visible():
-                if action == 'mount' or error:
+                if action in ('mount', 'retry-share') or error:
                     if on_success and not error:
                         on_success()
                     notice.set_text(status)
@@ -5720,44 +6015,98 @@ class Dashboard:
             self.health_label.set_text('● ' + self.health_status_text())
             self.health_label.get_style_context().remove_class('warning')
 
+        if (self.drawer_route and self.drawer_route[0] == 'System health'
+                and self.drawer.get_visible()):
+            self.render_health_issues()
+
     def show_health(self):
-        parent = self.drawer_page('System health', editable=False, reopen=self.show_health)
-        issues = getattr(self, 'issues', [])
-        if not issues:
-            parent.pack_start(label(self.health_status_text(), wrap=True), False, False, 0)
-        sources = health_sources(self.settings.data)
-        for source in sorted(sources):
-            error = self.samples.get(source, {}).get('error')
-            if error:
-                parent.pack_start(label(SOURCE_TITLES.get(source, source.title()) + ': ' + error,
-                                        'warning', True), False, False, 0)
-        for issue in issues:
-            parent.pack_start(button(issue['text'], lambda item=issue: self.open_health_issue(item)),
-                              False, False, 0)
-
-        def refresh():
-            for source in sorted(sources):
-                self.engine.request(source)
-
-        check_again = button('Check again now', refresh)
-        check_again.set_sensitive(bool(sources))
-        parent.pack_start(check_again, False, False, 0)
-        parent.pack_start(button('Configure health monitoring', lambda: self.open_settings('Health monitoring')),
+        self.health_body = self.drawer_page('System health', editable=False, footer=False,
+                                            reopen=self.show_health)
+        self.health_rows = None
+        self.render_health_issues()
+        controls = box(False, 7)
+        controls.set_border_width(12)
+        check = button('Check again', self.refresh_health)
+        check.set_sensitive(bool(health_sources(self.settings.data)))
+        controls.pack_start(check, False, False, 0)
+        controls.pack_end(button('Configure health monitors', lambda: self.open_settings('Health monitoring')),
                           False, False, 0)
+        self.drawer.pack_end(controls, False, False, 0)
         reveal(self.drawer)
 
-    def open_health_issue(self,issue):
+    def refresh_health(self):
+        for source in sorted(health_sources(self.settings.data)):
+            self.engine.request(source)
+        self.message('Checking system health…')
+
+    def render_health_issues(self):
+        rows = list(getattr(self, 'issues', []))
+        for source in sorted(health_sources(self.settings.data)):
+            error = self.samples.get(source, {}).get('error')
+            if error:
+                rows.append({'source': source, 'text': SOURCE_TITLES.get(source, source.title()) + ': ' + error})
+        state = (rows, self.health_status_text() if not rows else '')
+        if self.health_rows == state:
+            return
+        self.health_rows = state
+        parent = self.health_body
+        clear(parent)
+        if not rows:
+            parent.pack_start(label(state[1], wrap=True), False, False, 0)
+        for issue in rows:
+            entry = button(issue['text'], lambda item=issue: self.open_health_issue(item))
+            entry.get_child().set_line_wrap(True)
+            entry.get_child().set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            parent.pack_start(entry, False, False, 0)
+        parent.show_all()
+
+    def open_health_issue(self, issue):
         if 'unit' in issue:
-            self.show_service_details(issue['unit'],issue['scope'])
+            self.show_service_details(issue['unit'], issue['scope'])
+            return
+        parent = self.drawer_page('Health issue', editable=False, reopen=lambda: self.open_health_issue(issue))
+        parent.pack_start(label(issue['text'], 'warning', True), False, False, 0)
+        card = issue.get('card')
+        target = issue.get('target')
+        repairable = target and configured_share(target)
+        if target:
+            advice = ('Connect to the network or VLAN that hosts the share. Connect the required VPN, '
+                      'or disconnect a VPN that blocks local access if permitted. Check that the server '
+                      'is online and your credentials are current. ')
+            if repairable:
+                advice += ('Fix now asks for administrator approval, reloads /etc/fstab, retries only '
+                           'this share and verifies the mount.')
+            else:
+                advice += 'Check that /etc/fstab has one NFS or SMB entry for this exact mount point.'
+        elif issue.get('vpn'):
+            advice = 'Open the VPN client, sign in and reconnect. Check your internet connection first.'
         else:
-            self.focus_card(issue['card'])
+            advice = {
+                'system': 'Review large files on this disk. Move files to another disk or empty the trash after checking its contents.',
+                'power': 'Connect the charger and check the charging indicator. Enable power saver until the battery recovers.',
+                'connectivity': 'Check the Ethernet cable or reconnect to Wi-Fi. Turn off airplane mode and complete any network sign-in.',
+            }.get(card, 'Check the reported error and access permissions. Retry the monitor with Check again.')
+        parent.pack_start(label(advice, wrap=True), False, False, 0)
+        if repairable:
+            notice = label('', wrap=True)
+            submit = button('Fix now', lambda: self.run_system_setting(
+                'retry-share', {'target': target}, 'shares', submit, notice))
+            parent.pack_start(submit, False, False, 0)
+            parent.pack_start(notice, False, False, 0)
+        if card in self.cards:
+            parent.pack_start(button('Open card', lambda: self.focus_card(card)), False, False, 0)
+        def recheck():
+            self.close_panel()
+            self.refresh_health()
+        parent.pack_start(button('Check again', recheck), False, False, 0)
+        reveal(self.drawer)
 
     def show_service_details(self,unit,scope):
         parent=self.drawer_page('Unit diagnostics', editable=False, reopen=lambda: self.show_service_details(unit, scope))
         generation=self.drawer_generation
         row(parent,'Unit',unit)
         row(parent,'Manager','Your user session' if scope=='user' else 'System')
-        parent.pack_start(label('Current status and the last 50 accessible log entries from this boot.',wrap=True),False,False,0)
+        parent.pack_start(label('Check the latest failure below for missing files, permissions or unavailable dependencies. Correct the cause before restarting the unit.',wrap=True),False,False,0)
         buffers={}
         for key,title in [('status','Current status'),('journal','Recent logs')]:
             parent.pack_start(label(title,'heading'),False,False,0)
@@ -6217,7 +6566,7 @@ class Dashboard:
                            if item['key'].startswith('name:') else (0, int(item['key'])))
         else:
             items = [item for item in items if item['apps'] or item['key'] == current]
-        side_width = view.rail.get_size_request().width
+        side_width = self.rail_content_width(view)
         strip_margins = view.workspace_strip.get_margin_start() + view.workspace_strip.get_margin_end()
         logo_size = round(.7 * (32 if bottom else min(32, max(13, side_width - strip_margins - 24))))
         signature = (items, current, bottom, side_width)
@@ -6264,6 +6613,11 @@ class Dashboard:
         self.arrange_rail_contents(view)
 
     @staticmethod
+    def rail_content_width(view):
+        return (view.rail.get_size_request().width - view.rail_layout.get_margin_start()
+                - view.rail_layout.get_margin_end())
+
+    @staticmethod
     def side_rail_icon_overhead(appearance):
         # Rail and tile borders, 3 px outer insets, 4 px tile padding and animation travel.
         return 18 + (8 if appearance['app_rail_effect'] in ('bounce', 'wiggle') else 0)
@@ -6274,10 +6628,49 @@ class Dashboard:
         if appearance['app_rail_show_names']:
             text = view.rail_body.create_pango_layout('Ag')
             font = text.get_context().get_font_description().copy()
-            font.set_absolute_size(round(appearance['recent_text_size'] * appearance['scale']) * Pango.SCALE)
+            font.set_absolute_size(max(1, round(appearance['recent_text_size'] * appearance['scale'])) * Pango.SCALE)
             text.set_font_description(font)
             overhead += text.get_pixel_size()[1] + 2
-        return overhead
+        return overhead + stand_height(appearance, True)
+
+    def draw_rail_stand(self, tile, cr, frame, size, space, running):
+        origin = frame.translate_coordinates(tile, 0, 0)
+        if origin is None:
+            return False
+        width, height = tile.get_allocated_width(), tile.get_allocated_height()
+        x = origin[0] + frame.get_allocated_width() / 2
+        y = origin[1] + frame.get_allocated_height() + (2 if space == 5 else 3)
+        radius = min(width * .43, size * .73)
+        depth = min(height - y, space - (2 if space == 5 else 3))
+        if radius < 2 or depth < 1:
+            return False
+        color = blend_colors(self.theme['accent'], self.theme['foreground'], .18)
+        rgb = [channel / 255 for channel in rgb_channels(color)]
+        cr.save()
+        rounded_path(cr, 0, 0, width, height, self.deck_preferences['appearance']['app_tile_radius'])
+        cr.clip()
+        if not running:
+            foreground = rgb_channels(self.theme['foreground'])
+            cr.set_source_rgba(*(v / 255 for v in foreground), .22)
+            cr.rectangle(x - radius, y, radius * 2, 1)
+            cr.fill()
+            cr.restore()
+            return False
+        cr.translate(x, y)
+        cr.scale(radius, depth)
+        # Clip the upper half so no light spills upwards onto the icon.
+        cr.rectangle(-1, 0, 2, 1)
+        cr.clip()
+        glow = cairo.RadialGradient(0, 0, 0, 0, 0, 1)
+        for stop, alpha in ((0, .85), (.35, .52), (.72, .18), (1, 0)):
+            glow.add_color_stop_rgba(stop, *rgb, alpha)
+        cr.set_source(glow)
+        cr.paint()
+        cr.scale(.93, .22)
+        cr.set_source(glow)
+        cr.paint()
+        cr.restore()
+        return False
 
     def render_app_rail(self):
         self.render_rail_view(self.dashboard_rail)
@@ -6319,9 +6712,10 @@ class Dashboard:
             height = round(appearance['app_rail_bottom_height'] * appearance['scale'])
             icon_size = min(icon_size, max(12, height - self.compact_rail_overhead(view, appearance)))
         elif not bottom:
-            available = view.rail.get_size_request().width - self.side_rail_icon_overhead(appearance)
+            available = self.rail_content_width(view) - self.side_rail_icon_overhead(appearance)
             icon_size = min(icon_size, max(12, available))
-        signature = (mode, icon_size, effect, bottom, compact, show_names, appearance['recent_text_size'],
+        space = stand_height(appearance, compact)
+        signature = (mode, icon_size, effect, bottom, compact, space, show_names, appearance['recent_text_size'],
                      [(entry['id'], entry.get('name'), entry.get('icon'), entry['id'] in running,
                        entry['id'] in pinned) for entry in items])
         if signature == view.rail_signature:
@@ -6341,14 +6735,23 @@ class Dashboard:
                 action.set_size_request(max(68, icon_size + 26), -1)
             content = box(True, 2 if compact else 4)
             icon = application_icon(app.get('icon'), icon_size)
+            if space:
+                align_rail_icon(icon, icon_size)
             icon = self.animated_app_icon(action, icon, icon_size, effect, travel=travel, on_activation=True)
-            if identifier in running:
+            is_running = identifier is not None and identifier in running
+            if is_running:
+                action.get_accessible().set_description('App is open')
+            if space:
+                icon.set_margin_bottom(space)
+                icon.set_halign(Gtk.Align.CENTER)
+                action.connect_after('draw', self.draw_rail_stand, icon, icon_size, space, is_running)
+            elif bottom:
+                icon.set_margin_end(13)
+            else:
+                icon.set_margin_bottom(14)
+            if is_running and not space:
                 icon_frame = Gtk.Overlay()
                 icon_frame.set_halign(Gtk.Align.CENTER)
-                if bottom:
-                    icon.set_margin_end(13)
-                else:
-                    icon.set_margin_bottom(14)
                 icon_frame.add(icon)
                 indicator = label('●', 'rail-running')
                 indicator.set_halign(Gtk.Align.END)
@@ -6367,7 +6770,7 @@ class Dashboard:
             action.get_accessible().set_name(app.get('name', 'App'))
             tip = app.get('name', '') + (' · Open' if identifier in running else '')
             if identifier is None:
-                action.connect('clicked', lambda _widget: self.open_add_rail_favourites(browse=True))
+                action.connect('clicked', lambda _widget: self.open_rail_launcher())
             elif identifier in pinned:
                 tip += ' · Drag to reorder · Right-click to unpin'
                 action.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, view.drag_targets, Gdk.DragAction.MOVE)
@@ -6517,6 +6920,40 @@ class Dashboard:
         self.standalone_favourites_search = search
         return content
 
+    def open_rail_launcher(self):
+        if getattr(self, 'rail_launcher_open', False):
+            return
+        catalog = getattr(self, 'app_catalog', {})
+        if not catalog or not shutil.which('rofi') or not (self.root / 'templates/launcher.rasi').is_file():
+            self.open_add_rail_favourites(browse=True)
+            return
+        apps = sorted(catalog.values(), key=lambda app: app['name'].casefold())
+        pins = set(self.deck_preferences['rail_pins'])
+        self.rail_launcher_open = True
+
+        def finish(result, fallback=False):
+            self.rail_launcher_open = False
+            if fallback:
+                self.open_add_rail_favourites(browse=True)
+            elif result:
+                action, identifier = result
+                if action == 'launch':
+                    self.run('desktop.py', action, identifier)
+                else:
+                    self.change_rail_favourites(action, identifier)
+            return False
+
+        def work():
+            try:
+                from app_launcher import choose
+                result = choose(self.root, apps, pins)
+            except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+                GLib.idle_add(finish, None, True)
+            else:
+                GLib.idle_add(finish, result)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def open_add_rail_favourites(self, query='', *, browse=False):
         title = 'Search apps' if browse else 'Add favourites'
         search = Gtk.SearchEntry(placeholder_text='Find an installed app')
@@ -6531,6 +6968,10 @@ class Dashboard:
                                       reopen=lambda: self.open_add_rail_favourites(search.get_text(), browse=browse))
             self.rail_favourites_search = search
         entries = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        entries.set_margin_start(16)
+        entries.set_margin_end(16)
+        entries.set_margin_top(10)
+        entries.set_margin_bottom(14)
         catalog = getattr(self, 'app_catalog', {})
         saved = set(self.deck_preferences['rail_pins'])
         for app in sorted(catalog.values(), key=lambda entry: entry['name'].casefold()):
@@ -6680,7 +7121,8 @@ class Dashboard:
                     theme_stamps.append(path.stat().st_mtime_ns)
                 except OSError:
                     theme_stamps.append(None)
-            if theme_stamps != self.theme_stamp:
+            if (theme_stamps != self.theme_stamp or
+                    self.surface_settings() != self.gradient_settings):
                 self.theme_stamp = theme_stamps
                 self.apply_appearance()
         bar_height = self.native_bar_height()
@@ -6705,6 +7147,12 @@ class Dashboard:
                         command=connection.recv(100).decode(errors='replace').strip()
                         if command=='open-appearance':
                             GLib.idle_add(self.open_settings,'Appearance');connection.sendall(b'ok\n')
+                        elif command in ('open-sddm', 'open-profile-picture'):
+                            GLib.idle_add(self.open_login_image, command == 'open-profile-picture')
+                            connection.sendall(b'ok\n')
+                        elif command == 'app-launcher':
+                            GLib.idle_add(self.open_rail_launcher)
+                            connection.sendall(b'ok\n')
                         elif command == 'toggle-theme':
                             GLib.idle_add(self.toggle_theme, None); connection.sendall(b'ok\n')
                         elif command=='visibility':
@@ -6727,7 +7175,8 @@ class Dashboard:
                                     GLib.source_remove(source)
                                 connection.sendall(b'not-ready\n')
                         elif command == 'quicklauncher-state':
-                            state = {'workspaces': getattr(self, 'quicklauncher_workspaces', {}),
+                            state = {'dashboardOpacity': self.deck_preferences['appearance']['opacity'] if self.visible else 0,
+                                     'workspaces': getattr(self, 'quicklauncher_workspaces', {}),
                                      'palette': getattr(self, 'quicklauncher_palette', {})}
                             connection.sendall(json.dumps(state).encode() + b'\n')
                         elif command=='diagnostics': connection.sendall(self.diagnostic_payload.encode()+b'\n')
@@ -6847,6 +7296,8 @@ class Dashboard:
         for window in (self.rail_window, self.rail_settings_window, self.rail_favourites_window):
             if window is not None:
                 window.destroy()
+        if self.blur_window is not None:
+            self.blur_window.destroy()
         if self.tint_window is not None:
             self.tint_window.destroy()
         if self.calendar_file_chooser is not None:

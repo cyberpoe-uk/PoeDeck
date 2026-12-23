@@ -65,6 +65,14 @@ class NativeDesktop(unittest.TestCase):
                 self.assertEqual(native_desktop.Desktop.current_wallpaper(1), second)
                 self.assertEqual(native_desktop.Desktop.current_wallpaper(), first)
 
+    def test_bar_samples_top_zones_only(self):
+        pixels = bytes([0, 0, 0, 128, 128, 128, 255, 255, 255] + [255] * 9)
+        pixbuf = native_desktop.GdkPixbuf.Pixbuf.new_from_bytes(
+            native_desktop.GLib.Bytes.new(pixels), native_desktop.GdkPixbuf.Colorspace.RGB, False, 8, 3, 2, 9)
+        palette = native_desktop.colors_for_image(pixbuf)
+        self.assertEqual([palette['bar_' + side] for side in ('left', 'center', 'right')],
+                         ['#000000', '#808080', '#ffffff'])
+
     def test_wallpaper_palette_uses_two_distinct_hues(self):
         pixbuf = native_desktop.GdkPixbuf.Pixbuf.new_from_bytes(
             native_desktop.GLib.Bytes.new(bytes([255, 25, 15, 40, 90, 255])),

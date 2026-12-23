@@ -3,9 +3,9 @@
     font-size: 14px;
 }
 window#waybar.poedeck-quicklauncher {
-    background: #151321;
-    color: #f1edff;
-    border-bottom: 1px solid #514569;
+    background: @GRADIENT@;
+    color: @TEXT@;
+    border-bottom: 1px solid @ACCENT@;
 }
 #workspaces button, #custom-dashboard, #custom-deck-update, #clock,
 #custom-notifications, #custom-packages, #battery, #power-profiles-daemon,
@@ -13,10 +13,10 @@ window#waybar.poedeck-quicklauncher {
     min-height: 26px;
     margin: 4px 2px;
     padding: 0 8px;
-    background-color: #242033;
+    background-color: @PANEL@;
     border: 1px solid transparent;
     border-radius: 7px;
-    color: #eee7fb;
+    color: @TEXT@;
     text-shadow: none;
 }
 #workspaces button {
@@ -74,3 +74,13 @@ window#waybar.poedeck-quicklauncher {
 #custom-packages.current { color: #ffffff; }
 #custom-packages.pending { color: #ffab40; }
 #custom-packages.critical { color: #ff5c68; }
+
+menu, tooltip {
+    background: @GRADIENT@;
+    color: @TEXT@;
+}
+menuitem:hover { background: @HOVER@; }
+
+#workspaces button { background: @BUTTON@; color: @BUTTON_TEXT@; }
+#workspaces button:hover { background: @HOVER@; }
+#workspaces button.active, #workspaces button.focused { background: @SELECTED@; color: @BUTTON_TEXT@; }

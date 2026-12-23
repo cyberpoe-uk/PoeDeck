@@ -13,3 +13,4 @@ adwaita-icon-theme
 hicolor-icon-theme
 noto-fonts-emoji
 git
+libpulse

@@ -34,6 +34,37 @@ ShellRoot {
         right: ["system-updates", "battery", "profile", "volume", "tray", "menu", "session-power"]
     })
     readonly property int barHeight: barPreferences.height || 38
+    readonly property int buttonSize: barPreferences.buttonSize || barPreferences.workspaceSize || 34
+    readonly property int buttonHeight: Math.min(barHeight - 4, Math.max(buttonSize - 4, Math.ceil(textSize * 1.5) + 4))
+    readonly property int iconSize: Math.min(buttonHeight - 4, Math.round(buttonSize * .5))
+    readonly property int textSize: Math.min(barPreferences.textSize || 14, Math.floor((barHeight - 8) / 1.5))
+    readonly property bool blurEnabled: barPreferences.blur === true
+    readonly property var laptopBatteries: UPower.devices.values.filter(device => device.isLaptopBattery && device.isPresent)
+    readonly property var displayBattery: UPower.displayDevice
+    readonly property var battery: laptopBatteries.length
+                                   ? (displayBattery && displayBattery.isPresent ? displayBattery : laptopBatteries[0])
+                                   : null
+    // Runtime layer rules disappear when the compositor reloads its configuration.
+    // Coalesce wallpaper palette updates and reloads before restoring the rule.
+    readonly property string blurPalette: JSON.stringify(palette.wallpaperTop || []) + (palette.surface || "")
+    onBlurEnabledChanged: if (hyprland && root) blurRefresh.restart()
+    onBlurPaletteChanged: if (hyprland && root && blurEnabled) blurRefresh.restart()
+    Connections {
+        target: shell.hyprland ? Hyprland : null
+        function onRawEvent(event) {
+            if (event.name === "configreloaded" && shell.blurEnabled)
+                blurRefresh.restart()
+        }
+    }
+    Timer {
+        id: blurRefresh
+        interval: 250
+        onTriggered: shell.actionBlur()
+    }
+    function actionBlur() {
+        Quickshell.execDetached(["/usr/bin/python3", root + "/scripts/quicklauncher.py", "bar-blur",
+                                blurEnabled ? "on" : "off"])
+    }
     readonly property bool autoHide: barPreferences.autoHide === true
     readonly property var palette: barState.palette || ({})
     readonly property var workspaces: workspaceItems()
@@ -124,6 +155,7 @@ ShellRoot {
         function status(): string {
             return JSON.stringify({
                 screens: Quickshell.screens.length,
+                buttonSize: shell.buttonSize, iconSize: shell.iconSize, textSize: shell.textSize, barHeight: shell.barHeight,
                 workspaces: shell.workspaces.length,
                 workspaceApps: shell.workspaces.map(item => ({key: item.key, apps: item.apps.length})),
                 profile: shell.profile,
@@ -260,10 +292,26 @@ ShellRoot {
                 WlrLayershell.namespace: "poedeck-quicklauncher"
                 WlrLayershell.layer: WlrLayer.Overlay
                 color: "transparent"
-                readonly property color surface: shell.palette.surface || "#171423"
                 readonly property color accentStart: shell.palette.start || "#7886be"
                 readonly property color accentEnd: shell.palette.end || "#933e9e"
-                readonly property color foreground: shell.palette.foreground || "#f7f0ff"
+                function linear(channel) {
+                    return channel <= .04045 ? channel / 12.92 : Math.pow((channel + .055) / 1.055, 2.4)
+                }
+
+                function controlInk(key) {
+                    const group = shell.buttonGroup(key)
+                    const zone = group === "left" ? 0 : group === "right" ? 2 : 1
+                    const wall = Qt.color(shell.palette.wallpaperTop?.[zone] || shell.palette.surface || "#211c2f")
+                    const stops = shell.palette.fills || [accentStart, accentEnd]
+                    const at = (shell.palette.vertical ? .5 : .1 + zone * .4) * (stops.length - 1)
+                    const fill = shell.tint(Qt.color(stops[Math.floor(at)]), Qt.color(stops[Math.ceil(at)]), at % 1, 1)
+                    const behind = shell.tint(wall, Qt.color(shell.palette.surface || "#211c2f"),
+                                              shell.barState.dashboardOpacity || 0, 1)
+                    const bg = shell.tint(behind, fill, barBody.backgroundOpacity, 1)
+                    const luminance = .2126 * linear(bg.r) + .7152 * linear(bg.g) + .0722 * linear(bg.b)
+                    // Choose the larger of the black and white contrast ratios.
+                    return luminance > .179 ? "#000000" : "#ffffff"
+                }
 
                 function section(key) {
                     const position = shell.buttonGroup(key)
@@ -329,14 +377,14 @@ ShellRoot {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.round(parent.width * (shell.barPreferences.width || 100) / 100)
                     height: parent.height
-                    radius: Math.min(height / 2, shell.barPreferences.rounding || 0)
-                    readonly property real backgroundOpacity: (shell.barPreferences.opacity === undefined ? 88 : shell.barPreferences.opacity) / 100
+                    radius: Math.min(height / 2, shell.palette.style?.barRadius ?? shell.barPreferences.rounding ?? 0)
+                    readonly property real backgroundOpacity: (shell.palette.style?.bar ?? shell.barPreferences.opacity ?? 88) / 100
 
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: shell.tint(panel.surface, panel.accentStart, .32, barBody.backgroundOpacity) }
-                        GradientStop { position: .52; color: shell.tint(panel.surface, panel.accentStart, .10, barBody.backgroundOpacity * .94) }
-                        GradientStop { position: 1; color: shell.tint(panel.surface, panel.accentEnd, .30, barBody.backgroundOpacity) }
+                    gradient: SurfaceGradient {
+                        palette: shell.palette
+                        // Hyprland skips pixels at or below the layer rule's .02 alpha cutoff.
+                        alpha: shell.hyprland && shell.blurEnabled
+                               ? Math.max(.03, barBody.backgroundOpacity) : barBody.backgroundOpacity
                     }
 
                     MouseArea {
@@ -382,11 +430,14 @@ ShellRoot {
                     Canvas {
                         anchors.fill: parent
                         visible: shell.barPreferences.edgeHighlight !== false
-                        readonly property color start: panel.accentStart
-                        readonly property color end: panel.accentEnd
+                        readonly property var colors: shell.palette.stops || [panel.accentStart, panel.accentEnd]
+                        readonly property bool vertical: shell.palette.vertical === true
                         readonly property real rounding: barBody.radius
-                        onStartChanged: requestPaint()
-                        onEndChanged: requestPaint()
+                        readonly property real strokeOpacity: shell.barPreferences.transparentBorder
+                                                              ? barBody.backgroundOpacity : 1
+                        onStrokeOpacityChanged: requestPaint()
+                        onColorsChanged: requestPaint()
+                        onVerticalChanged: requestPaint()
                         onRoundingChanged: requestPaint()
                         onWidthChanged: requestPaint()
                         onHeightChanged: requestPaint()
@@ -396,9 +447,9 @@ ShellRoot {
                             ctx.clearRect(0, 0, width, height)
                             if (!visible)
                                 return
-                            const stroke = ctx.createLinearGradient(0, 0, width, 0)
-                            stroke.addColorStop(0, start)
-                            stroke.addColorStop(1, end)
+                            const stroke = ctx.createLinearGradient(0, 0, vertical ? 0 : width, vertical ? height : 0)
+                            ctx.globalAlpha = strokeOpacity
+                            colors.forEach((color, i) => stroke.addColorStop(i / (colors.length - 1), color))
                             ctx.strokeStyle = stroke
                             ctx.lineWidth = 1
                             ctx.beginPath()
@@ -469,12 +520,14 @@ ShellRoot {
                                       ? [{name: "PoeDeck", icon: shell.root + (selected ? "/workspace-logo-dark.png" : "/workspace-logo-light.png")}]
                                       : modelData.apps
                                 showApps: shell.barPreferences.appIcons !== false
-                                buttonSize: shell.barPreferences.workspaceSize || 34
+                                buttonSize: shell.buttonSize
+                                textSize: shell.textSize
                                 maximumHeight: shell.barHeight - 4
                                 selected: shell.hyprland
                                           ? modelData.key === (shell.barState.workspaces || {}).active
                                           : !!modelData.focused
                                 poePalette: shell.palette
+                                foreground: panel.controlInk("workspaces")
                                 onClicked: {
                                     if (shell.hyprland)
                                         Quickshell.execDetached(["/usr/bin/python3", shell.root + "/scripts/desktop.py",
@@ -488,7 +541,12 @@ ShellRoot {
                 }
 
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
+                    flat: true
+                    foreground: panel.controlInk("dashboard")
                     parent: panel.section("dashboard")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("dashboard")
@@ -499,7 +557,13 @@ ShellRoot {
                     onClicked: shell.dashboardAction("toggle")
                 }
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
+                    flat: true
+                    id: maintenanceButton
+                    foreground: panel.controlInk("poedeck-update")
                     parent: panel.section("poedeck-update")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("poedeck-update")
@@ -507,24 +571,29 @@ ShellRoot {
                     iconName: "view-refresh-symbolic"
                     text: shell.update.class === "running" ? (shell.update.text || "").trim() : ""
                     selected: shell.update.class === "running"
-                    explanation: shell.update.tooltip || "Update PoeDeck"
-                    onClicked: if (!selected) shell.dashboardAction("update")
+                    explanation: selected ? shell.update.tooltip : "Reload or update PoeDeck"
+                    onClicked: if (!selected) quickMenu.toggle("maintenance", maintenanceButton)
                 }
-                Text {
+                BarText {
                     parent: panel.section("clock")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("clock")
                     visible: shell.showButton("clock")
                     text: shell.clockTime
                     Accessible.name: shell.clockDate + " " + text
-                    color: panel.foreground
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
+                    color: panel.controlInk("clock")
+                    dashboardPalette: shell.palette
+                    textSize: shell.textSize
                     leftPadding: 7
                     rightPadding: 7
                 }
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
+                    flat: true
+                    foreground: panel.controlInk("notifications")
                     parent: panel.section("notifications")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("notifications")
@@ -536,7 +605,11 @@ ShellRoot {
                     onClicked: shell.action("notifications")
                 }
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
+                    flat: true
                     parent: panel.section("system-updates")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("system-updates")
@@ -544,10 +617,9 @@ ShellRoot {
                     iconName: "software-update-available-symbolic"
                     text: (shell.packages.text || "").trim()
                     explanation: shell.packages.tooltip || "System updates"
-                    foreground: ({"critical": "#ff5c68", "pending": "#ffab40", "current": "#ffffff"})[shell.packages.class]
-                                || (shell.palette.foreground || "#f7f0ff")
-                    base: shell.packages.class && shell.packages.class !== "unknown" ? "#303030"
-                          : shell.palette.card || "#252134"
+                    statusInk: ["critical", "pending"].includes(shell.packages.class)
+                    foreground: ({"critical": "#ff5c68", "pending": "#ffab40"})[shell.packages.class]
+                                || panel.controlInk("system-updates")
                     onClicked: Quickshell.execDetached([shell.root + "/scripts/launch.sh", "system-upgrade"])
                     TapHandler {
                         acceptedButtons: Qt.RightButton
@@ -556,19 +628,29 @@ ShellRoot {
                     }
                 }
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
-                    readonly property var battery: UPower.displayDevice
+                    readonly property var battery: shell.battery
+                    flat: true
+                    foreground: panel.controlInk("battery")
                     parent: panel.section("battery")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("battery")
-                    visible: shell.showButton("battery") && battery && battery.isLaptopBattery
-                    iconName: UPower.onBattery ? "battery-level-100-symbolic" : "battery-level-100-charged-symbolic"
+                    visible: shell.showButton("battery") && battery !== null
+                    iconName: battery && battery.state === UPowerDeviceState.Charging ? "battery-level-100-charged-symbolic" : "battery-level-100-symbolic"
                     text: visible ? Math.round(battery.percentage * 100) + "%" : ""
                     explanation: "Battery " + text
                 }
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
                     id: profileButton
+                    flat: true
+                    foreground: panel.controlInk("profile")
                     parent: panel.section("profile")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("profile")
@@ -579,7 +661,12 @@ ShellRoot {
                     onClicked: quickMenu.toggle("profiles", profileButton)
                 }
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
+                    flat: true
+                    foreground: panel.controlInk("volume")
                     parent: panel.section("volume")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("volume")
@@ -606,11 +693,24 @@ ShellRoot {
                         delegate: Item {
                             id: tray
                             required property var modelData
-                            implicitWidth: 26
-                            implicitHeight: 28
+                            implicitWidth: shell.buttonSize
+                            implicitHeight: shell.buttonHeight
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: shell.palette.style?.button ?? 8
+                                visible: shell.palette.buttons?.custom === true
+                                gradient: SurfaceGradient {
+                                    palette: ({
+                                        vertical: shell.palette.buttons?.vertical,
+                                        fills: trayPointer.pressed || trayMenu.visible ? shell.palette.buttons?.selected
+                                               : trayPointer.containsMouse ? shell.palette.buttons?.hover
+                                               : shell.palette.buttons?.normal
+                                    })
+                                }
+                            }
                             IconImage {
                                 anchors.centerIn: parent
-                                implicitSize: 18
+                                implicitSize: shell.iconSize
                                 source: shell.trayIcon(tray.modelData)
                             }
                             QsMenuAnchor {
@@ -632,6 +732,8 @@ ShellRoot {
                             }
                             MouseArea {
                                 anchors.fill: parent
+                                id: trayPointer
+                                hoverEnabled: true
                                 Accessible.name: tray.modelData.tooltipTitle || tray.modelData.title || tray.modelData.id
                                 cursorShape: Qt.PointingHandCursor
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
@@ -654,8 +756,13 @@ ShellRoot {
                     }
                 }
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
                     id: sidebarButton
+                    flat: true
+                    foreground: panel.controlInk("menu")
                     parent: panel.section("menu")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("menu")
@@ -665,8 +772,13 @@ ShellRoot {
                     onClicked: quickMenu.toggle("sidebar", sidebarButton)
                 }
                 BarButton {
+                    buttonSize: shell.buttonSize
+                    textSize: shell.textSize
+                    maximumHeight: shell.barHeight - 4
                     poePalette: shell.palette
                     id: powerButton
+                    flat: true
+                    foreground: panel.controlInk("session-power")
                     parent: panel.section("session-power")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("session-power")

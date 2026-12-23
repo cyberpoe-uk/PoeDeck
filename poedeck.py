@@ -275,14 +275,14 @@ def apt_has_package(package):
 def dependencies(dry_run=False, *, integrate=True, native_bar=False, hyprland=True):
     if apt_platform():
         packages = (SOURCE / 'apt-packages.txt').read_text().splitlines()
-        if native_bar:
-            packages.append('rofi')
+        if not shutil.which('x-terminal-emulator') and not shutil.which('kitty'):
+            packages.append('xterm')
         if native_bar and hyprland:
             packages += ['swaybg', 'grim', 'slurp', 'wl-clipboard', 'libnotify-bin',
-                         'pavucontrol', 'power-profiles-daemon', 'blueman', 'swaylock']
+                         'pavucontrol', 'power-profiles-daemon', 'blueman', 'swaylock', 'upower']
             if shutil.which('nmcli'):
                 packages.append('network-manager-gnome')
-            for choices in (('awww', 'swww'), ('matugen',), ('sway-notification-center',)):
+            for choices in (('awww', 'swww'), ('matugen',), ('sway-notification-center',), ('fastfetch',), ('hypridle',)):
                 if package := next((name for name in choices if apt_has_package(name)), None):
                     packages.append(package)
             packages.append('quickshell' if apt_has_package('quickshell') else 'waybar')
@@ -302,7 +302,7 @@ def dependencies(dry_run=False, *, integrate=True, native_bar=False, hyprland=Tr
     packages = [*PACKAGES, *(['hyprland'] if integrate else []), *(['quickshell'] if native_bar else [])]
     if native_bar:
         packages += ['swaybg', 'grim', 'slurp', 'wl-clipboard', 'libnotify', 'pavucontrol',
-                     'power-profiles-daemon', 'blueman', 'hyprlock', 'rofi', 'awww', 'matugen', 'swaync']
+                     'power-profiles-daemon', 'blueman', 'hyprlock', 'rofi', 'awww', 'matugen', 'swaync', 'upower', 'fastfetch', 'hypridle']
         if shutil.which('nmcli'):
             packages.append('network-manager-applet')
     missing = [p for p in packages if subprocess.run(['pacman', '-Q', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
@@ -568,6 +568,8 @@ def install(args, root):
         print(f'Would back up and install into {root}; preserve settings, palette and state.')
         print(f'Would install CLI: {binpath}')
         print(f'Quicklauncher mode: {launcher_mode}')
+        if getattr(args, 'theme', None):
+            print(f'Initial palette: {args.theme}')
         print('No integration requested.' if args.no_integrate else f'Would append a managed block to {hypr}')
         if not args.no_integrate or getattr(args, 'autostart', False):
             print(f'Would register login startup at {session_service_paths()[0]}.')
@@ -663,6 +665,11 @@ def install(args, root):
     atomic(root / 'settings.json', json.dumps(new_settings, indent=2) + '\n')
     if 'bar-preferences.json' in preserved:
         atomic(root / 'bar-preferences.json', preserved['bar-preferences.json'].decode(), 0o600)
+    if getattr(args, 'theme', None):
+        preferences = root / 'bar-preferences.json'
+        saved = json.loads(preferences.read_text()) if preferences.is_file() else {}
+        saved.setdefault('theme', {}).update(dark=args.theme, light=args.theme)
+        atomic(preferences, json.dumps(saved, indent=2) + '\n', 0o600)
     if 'disabled' in preserved:
         (root / 'disabled').write_bytes(preserved['disabled'])
     if 'dashboard.json' in preserved:
@@ -799,6 +806,11 @@ def main():
     ins.add_argument('--skip-deps', action='store_true')
     ins.add_argument('--dry-run', action='store_true')
     ins.add_argument('--no-integrate', action='store_true')
+    palettes = SOURCE / 'assets/templates/themes/palettes.json'
+    if not palettes.is_file():
+        palettes = SOURCE / 'templates/themes/palettes.json'
+    theme_choices = ('wallpaper', *json.loads(palettes.read_text())) if palettes.is_file() else ('wallpaper',)
+    ins.add_argument('--theme', choices=theme_choices, help='set the initial dark and light palettes')
     ins.add_argument('--launcher', choices=('auto', 'native', 'ml4w'),
                      help='top bar provider (default: keep current choice, or auto on new installs)')
     ins.add_argument('--autostart', action='store_true', help='start at graphical login even with --no-integrate')

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import ctypes.util
 import fcntl
+from functools import lru_cache
 import gzip
 import html
 import io
@@ -222,6 +223,15 @@ def apt_backend():
     return bool({'debian', 'ubuntu'} & {info.get('ID'), *info.get('ID_LIKE', '').split()})
 
 
+def apt_component(fields):
+    # Debian and Ubuntu put the component first in the archive pool path.
+    match = re.match(r'pool/([a-zA-Z0-9_.+-]+)/', fields.get('Filename', ''))
+    if match:
+        return match[1]
+    section, separator, _ = fields.get('Section', '').partition('/')
+    return section if separator and NAME.fullmatch(section) else 'main'
+
+
 def apt_catalog():
     installed = {}
     records = run(['dpkg-query', '-W', '-f=${Status}\t${binary:Package}\t${Version}\n'])
@@ -236,10 +246,10 @@ def apt_catalog():
                       if line and not line[0].isspace() and ': ' in line)
         name = fields.get('Package', '')
         if APT_NAME.fullmatch(name):
-            packages.setdefault(name, dict(name=name, source='APT', version=None,
+            packages.setdefault(name, dict(name=name, source='APT', repository=apt_component(fields), version=None,
                                            description=fields.get('Description', ''), aur=False))
     for name in installed:
-        packages.setdefault(name, dict(name=name, source='APT', version=None, description='', aur=False))
+        packages.setdefault(name, dict(name=name, source='APT', repository='Local', version=None, description='', aur=False))
     try:
         upgrades = run(['apt', 'list', '--upgradable'], timeout=15)
     except (OSError, RuntimeError, subprocess.SubprocessError):
@@ -367,19 +377,27 @@ def clean(value):
 
 def row(package, installed, icon_map):
     return (html.escape(clean(package['name'])) + '&#10;<span size="small">'
-            + html.escape(clean(package['source'] + ' · ' + status(package, installed))) + '</span>'
+            + html.escape(clean(package.get('repository', package['source']) + ' · ' + status(package, installed))) + '</span>'
             + ('&#10;<span size="small">' + html.escape(textwrap.shorten(clean(package['description']), width=100, placeholder='…')) + '</span>'
                if package.get('description') else '')
             + '\0icon\x1f' + clean(icon_map.get(package['name'].casefold(), 'package-x-generic')))
 
 
+def package_theme(prompt, *, search=False):
+    from app_launcher import theme_args
+
+    args = theme_args(Path(__file__).resolve().parents[1])
+    placeholder = json.dumps('Search packages' if search else clean(prompt), ensure_ascii=False)
+    rules = f'entry {{ placeholder: {placeholder}; }}'
+    if search:
+        rules += ' listview { lines: 5; }'
+    return [*args, '-theme-str', rules]
+
+
 def choose(rows, prompt, message=''):
     argv = ['rofi', '-dmenu', '-i', '-no-custom', '-no-sort', '-matching', 'normal',
-            '-show-icons', '-format', 'i', '-p', prompt, '-mesg', clean(message)]
-    # Inherit the same theme, dimensions, font, wallpaper and colors as drun.
-    config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'rofi/config.rasi'
-    if config.is_file():
-        argv += ['-config', str(config)]
+            '-format', 'i', '-p', prompt, '-mesg', clean(message)]
+    argv += package_theme(prompt)
     result = subprocess.run(argv, input='\n'.join(rows) + '\n', capture_output=True, text=True)
     if result.returncode != 0:
         return None
@@ -462,28 +480,68 @@ def catalog(source='both', cache=CACHE, refresh=False):
 
 
 def ranked(packages, icon_map, repository=None):
-    selected = [p for p in packages if repository is None or p['source'] == repository]
+    selected = [p for p in packages if repository is None or p.get('repository', p['source']) == repository]
     return sorted(selected, key=lambda p: (p['name'].casefold() not in icon_map,
                                            p['name'].casefold(), p['source']))
+
+
+@lru_cache(maxsize=2)
+def repository_names(apt):
+    try:
+        if apt:
+            output = run(['apt-get', 'indextargets', '--format', '$(COMPONENT)', 'Identifier: Packages'], timeout=3)
+        else:
+            output = run(['pacman-conf', '--repo-list'], timeout=3)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        output = ''
+    names = list(dict.fromkeys(line for line in output.splitlines() if NAME.fullmatch(line)))
+    if apt:
+        return [*(names or ['main']), 'Local']
+    return (names or ['core', 'extra']) + ['AUR']
+
+
+def repository_buttons(sources, current, styles=None):
+    # Rofi maps kb-custom-N to exit status 9 + N. Reserve 1 and 2 for Alt+R/D.
+    choices = [None, *sources[:5]]
+    if current and current not in choices and NAME.fullmatch(current):
+        choices = [*choices[:5], current]
+    widgets = [f'button-repo{i}' for i in range(len(choices) + int(len(sources) > 5))]
+    rules = ['mainbox { children: [ banner, repositories, listview, message ]; }',
+             'repositories { expand: false; orientation: horizontal; margin: 0px 16px 4px; spacing: 6px; '
+             'children: [ ' + ', '.join(widgets) + ' ]; }']
+    for i, widget in enumerate(widgets):
+        more = i == len(choices)
+        label = 'More…' if more else choices[i] or 'All'
+        selected = not more and choices[i] == current
+        action = 1 if more else i + 3
+        rules += [f'{widget} {{ str: "{label}";',
+                  f'action: "kb-custom-{action}";',
+                  'padding: 7px 4px; border-radius: 9px; horizontal-align: 0.5; cursor: pointer;',
+                  'background-color: #829aff66; border: 0px 0px 2px; border-color: #ffad42;'
+                  if selected else 'background-color: #829aff18;',
+                  '}', f'{widget} hover {{ background-color: #829aff55; }}']
+        if styles:
+            from surface_theme import button_css
+            state = 'selected' if selected else 'normal'
+            rules.append(f"{widget} {{ background-image: {button_css(styles, state)}; text-color: {styles['ink']}; }}")
+            rules.append(f"{widget} hover {{ background-image: {button_css(styles, 'hover')}; }}")
+    return choices, '\n'.join(rules)
 
 
 def package_picker(loader, query='', repository=None, *, apt=False):
     """Show the input immediately, then feed freshly loaded, fully sorted rows."""
     scope = repository or ('Enabled APT repositories' if apt else 'All repositories + AUR')
     argv = ['rofi', '-dmenu', '-i', '-no-sort', '-matching', 'normal',
-            '-show-icons', '-markup-rows', '-eh', '3',
+            '-markup-rows', '-eh', '3',
             '-format', 'i\x1ff', '-filter', query, '-kb-custom-1', 'Alt+r', '-kb-custom-2', 'Alt+d',
             '-p', 'Packages', '-mesg', html.escape(scope + ' · Alt+R: repository · Alt+D: full description')]
-    config = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'rofi/config.rasi'
-    if config.is_file():
-        argv += ['-config', str(config)]
+    from surface_theme import read_palette
+    styles = read_palette(Path(__file__).resolve().parents[1])['buttons']
+    choices, rules = repository_buttons(repository_names(apt), repository, styles)
+    argv += package_theme('Packages', search=True) + ['-theme-str', rules]
     process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True)
     try:
-        # This selectable control also exposes repository filtering without a
-        # keyboard shortcut. It is not a package and can never start a transaction.
-        process.stdin.write('Choose repository · ' + html.escape(scope) + '\0icon\x1fview-filter-symbolic\n')
-        process.stdin.flush()
         rows = loader()
         try:
             process.stdin.write('\n'.join(rows) + ('\n' if rows else ''))
@@ -493,6 +551,8 @@ def package_picker(loader, query='', repository=None, *, apt=False):
         process.stdin = None
         output, error = process.communicate()
         index_text, _, current_query = output.rstrip('\n').partition('\x1f')
+        if 12 <= process.returncode < 12 + len(choices):
+            return dict(repository=choices[process.returncode - 12], query=current_query)
         if process.returncode == 10:
             return dict(filter=True, query=current_query)
         if process.returncode not in (0, 11):
@@ -501,10 +561,8 @@ def package_picker(loader, query='', repository=None, *, apt=False):
             index = int(index_text)
         except ValueError:
             return None
-        if index == 0:
-            return dict(filter=True, query=current_query)
-        if 1 <= index <= len(rows):
-            return dict(index=index - 1, query=current_query, details=process.returncode == 11)
+        if 0 <= index < len(rows):
+            return dict(index=index, query=current_query, details=process.returncode == 11)
         return None
     except BrokenPipeError:
         process.stdin = None
@@ -562,7 +620,7 @@ def transaction(source, target, upgrade=False):
 def open_browser(initial_query=''):
     apt = apt_backend()
     binaries = ('apt', 'apt-cache', 'apt-get', 'dpkg', 'dpkg-query') if apt else ('pacman',)
-    for binary in ('rofi', 'kitty', *binaries):
+    for binary in ('rofi', *binaries):
         if not shutil.which(binary):
             raise RuntimeError(f'{binary} is required. Run poedeck doctor.')
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -596,10 +654,13 @@ def open_browser(initial_query=''):
             if selection is None:
                 return
             query = selection['query']
+            if 'repository' in selection:
+                repository = selection['repository']
+                continue
             if selection.get('filter'):
                 if data is None:
                     load_rows()
-                sources = sorted({p['source'] for p in data})
+                sources = sorted({p.get('repository', p['source']) for p in data})
                 index = choose(['Enabled APT repositories' if apt else 'All repositories + AUR'] + sources, 'Repository',
                                'Choose a repository, then continue typing in the package search.')
                 if index is not None:
@@ -647,7 +708,14 @@ def open_browser(initial_query=''):
                     continue
                 upgrade = confirmation == 1
             transaction_command(kind, target, upgrade)  # Check helper availability before opening a terminal.
-            subprocess.Popen(['kitty', '--title', 'PoeDeck package transaction', sys.executable,
+            terminal = ['kitty', '--title', 'PoeDeck package transaction']
+            if apt and shutil.which('x-terminal-emulator'):
+                terminal = ['x-terminal-emulator', '-e']
+            elif not shutil.which('kitty'):
+                if not shutil.which('xterm'):
+                    raise RuntimeError('Install a terminal such as Kitty or xterm to install packages.')
+                terminal = ['xterm', '-e']
+            subprocess.Popen([*terminal, sys.executable,
                               str(Path(__file__).resolve()), 'transaction', kind, target] + (['--upgrade'] if upgrade else []),
                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return

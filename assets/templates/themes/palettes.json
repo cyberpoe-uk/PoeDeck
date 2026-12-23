@@ -1,0 +1,62 @@
+{
+  "cobalt-night": {
+    "name": "Cobalt Night",
+    "background": "#0F1117",
+    "card": "#1A1C28",
+    "foreground": "#E0E2F0",
+    "muted": "#8E90A8",
+    "border": "#252740",
+    "accent": "#9BBDE8",
+    "secondary": "#C8D8F5"
+  },
+  "sage-forest": {
+    "name": "Sage Forest",
+    "background": "#0D1410",
+    "card": "#172219",
+    "foreground": "#DCF0E2",
+    "muted": "#8AAE92",
+    "border": "#203028",
+    "accent": "#7EC996",
+    "secondary": "#B8E8C8"
+  },
+  "rose-quartz": {
+    "name": "Rose Quartz",
+    "background": "#170E12",
+    "card": "#281520",
+    "foreground": "#F0DEE5",
+    "muted": "#A88090",
+    "border": "#381C2C",
+    "accent": "#EEA8C0",
+    "secondary": "#F5D0E0"
+  },
+  "amethyst": {
+    "name": "Amethyst",
+    "background": "#110E18",
+    "card": "#1E1A2C",
+    "foreground": "#E8E0F5",
+    "muted": "#9A90B8",
+    "border": "#2C2440",
+    "accent": "#C8B0F0",
+    "secondary": "#E8D8FF"
+  },
+  "amber-dusk": {
+    "name": "Amber Dusk",
+    "background": "#18120A",
+    "card": "#281E10",
+    "foreground": "#F0E8D5",
+    "muted": "#A88860",
+    "border": "#382818",
+    "accent": "#F0B87A",
+    "secondary": "#F8DEB8"
+  },
+  "arctic-mist": {
+    "name": "Arctic Mist",
+    "background": "#080F14",
+    "card": "#101C26",
+    "foreground": "#D8EEF5",
+    "muted": "#7A9AA8",
+    "border": "#162838",
+    "accent": "#7ECCE8",
+    "secondary": "#C0E4F5"
+  }
+}

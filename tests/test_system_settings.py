@@ -40,6 +40,29 @@ class NetworkMounts(unittest.TestCase):
         self.payload = {'type': 'smb', 'host': 'nas.local', 'remote': 'Team Documents',
                         'target': str(self.target), 'username': 'test', 'password': 'sample,pass'}
 
+    def test_retry_only_the_selected_share_and_verify(self):
+        entry = r'//nas/team /mnt/Team\040Documents cifs defaults 0 0' + '\n'
+        self.fstab.write_text(entry + 'nas:/other /mnt/other nfs defaults 0 0\n')
+        target = '/mnt/Team Documents'
+        with patch.object(settings, 'run') as command, patch.object(
+                settings, 'share_active', side_effect=[False, True, False, False, True]):
+            self.assertIn('verified', settings.retry_share(target))
+            self.assertEqual(command.call_args_list[0].args, ('/usr/bin/systemctl', 'daemon-reload'))
+            self.assertEqual(command.call_args.args[-3:], ('/usr/bin/mount', '--target', target))
+            with self.assertRaisesRegex(RuntimeError, 'still disconnected'):
+                settings.retry_share(target)
+            self.assertIn('already mounted', settings.retry_share(target))
+            self.assertEqual(command.call_count, 4)
+
+    def test_retry_rejects_unknown_local_and_duplicate_entries(self):
+        entry = 'nas:/data /mnt/data nfs defaults 0 0\n'
+        with patch.object(settings, 'run') as command:
+            for contents in ('', entry * 2, entry.replace('nfs', 'ext4')):
+                self.fstab.write_text(contents)
+                with self.assertRaises(ValueError):
+                    settings.retry_share('/mnt/data')
+            command.assert_not_called()
+
     def test_mount_persists_after_success_and_protects_credentials(self):
         def command(*args, **kwargs):
             if args[0] == '/usr/bin/timeout':

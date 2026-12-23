@@ -62,6 +62,13 @@ class Installation(unittest.TestCase):
     def install(self):
         poedeck.install(self.args, self.root)
 
+    def test_initial_theme(self):
+        self.args.theme = 'amethyst'
+        self.install()
+        self.assertTrue((self.root / 'templates/themes/LICENSE.cxOrz').is_file())
+        data = json.loads((self.root / 'bar-preferences.json').read_text())
+        self.assertEqual(data['theme'], dict(light='amethyst', dark='amethyst'))
+
     def test_install_and_reload_check_for_kora_icons(self):
         self.install()
         self.ensure_icons.assert_called_once()
@@ -426,6 +433,7 @@ class Installation(unittest.TestCase):
         self.assertIn('gir1.2-gtklayershell-0.1', argv)
         self.assertIn('python3-gi', argv)
         self.assertIn('librsvg2-common', argv)
+        self.assertIn('rofi', argv)
         self.assertIn('shared-mime-info', argv)
         self.assertNotIn('pacman-contrib', argv)
 

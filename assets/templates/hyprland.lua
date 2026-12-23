@@ -1,3 +1,19 @@
+-- Only painted parts of these surfaces request compositor blur.
+if hl.layer_rule then
+    poedeck_dashboard_blur = hl.layer_rule({
+        name = "poedeck-dashboard-blur",
+        match = {namespace = "^poedeck-dashboard-blur$"},
+        blur = true,
+        ignore_alpha = 0.02
+    })
+    poedeck_rail_blur = hl.layer_rule({
+        name = "poedeck-rail-blur",
+        match = {namespace = "^poedeck-app-rail-blur$"},
+        blur = true,
+        ignore_alpha = 0.02
+    })
+end
+
 local function dashboard_disabled()
     local f = io.open(@@DISABLED@@, "r")
     if f then f:close() return true end
@@ -24,9 +40,18 @@ local function is_authentication_window(window)
     return authentication_agents[string.lower(window.class or "")] == true
 end
 
+hl.window_rule({
+    name = "poedeck-system-updates",
+    match = {class = "^dashboard-updates$"},
+    float = true,
+    center = true,
+    size = "800 520"
+})
+
 local function protect_home(window, follow_new_window)
     if dashboard_disabled() then return end
-    if not window or not window.workspace or is_authentication_window(window) then return end
+    if not window or not window.workspace or is_authentication_window(window)
+        or window.class == "dashboard-updates" then return end
     local address = window.address
     if not address then return end
     local workspace = window.workspace
@@ -41,7 +66,7 @@ local function protect_home(window, follow_new_window)
         pending_return[address] = nil
         local current = hl.get_window("address:" .. address)
         if not dashboard_disabled() and current and current.workspace and current.workspace.id == 1
-            and not is_authentication_window(current) then
+            and not is_authentication_window(current) and current.class ~= "dashboard-updates" then
             hl.dispatch(hl.dsp.window.move({
                 window = current,
                 workspace = destination,

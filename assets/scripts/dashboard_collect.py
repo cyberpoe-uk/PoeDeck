@@ -120,7 +120,7 @@ def health_issues(values, expected=(), expected_vpns=(), checks=HEALTH_CHECKS):
         targets = {s.get('target') for s in values['shares'] if isinstance(s, dict)}
         for target in expected:
             if target not in targets:
-                issues.append({'card': 'shares', 'text': 'Share disconnected: ' + target})
+                issues.append({'card': 'shares', 'target': target, 'text': 'Share disconnected: ' + target})
     network = values.get('network', {})
     if 'network' in checks and network.get('state') == 'Offline':
         issues.append({'card': 'connectivity', 'text': 'Network disconnected'})
@@ -128,7 +128,7 @@ def health_issues(values, expected=(), expected_vpns=(), checks=HEALTH_CHECKS):
     if 'vpn' in checks and vpn:
         for name in expected_vpns:
             if not vpn.get(name):
-                issues.append({'card': 'connectivity', 'text': ('Tailscale' if name == 'tailscale' else 'Proton VPN') + ' is disconnected'})
+                issues.append({'card': 'connectivity', 'vpn': name, 'text': ('Tailscale' if name == 'tailscale' else 'Proton VPN') + ' is disconnected'})
     power = values.get('power', {})
     if 'battery' in checks and power.get('on_battery'):
         try:
@@ -137,6 +137,36 @@ def health_issues(values, expected=(), expected_vpns=(), checks=HEALTH_CHECKS):
         except ValueError:
             pass
     return issues
+
+
+def audio_devices(run):
+    devices = {}
+    try:
+        for kind in ('sink', 'source'):
+            rows = json.loads(run(['pactl', '--format=json', 'list', kind + 's'], timeout=3))
+            options = []
+            for row in rows:
+                name = row.get('name')
+                if not name or (kind == 'source' and (name.endswith('.monitor') or
+                        row.get('properties', {}).get('device.class') == 'monitor')):
+                    continue
+                options.append((name, row.get('description') or name))
+            default = run(['pactl', 'get-default-' + kind], timeout=3) if options else ''
+            devices[kind] = {'options': options, 'default': default}
+    except FileNotFoundError:
+        raise RuntimeError('Install pactl (pulseaudio-utils on Debian or Ubuntu, libpulse on Arch).') from None
+    except (OSError, ValueError, RuntimeError):
+        raise RuntimeError('Check that PulseAudio or pipewire-pulse is running and pactl supports JSON.') from None
+    return devices
+
+
+def select_audio_device(kind, name):
+    if kind not in ('sink', 'source') or not name or name.startswith('-'):
+        raise ValueError('Invalid audio device.')
+    subprocess.run(['pactl', 'set-default-' + kind, name], check=True, capture_output=True, timeout=4)
+    current = subprocess.check_output(['pactl', 'get-default-' + kind], text=True, timeout=3).strip()
+    if current != name:
+        raise RuntimeError('The default audio device did not change.')
 
 
 class Collectors:
@@ -178,6 +208,8 @@ class Collectors:
 
     def collect(self, source, settings):
         if self.stopped or self.paused: raise RuntimeError('Paused')
+        if source == 'audio':
+            return audio_devices(self.run)
         if source == 'shares':
             try:
                 output = self.run(['findmnt', '--kernel', '--list', '--json', '--types',

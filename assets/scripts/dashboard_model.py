@@ -25,6 +25,7 @@ CARDS = {
     'session': ('Session & Idle', 'Screen, lock and suspend timers'),
     'power': ('Power', 'Source, profile, battery and consumption'),
     'calendar': ('Calendar', 'Month view and agenda from your calendars'),
+    'audio': ('Audio', 'Choose the default speakers, headphones and microphone'),
     'notes': ('Notes', 'A private note saved on this machine'),
     'tasks': ('Tasks', 'A local checklist'),
     'weather': ('Weather', 'Forecast for a town or city you choose'),
@@ -54,7 +55,7 @@ DAILY_CARD_LAYOUT = {
     'weather': [0.74573, 0.0, 0.25427, 0.325256],
     'feeds': [0.300609, 0.532449, 0.244513, 0.246125],
 }
-REFRESH = {'cpu': 2, 'cpu_temperature': 5, 'ram': 3, 'gpu': 5,
+REFRESH = {'audio': 5, 'cpu': 2, 'cpu_temperature': 5, 'ram': 3, 'gpu': 5,
            'network': 5, 'vpn': 5, 'power': 5, 'processes': 3,
            'shares': 15, 'arch': 60, 'media': 5, 'system_info': 300,
            'packages': 1800, 'updates': 1800, 'calendar': 60, 'session': 5,
@@ -65,7 +66,7 @@ SOURCES = {
     'performance': ('cpu', 'cpu_temperature', 'ram', 'gpu'),
     'processes': ('processes',), 'connectivity': ('network', 'vpn'),
     'player': ('media',), 'shares': ('shares',), 'session': ('session',),
-    'power': ('power',), 'calendar': ('calendar',),
+    'audio': ('audio',), 'power': ('power',), 'calendar': ('calendar',),
     **{key: (key,) for key in ('weather', 'feeds', 'containers', 'nas', 'remote', 'snapshots', 'projects')},
 }
 SOURCE_TITLES = {'cpu': 'CPU usage', 'cpu_temperature': 'CPU temperature', 'ram': 'RAM',
@@ -115,18 +116,21 @@ APP_RAIL_BOTTOM_HEIGHT = (32, 260)
 APP_RAIL_COMPACT_HEIGHT = 64
 APP_RAIL_MIN_BOTTOM_ICON_SIZE = 24
 APP_RAIL_ALIGNMENTS = ('start', 'center', 'end')
+RAIL_INDICATORS = {'glow': 'Glow stand', 'dot': 'Dot'}
+DASHBOARD_BLUR = {'off': 'Off', 'cards': 'Cards only', 'whole': 'Whole dashboard'}
 APP_RAIL_MODES = {'recent': 'Recent', 'favorites': 'Favourites'}
 APP_RAIL_POSITION_SIZES = {
     'left': ('app_rail_width', 'recent_icon_size'),
     'right': ('app_rail_width', 'recent_icon_size'),
     'bottom': ('app_rail_bottom_width', 'app_rail_bottom_height', 'recent_icon_size'),
 }
-DEFAULT_APPEARANCE = {'theme_mode': 'dark', 'text_colour': 'auto', 'card_radius': 10, 'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
+DEFAULT_APPEARANCE = {'rail_indicator': 'glow', 'dashboard_blur': 'off', 'workspace_radius': 0,
+                      'theme_mode': 'dark', 'text_colour': 'auto', 'card_radius': 10, 'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
                       'history_minutes': 15, 'snap': True, 'grid_size': 12,
                       'recent_text_size': 14, 'recent_icon_size': 40, 'show_recent_apps': True, 'app_rail_mode': 'recent',
                       'app_rail_position': 'left', 'app_rail_width': 116, 'app_rail_position_sizes': {},
                       'app_rail_bottom_width': 100, 'app_rail_bottom_height': 104, 'app_rail_alignment': 'start',
-                      'app_rail_show_names': True, 'app_rail_show_workspaces': True, 'app_rail_show_empty_workspaces': False, 'app_rail_standalone': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'highlight',
+                      'app_rail_show_names': True, 'app_rail_show_workspaces': True, 'app_rail_show_empty_workspaces': False, 'app_rail_standalone': False, 'app_rail_blur': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'highlight',
                       'app_rail_heading_radius': 11, 'app_tile_radius': 6, 'favorite_icon_effect': 'none', 'app_rail_opacity': None,
                       'font_family': DEFAULT_FONT, 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
 
@@ -431,10 +435,10 @@ def validate_profiles(data, legacy_rail_pins=()):
                     raise ValueError('Invalid saved app rail dimension')
         if appearance.setdefault('app_rail_alignment', 'start') not in APP_RAIL_ALIGNMENTS:
             raise ValueError('Unknown app rail alignment')
-        for key in ('app_rail_heading_radius', 'app_tile_radius'):
+        for key in ('app_rail_heading_radius', 'app_tile_radius', 'workspace_radius'):
             radius = appearance.setdefault(key, DEFAULT_APPEARANCE[key])
             if type(radius) is not int or not 0 <= radius <= CARD_RADIUS_LIMIT:
-                raise ValueError(f'App rail rounding must be from 0 to {CARD_RADIUS_LIMIT} pixels')
+                raise ValueError(f'Corner rounding must be from 0 to {CARD_RADIUS_LIMIT} pixels')
         if (appearance.setdefault('app_rail_effect', DEFAULT_APPEARANCE['app_rail_effect'])
                 not in ('highlight', 'none', 'bounce', 'wiggle')
                 or appearance.setdefault('favorite_icon_effect', 'none') not in ('none', 'bounce', 'wiggle')):
@@ -460,7 +464,7 @@ def validate_profiles(data, legacy_rail_pins=()):
         appearance.setdefault('recent_text_size', appearance.get('font_size', 14))
         appearance.setdefault('recent_icon_size', DEFAULT_APPEARANCE['recent_icon_size'])
         for key, low, high in [('scale', .5, 2), ('opacity', 0, 1), ('font_size', 9, 24), ('spacing', 4, 24), ('grid_size', 4, 40),
-                               ('recent_text_size', 9, 24), ('recent_icon_size', 16, 80)]:
+                               ('recent_text_size', 1, 48), ('recent_icon_size', 16, 80)]:
             if not number(appearance.get(key), low, high):
                 raise ValueError('Invalid appearance setting: ' + key)
         if appearance.get('history_minutes') not in (5, 15, 30, 60):
@@ -469,7 +473,12 @@ def validate_profiles(data, legacy_rail_pins=()):
         appearance.setdefault('app_rail_show_workspaces', True)
         appearance.setdefault('app_rail_show_empty_workspaces', False)
         appearance.setdefault('app_rail_standalone', False)
-        if any(type(appearance.get(key)) is not bool for key in ('graphs', 'snap', 'show_recent_apps', 'app_rail_show_names', 'app_rail_standalone', 'app_rail_show_workspaces', 'app_rail_show_empty_workspaces')):
+        appearance.setdefault('app_rail_blur', False)
+        for key, choices in (('rail_indicator', RAIL_INDICATORS), ('dashboard_blur', DASHBOARD_BLUR)):
+            value = appearance.setdefault(key, DEFAULT_APPEARANCE[key])
+            if not isinstance(value, str) or value not in choices:
+                raise ValueError(f'Invalid {key} setting')
+        if any(type(appearance.get(key)) is not bool for key in ('graphs', 'snap', 'show_recent_apps', 'app_rail_show_names', 'app_rail_standalone', 'app_rail_blur', 'app_rail_show_workspaces', 'app_rail_show_empty_workspaces')):
             raise ValueError('Display toggles must be enabled or disabled')
         layouts = profile.get('layouts', {})
         if not isinstance(layouts, dict):

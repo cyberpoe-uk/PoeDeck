@@ -66,9 +66,13 @@ PopupWindow {
     anchor.window: bar
     anchor.rect.x: {
         const midpoint = trigger ? trigger.mapToItem(null, trigger.width / 2, 0).x : bar.width / 2
-        return Math.round(Math.max(4, Math.min(bar.width - width - 4, (clickX >= 0 ? clickX : midpoint - width / 2))))
+        const x = clickX >= 0 ? clickX : midpoint - width / 2
+        return Math.round(Math.max(4, Math.min(bar.width - width - 4, x)))
     }
-    anchor.rect.y: clickY >= 0 ? Math.round(clickY) : bar.height
+    anchor.rect.y: {
+        const y = clickY >= 0 ? clickY : bar.height
+        return Math.round(Math.max(0, Math.min(bar.screen ? bar.screen.height - height : y, y)))
+    }
     onVisibleChanged: {
         if (visible)
             background.forceActiveFocus()
@@ -81,8 +85,8 @@ PopupWindow {
     Rectangle {
         id: background
         anchors.fill: parent
-        color: menu.palette.surface || "#211c2f"
-        radius: 10
+        gradient: SurfaceGradient { palette: menu.palette }
+        radius: menu.palette.style?.radius ?? 10
         border.color: menu.palette.border || "#66537d"
         focus: true
         Keys.onEscapePressed: menu.close()
@@ -92,11 +96,20 @@ PopupWindow {
             anchors { top: parent.top; left: parent.left; right: parent.right; margins: 9 }
             spacing: 3
 
-            Text {
-                text: ({profiles: "Power profile", power: "Power", bar: "PoeDeck Bar"})[menu.page] || "PoeDeck"
-                color: menu.palette.foreground || "#f7f0ff"
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
+            Item {
+                Layout.fillWidth: true
+                implicitHeight: title.implicitHeight + 4
+
+                Text {
+                    id: title
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ({profiles: "Power profile", power: "Power", bar: "PoeDeck Bar"})[menu.page] || "PoeDeck"
+                    color: menu.palette.foreground || "#f7f0ff"
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                }
+
+
             }
 
             Repeater {
@@ -106,6 +119,9 @@ PopupWindow {
                     {name: "Wallpapers", icon: "video-display-symbolic", action: "wallpapers"},
                     {name: "Bar settings", icon: "open-menu-symbolic", action: "bar-settings"},
                     {name: "Capture screen region", icon: "camera-photo-symbolic", action: "screenshot"}
+                ] : menu.page === "maintenance" ? [
+                    {name: "Reload PoeDeck", icon: "view-refresh-symbolic", action: "reload"},
+                    {name: "Update PoeDeck", icon: "software-update-available-symbolic", action: "update"}
                 ] : menu.page === "bar" ? [
                     {name: "Bar settings", icon: "open-menu-symbolic", action: "bar-settings"}
                 ] : []
@@ -118,6 +134,12 @@ PopupWindow {
                     iconName: modelData.icon
                     onClicked: {
                         switch (modelData.action) {
+                        case "reload":
+                            menu.launch(["/usr/bin/python3", menu.root + "/scripts/dashboard_native.py", "--root", menu.root, "--control", "reload"])
+                            break
+                        case "update":
+                            menu.launch(["/usr/bin/python3", menu.root + "/scripts/dashboard-control.py", "--root", menu.root, "update"])
+                            break
                         case "settings":
                             menu.launch(["/usr/bin/python3", menu.root + "/scripts/display-settings.py", "--current-workspace"])
                             break

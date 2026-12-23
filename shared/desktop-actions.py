@@ -491,16 +491,31 @@ def main():
         switch_workspace(args.identifier)
         return
     if args.action == 'launcher':
-        launcher = shutil.which('rofi')
-        if launcher:
-            theme = args.root / 'templates/launcher.rasi'
-            command = [launcher, '-show', 'drun']
-            if theme.is_file():
-                command.extend(['-show-icons', '-theme', str(theme)])
-            os.execv(launcher, command)
-        launcher = shutil.which('walker')
-        if launcher:
-            os.execv(launcher, [launcher])
+        stored = read_json(args.root / 'bar-preferences.json', {})
+        preferred = args.identifier or (stored.get('launcher') if isinstance(stored, dict) else None)
+        choices = ('walker', 'rofi') if preferred == 'walker' else ('rofi', 'walker')
+        for choice in choices:
+            executable = shutil.which(choice)
+            if not executable:
+                continue
+            command = [executable]
+            if choice == 'rofi':
+                # Share the dashboard's single picker and its current deck pins.
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                        connection.settimeout(1)
+                        connection.connect(str(args.root / 'state/native.sock'))
+                        connection.sendall(b'app-launcher\n')
+                        if connection.recv(16).strip() == b'ok':
+                            return
+                except OSError:
+                    pass
+                command.extend(['-show', 'drun'])
+                theme = args.root / 'templates/launcher.rasi'
+                if theme.is_file():
+                    from app_launcher import theme_args
+                    command.extend(theme_args(args.root))
+            os.execv(executable, command)
         raise RuntimeError('Install Rofi or Walker to open the application launcher.')
     apps = applications()
     if args.action in ('recent', 'recent-clean'):
