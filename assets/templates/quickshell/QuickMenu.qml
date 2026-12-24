@@ -384,23 +384,59 @@ PopupWindow {
             }
             RowLayout {
                 visible: menu.pendingPower.length > 0
+                Layout.fillWidth: true
+                spacing: menu.rowGap
                 BarButton {
+                    id: cancelPower
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: cancelLabel.implicitWidth + 24
                     Layout.preferredHeight: menu.rowHeight
-                    menuEntry: true
+                    menuEntry: false
                     flat: menu.connected
+                    alwaysOutlined: true
                     poePalette: menu.entryPalette
                     text: "Cancel"
+                    foreground: menu.palette.foreground || "#f7f0ff"
+                    contentItem: BarText {
+                        id: cancelLabel
+                        text: cancelPower.text
+                        dashboardPalette: menu.entryPalette
+                        textSize: cancelPower.textSize
+                        color: cancelPower.foreground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: height / 2
+                        color: Qt.rgba(parent.foreground.r, parent.foreground.g,
+                                       parent.foreground.b, parent.hovered || parent.down ? .22 : .10)
+                        border.width: 1
+                        border.color: Qt.rgba(parent.foreground.r, parent.foreground.g,
+                                              parent.foreground.b, .55)
+                    }
                     onClicked: menu.pendingPower = ""
                 }
                 BarButton {
+                    id: acceptPower
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: acceptLabel.implicitWidth + 24
                     Layout.preferredHeight: menu.rowHeight
-                    menuEntry: true
+                    menuEntry: false
                     flat: menu.connected
                     poePalette: menu.entryPalette
                     selected: true
                     text: menu.pendingPower
+                    contentItem: BarText {
+                        id: acceptLabel
+                        text: acceptPower.text
+                        dashboardPalette: menu.entryPalette
+                        textSize: acceptPower.textSize
+                        color: acceptPower.ink
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                     onClicked: {
                         const commands = {
                             "Lock": ["/usr/bin/python3", menu.root + "/scripts/quicklauncher.py", "lock"],
