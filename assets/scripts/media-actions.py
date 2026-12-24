@@ -72,6 +72,15 @@ def spotify_entry():
     return None
 
 
+def background_workspace():
+    monitors = json.loads(call('hyprctl', '-j', 'monitors'))
+    visible = {monitor['activeWorkspace']['id'] for monitor in monitors}
+    if not visible:
+        raise ValueError('No visible workspaces')
+    # Keep workspace 1 for the dashboard, even when it is currently hidden.
+    return next(number for number in range(2, len(visible) + 3) if number not in visible)
+
+
 def launch_spotify():
     entry = spotify_entry()
     if entry:
@@ -91,15 +100,20 @@ def launch_spotify():
             subprocess.Popen([sys.executable, str(ROOT / 'scripts/packages.py'), 'launch', '--query', 'spotify'],
                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return False
+    try:
+        workspace = background_workspace()
+    except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
+        notify('Cannot find a background workspace. Open Spotify once, then press Play.')
+        return False
     # Exec rules apply only to this launch, leaving existing window rules intact.
-    expression = 'hl.dispatch(hl.dsp.exec_cmd(' + json.dumps(command, ensure_ascii=False) + ', {workspace="2 silent"}))'
+    expression = 'hl.dispatch(hl.dsp.exec_cmd(' + json.dumps(command, ensure_ascii=False) + ', {workspace="' + str(workspace) + ' silent"}))'
     try:
         output = call('hyprctl', 'eval', expression)
         if 'error' in output.lower():
             raise RuntimeError(output)
     except (OSError, RuntimeError, subprocess.SubprocessError):
         try:
-            call('hyprctl', 'dispatch', 'exec', '[workspace 2 silent] ' + command)
+            call('hyprctl', 'dispatch', 'exec', f'[workspace {workspace} silent] ' + command)
         except (OSError, subprocess.SubprocessError):
             notify('Spotify could not launch in the background. Open it once, then press Play.')
             return False

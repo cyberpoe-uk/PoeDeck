@@ -22,7 +22,7 @@ STYLES = {
 }
 FORMAT = 'poedeck-theme-v1'
 OVERRIDES = {'cards': 'Card colours', 'geometry': 'Card shape and opacity', 'rail': 'Rail style',
-             'bar': 'Bar shape and opacity', 'gradient': 'Gradient', 'buttons': 'Buttons'}
+             'bar': 'Bar opacity', 'gradient': 'Gradient', 'buttons': 'Buttons'}
 PROFILE_KEYS = ('theme', 'gradient', 'buttons')
 
 
@@ -138,16 +138,43 @@ def styling(theme):
 
 
 def surface_specs(prefs, mode):
+    # Keep old colour profiles readable without re-enabling their gradients.
+    return gradient_preferences({'opacity': 6}), button_preferences({})
+
+
+def matched_rail(prefs):
+    """Resolve the same bar overrides as QuickShell without changing the stored rail."""
     theme = prefs['theme']
-    gradient, buttons = prefs['gradient'], prefs['buttons']
-    if theme[mode] != 'wallpaper':
-        if 'gradient' not in theme['keep']:
-            gradient = dict(gradient, manual=False)
-        if 'buttons' not in theme['keep']:
-            buttons = dict(buttons, mode='follow')
-    return gradient, buttons
+    if not prefs.get('sleek') or 'rail' in theme['keep']:
+        return None
+    style = styling(theme)
+    use_style = 'bar' not in theme['keep']
+    radius = style['radius'] if use_style and style['radius'] is not None else prefs['rounding']
+    opacity = style['bar'] if use_style and style['bar'] is not None else prefs['opacity']
+    return dict(radius=min(radius, prefs['height'] / 2), opacity=opacity / 100,
+                edge=prefs['edgeHighlight'], transparent=prefs['transparentBorder'],
+                text=prefs['textSize'])
 
 
-def card_radius(theme, appearance):
-    radius = styling(theme)['radius']
-    return appearance['card_radius'] if radius is None or 'geometry' in theme['keep'] else radius
+def migrate_rail_styles(raw, validated, prefs):
+    """Freeze the previously displayed rail in each existing deck exactly once."""
+    match = matched_rail(prefs)
+    changed = False
+    decks = [(raw, validated)] + [(deck, validated['inactive_decks'][name])
+                                  for name, deck in raw.get('inactive_decks', {}).items()]
+    for original, deck in decks:
+        if 'app_rail_sleek' in original.get('deck_preferences', {}).get('appearance', {}):
+            continue
+        appearance = deck['deck_preferences']['appearance']
+        appearance['app_rail_sleek'] = bool(match)
+        if 'rail' not in prefs['theme']['keep']:
+            appearance['app_rail_density'] = prefs['density']
+        if match:
+            appearance.update(app_rail_radius=round(match['radius']), app_rail_opacity=match['opacity'],
+                              app_rail_edge=match['edge'], app_rail_transparent_border=match['transparent'],
+                              app_rail_workspace_text=match['text'])
+        else:
+            appearance['app_rail_radius'] = appearance['card_radius']
+            appearance['app_rail_edge'] = False
+        changed = True
+    return changed

@@ -79,7 +79,7 @@ async def main(root=ROOT):
         while not stop.is_set():
             now = time.monotonic()
             if now >= next_state:
-                allowed = not flag(root / 'state/refresh-paused') and flag(root / 'state/home-visible', True)
+                allowed = not flag(root / 'state/refresh-paused')
                 playing = flag(root / 'state/media-playing')
                 battery = flag(root / 'state/on-battery')
                 try:
@@ -87,7 +87,7 @@ async def main(root=ROOT):
                 except (OSError, ValueError):
                     pass
                 next_state = now + .5
-            fps = 10 if battery else 15
+            fps = 20
             desired = fps if allowed and playing else None
             if process and (desired != mode or process.returncode is not None):
                 if process.returncode is None:
@@ -136,6 +136,10 @@ async def main(root=ROOT):
             document = json.dumps(payload)
             if document != emitted:
                 print(document, flush=True)
+                try:
+                    (root / 'state/waveform.json').write_text(document)
+                except OSError:
+                    pass
                 emitted = document
             await asyncio.sleep(0 if active and not backend.startswith('Cava') else 1 / fps if active else .5)
     finally:

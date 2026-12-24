@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <PoeDeckVersion Condition="'$(PoeDeckVersion)' == ''">0.1.0</PoeDeckVersion>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Deterministic>true</Deterministic>

@@ -41,12 +41,26 @@ class MediaActions(unittest.TestCase):
 
     def test_background_launch_has_silent_workspace_rule_and_safe_quoting(self):
         with patch.object(actions, 'spotify_entry', return_value=Path('/tmp/Spotify App.desktop')), \
-             patch.object(actions, 'call', return_value='ok') as call:
+             patch.object(actions, 'call', side_effect=['[{"activeWorkspace":{"id":1}}]', 'ok']) as call:
             self.assertTrue(actions.launch_spotify())
             expression = call.call_args.args[-1]
             self.assertIn('workspace="2 silent"', expression)
             self.assertIn('gio launch', expression)
             self.assertIn("'/tmp/Spotify App.desktop'", expression)
+
+    def test_background_launch_avoids_every_visible_monitor(self):
+        monitors = json.dumps([{'activeWorkspace': {'id': n}} for n in (2, 3)])
+        with patch.object(actions, 'spotify_entry', return_value=Path('/tmp/Spotify.desktop')), \
+             patch.object(actions, 'call', side_effect=[monitors, 'error', 'ok']) as call:
+            self.assertTrue(actions.launch_spotify())
+            self.assertIn('workspace="4 silent"', call.call_args_list[1].args[-1])
+            self.assertIn('[workspace 4 silent]', call.call_args.args[-1])
+
+    def test_unknown_monitor_state_does_not_launch_in_foreground(self):
+        with patch.object(actions, 'spotify_entry', return_value=Path('/tmp/Spotify.desktop')), \
+             patch.object(actions, 'call', return_value='[]') as call, patch.object(actions, 'notify'):
+            self.assertFalse(actions.launch_spotify())
+            call.assert_called_once_with('hyprctl', '-j', 'monitors')
 
     def test_missing_spotify_requires_approval_then_opens_prefilled_package_search(self):
         with patch.object(actions, 'spotify_entry', return_value=None), \
@@ -205,19 +219,21 @@ class NativeVisualizer(unittest.TestCase):
             self.assertEqual(len(frames),3)
             self.assertTrue(all(frame['active'] and len(frame['values'])==32 for frame in frames))
             self.assertFalse(list((root/'poedeck-wave').glob('wave-*.svg')))
-            self.assertEqual(command.call_args.args[1],15)
+            self.assertEqual(command.call_args.args[1],20)
             process.terminate.assert_called_once()
 
-    def test_native_hidden_dashboard_does_not_start_audio_monitor(self):
+    def test_native_hidden_dashboard_keeps_bar_waveform_running(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); (root/'state').mkdir()
             (root/'state/media-playing').write_text('true')
             (root/'state/home-visible').write_text('false')
             (root/'state/on-battery').write_text('true')
+            process=Mock(returncode=None)
+            process.stdout.readexactly=AsyncMock(side_effect=self.Finished)
+            process.wait=AsyncMock(return_value=0)
             with patch.dict(visual.os.environ,{'XDG_RUNTIME_DIR':tmp}), \
                  patch.object(visual,'audio_command',return_value=(['fake-monitor'],'PulseAudio output monitor')) as command, \
-                 patch.object(visual.asyncio,'create_subprocess_exec',new=AsyncMock()) as spawn, \
-                 patch.object(visual.asyncio,'sleep',new=AsyncMock(side_effect=self.Finished)):
+                 patch.object(visual.asyncio,'create_subprocess_exec',new=AsyncMock(return_value=process)) as spawn:
                 with self.assertRaises(self.Finished): asyncio.run(visual.main(root))
-            spawn.assert_not_called()
-            self.assertEqual(command.call_args.args[1],10)
+            spawn.assert_called_once()
+            self.assertEqual(command.call_args.args[1],20)

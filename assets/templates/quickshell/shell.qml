@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -17,6 +18,7 @@ ShellRoot {
     readonly property string root: Quickshell.env("POEDECK_ROOT")
     readonly property bool hyprland: (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || "").length > 0
     readonly property bool sway: (Quickshell.env("SWAYSOCK") || "").length > 0
+    readonly property bool hasBrightness: Quickshell.env("POEDECK_HAS_BRIGHTNESS") === "1"
     readonly property var audio: Pipewire.defaultAudioSink ? Pipewire.defaultAudioSink.audio : null
     property var dashboard: ({})
     property var update: ({})
@@ -30,15 +32,19 @@ ShellRoot {
     property string profileError: ""
     readonly property var barPreferences: dashboard.barPreferences || ({})
     readonly property var groups: barPreferences.groups || ({
-        left: ["workspaces"], center: ["dashboard", "poedeck-update", "clock", "notifications"],
-        right: ["system-updates", "battery", "profile", "volume", "tray", "menu", "session-power"]
+        left: ["workspaces"], center: ["dashboard", "poedeck-update", "clock", "now-playing"],
+        right: ["notifications", "system-updates", "battery", "profile", "volume", "tray", "menu", "session-power"]
     })
+    readonly property bool sleek: barPreferences.sleek === true
+    readonly property int densityStep: barPreferences.density === "compact" ? -1
+                                       : barPreferences.density === "spacious" ? 1 : 0
+    readonly property var controlPalette: sleek ? Object.assign({}, palette, {sleek: true}) : palette
     readonly property int barHeight: barPreferences.height || 38
     readonly property int buttonSize: barPreferences.buttonSize || barPreferences.workspaceSize || 34
-    readonly property int buttonHeight: Math.min(barHeight - 4, Math.max(buttonSize - 4, Math.ceil(textSize * 1.5) + 4))
-    readonly property int iconSize: Math.min(buttonHeight - 4, Math.round(buttonSize * .5))
+    readonly property int buttonHeight: Math.min(barHeight - 4, Math.max(sleek ? buttonSize : buttonSize - 4, Math.ceil(textSize * 1.5) + 4))
+    readonly property int iconSize: Math.min(buttonHeight - 4, Math.round(buttonSize * (sleek ? .6 : .5)))
     readonly property int textSize: Math.min(barPreferences.textSize || 14, Math.floor((barHeight - 8) / 1.5))
-    readonly property bool blurEnabled: barPreferences.blur === true
+    readonly property bool blurEnabled: hyprland || barPreferences.blur === true
     readonly property var laptopBatteries: UPower.devices.values.filter(device => device.isLaptopBattery && device.isPresent)
     readonly property var displayBattery: UPower.displayDevice
     readonly property var battery: laptopBatteries.length
@@ -52,8 +58,9 @@ ShellRoot {
     Connections {
         target: shell.hyprland ? Hyprland : null
         function onRawEvent(event) {
-            if (event.name === "configreloaded" && shell.blurEnabled)
-                blurRefresh.restart()
+            if (event.name === "configreloaded") {
+                if (shell.blurEnabled) blurRefresh.restart()
+            }
         }
     }
     Timer {
@@ -135,17 +142,27 @@ ShellRoot {
         try { return JSON.parse(value) } catch (error) { return fallback }
     }
 
+    function trayPage(item) {
+        const identity = String(item.id).toLowerCase()
+        const icon = String(item.icon).toLowerCase()
+        if (/blueman|bluetooth/.test(identity + " " + icon)) return "bluetooth"
+        if (/networkmanager|nm-applet/.test(identity) || /nm-device|nm-signal|network-(wired|wireless|offline)/.test(icon))
+            return "network"
+        if (/^spotify([.-]|$)/.test(identity)) return "spotify"
+        return "tray"
+    }
+
     function trayIcon(item) {
-        const identity = String(item.id).toLowerCase();
-        const icon = String(item.icon).toLowerCase();
-        if (/blueman|bluetooth/.test(identity + " " + icon))
-            return Qt.resolvedUrl("icons/bluetooth-symbolic.svg");
-        if (/networkmanager|nm-applet/.test(identity) || /nm-device|nm-signal|network-(wired|wireless|offline)/.test(icon)) {
+        const page = trayPage(item)
+        const icon = String(item.icon).toLowerCase()
+        if (page === "bluetooth")
+            return Qt.resolvedUrl(sleek ? "icons/lucide/bluetooth.svg" : "icons/bluetooth-symbolic.svg")
+        if (page === "network") {
             if (/offline|disconnected|no-connection/.test(icon))
-                return Qt.resolvedUrl("icons/network-offline-symbolic.svg");
+                return Qt.resolvedUrl(sleek ? "icons/lucide/wifi-off.svg" : "icons/network-offline-symbolic.svg");
             if (/wireless|wifi|wlan|signal/.test(icon))
-                return Qt.resolvedUrl("icons/network-wireless-symbolic.svg");
-            return Qt.resolvedUrl("icons/network-wired-symbolic.svg");
+                return Qt.resolvedUrl(sleek ? "icons/lucide/wifi.svg" : "icons/network-wireless-symbolic.svg");
+            return Qt.resolvedUrl(sleek ? "icons/lucide/ethernet-port.svg" : "icons/network-wired-symbolic.svg");
         }
         return item.icon;
     }
@@ -155,6 +172,7 @@ ShellRoot {
         function status(): string {
             return JSON.stringify({
                 screens: Quickshell.screens.length,
+                sleek: shell.sleek, density: shell.barPreferences.density || "comfortable",
                 buttonSize: shell.buttonSize, iconSize: shell.iconSize, textSize: shell.textSize, barHeight: shell.barHeight,
                 workspaces: shell.workspaces.length,
                 workspaceApps: shell.workspaces.map(item => ({key: item.key, apps: item.apps.length})),
@@ -270,13 +288,17 @@ ShellRoot {
         Scope {
             id: screenScope
             required property var modelData
+            readonly property var preferences: Object.assign({}, shell.barPreferences,
+                shell.barPreferences.monitorOverrides?.[modelData.name] || {})
+            readonly property int barHeight: preferences.height || shell.barHeight
+            readonly property bool autoHide: preferences.autoHide === true
 
             PanelWindow {
                 screen: screenScope.modelData
                 anchors { top: true; left: true; right: true }
-                implicitHeight: shell.barHeight
-                visible: !shell.autoHide
-                exclusiveZone: shell.barHeight
+                implicitHeight: screenScope.barHeight
+                visible: !screenScope.autoHide
+                exclusiveZone: screenScope.barHeight
                 WlrLayershell.namespace: "poedeck-bar-reservation"
                 WlrLayershell.layer: WlrLayer.Background
                 color: "transparent"
@@ -285,13 +307,62 @@ ShellRoot {
 
             PanelWindow {
                 id: panel
+                readonly property var preferences: screenScope.preferences
+                readonly property int barHeight: screenScope.barHeight
+                readonly property bool autoHide: screenScope.autoHide
+                readonly property int buttonSize: preferences.buttonSize || shell.buttonSize
+                readonly property int textSize: Math.min(preferences.textSize || shell.textSize,
+                    Math.floor((barHeight - 8) / 1.5))
+                readonly property int buttonHeight: Math.min(barHeight - 4,
+                    Math.max(shell.sleek ? buttonSize : buttonSize - 4, Math.ceil(textSize * 1.5) + 4))
+                readonly property int iconSize: Math.min(buttonHeight - 4,
+                    Math.round(buttonSize * (shell.sleek ? .6 : .5)))
+                property real lastVolume: -1
+                property real lastBrightness: -1
                 screen: screenScope.modelData
                 anchors { top: true; left: true; right: true }
-                implicitHeight: shell.barHeight
+                implicitHeight: panel.barHeight + elbow
                 exclusiveZone: -1
                 WlrLayershell.namespace: "poedeck-quicklauncher"
                 WlrLayershell.layer: WlrLayer.Overlay
                 color: "transparent"
+                StatusOsd {
+                    id: statusOsd
+                    bar: panel
+                    palette: shell.palette
+                }
+                Connections {
+                    target: shell.audio
+                    function onVolumeChanged() {
+                        if (panel.lastVolume >= 0 && Math.abs(shell.audio.volume - panel.lastVolume) >= .009)
+                            statusOsd.showLevel("Volume", shell.audio.volume)
+                        panel.lastVolume = shell.audio.volume
+                    }
+                    function onMutedChanged() {
+                        if (panel.lastVolume >= 0)
+                            statusOsd.showLevel(shell.audio.muted ? "Muted" : "Volume", shell.audio.volume)
+                    }
+                }
+                Process {
+                    id: brightnessReader
+                    command: ["/usr/bin/env", "brightnessctl", "-m"]
+                    stdout: StdioCollector {
+                        onStreamFinished: {
+                            const match = text.match(/([0-9]+)%/)
+                            if (!match) return
+                            const amount = Number(match[1]) / 100
+                            if (panel.lastBrightness >= 0 && Math.abs(amount - panel.lastBrightness) >= .01)
+                                statusOsd.showLevel("Brightness", amount)
+                            panel.lastBrightness = amount
+                        }
+                    }
+                }
+                Timer {
+                    interval: 800
+                    running: shell.hasBrightness
+                    repeat: true
+                    onTriggered: if (!brightnessReader.running) brightnessReader.running = true
+                }
                 readonly property color accentStart: shell.palette.start || "#7886be"
                 readonly property color accentEnd: shell.palette.end || "#933e9e"
                 function linear(channel) {
@@ -318,13 +389,22 @@ ShellRoot {
                     return position === "left" ? leftControls : position === "center" ? centerControls : rightControls
                 }
 
+                readonly property var rail: shell.barState.rail || ({})
+                readonly property bool ownsRail: !!rail.side && (Quickshell.screens.length === 1 || rail.monitor === screen.name)
+                readonly property bool leftJoin: ownsRail && rail.side === "left"
+                readonly property bool rightJoin: ownsRail && rail.side === "right"
+                readonly property int elbow: ownsRail ? rail.shoulder || 0 : 0
+                readonly property bool overlayJoin: ownsRail && panel.autoHide && revealed
+                onOverlayJoinChanged: {
+                    if (ownsRail)
+                        shell.action(overlayJoin ? "bar-show" : "bar-hide")
+                }
                 property bool revealed: false
-                readonly property bool barVisible: !shell.autoHide || revealed
-                property int openTrayMenus: 0
+                readonly property bool barVisible: !panel.autoHide || revealed
 
                 function queueHide() {
-                    if (shell.autoHide && !barHover.hovered && !edgeHover.hovered &&
-                        !quickMenu.visible && openTrayMenus === 0)
+                    if (panel.autoHide && !barHover.hovered && !edgeHover.hovered &&
+                        !quickMenu.visible)
                         hideTimer.restart()
                     else
                         hideTimer.stop()
@@ -342,7 +422,7 @@ ShellRoot {
                     id: revealStrip
                     anchors { top: parent.top; left: parent.left; right: parent.right }
                     height: 3
-                    visible: shell.autoHide
+                    visible: panel.autoHide
                     HoverHandler {
                         id: edgeHover
                         blocking: false
@@ -357,8 +437,8 @@ ShellRoot {
                 Connections {
                     target: shell
                     function onAutoHideChanged() {
-                        if (shell.autoHide) {
-                            panel.revealed = barHover.hovered || quickMenu.visible || panel.openTrayMenus > 0
+                        if (panel.autoHide) {
+                            panel.revealed = barHover.hovered || quickMenu.visible
                             panel.queueHide()
                         } else {
                             hideTimer.stop()
@@ -366,25 +446,71 @@ ShellRoot {
                     }
                 }
 
+                RailCorner {
+                    visible: panel.barVisible && panel.elbow > 0
+                    width: panel.elbow + 1
+                    height: width
+                    x: panel.leftJoin ? panel.rail.width - 1 : panel.width - (panel.rail.width || 0) - panel.elbow
+                    y: panel.barHeight - 1
+                    mirrorSide: panel.rightJoin
+                    readonly property bool last: panel.rightJoin || shell.palette.vertical === true
+                    readonly property var fills: shell.palette.fills || [shell.palette.surface || "#211c2f"]
+                    fillColor: fills[last ? fills.length - 1 : 0]
+                    edgeColor: barEdge.colors[last ? barEdge.colors.length - 1 : 0]
+                    topAlpha: barFill.alpha
+                    topEdge: barEdge.visible ? barEdge.strokeOpacity : 0
+                }
+
+                Item {
+                    anchors.fill: barBody
+                    clip: true
+                    visible: barBody.visible && !shell.hyprland && shell.blurEnabled &&
+                             !!shell.palette.blurWallpaper && shell.barPreferences.blurSize > 0
+                    Image {
+                        source: parent.visible ? shell.palette.blurWallpaper : ""
+                        asynchronous: true
+                        smooth: true
+                        x: -barBody.x
+                        width: panel.screen.width
+                        height: panel.screen.height
+                        fillMode: Image.PreserveAspectCrop
+                        sourceSize.width: Math.max(2, width / (2 * (shell.barPreferences.blurSize || 1)))
+                    }
+                }
+
                 Rectangle {
                     id: barBody
+                    // Compact the gaps on small displays without moving the centre group.
+                    readonly property int baseGap: shell.sleek ? Math.round(Math.max(4, Math.min(14, (width - 960) / 48))) : 4
+                    readonly property int extra: shell.densityStep > 0 && width < 1200 ? 0 : shell.densityStep
+                    readonly property int gap: Math.max(2, baseGap + extra * (shell.sleek ? 5 : 3))
+                    readonly property int inset: (shell.sleek ? Math.min(16, 6 + baseGap) : 10) + 4 * extra
+                    readonly property int itemGap: (shell.sleek ? 6 : 4) + 2 * extra
                     visible: panel.barVisible
                     HoverHandler {
                         id: barHover
                         blocking: false
                         onHoveredChanged: panel.queueHide()
                     }
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Math.round(parent.width * (shell.barPreferences.width || 100) / 100)
-                    height: parent.height
-                    radius: Math.min(height / 2, shell.palette.style?.barRadius ?? shell.barPreferences.rounding ?? 0)
-                    readonly property real backgroundOpacity: (shell.palette.style?.bar ?? shell.barPreferences.opacity ?? 88) / 100
+                    x: panel.leftJoin ? 0 : panel.rightJoin ? parent.width - width : Math.round((parent.width - width) / 2)
+                    readonly property int leftInset: panel.leftJoin ? panel.rail.width + panel.elbow : radius
+                    readonly property int rightInset: panel.rightJoin ? panel.rail.width + panel.elbow : radius
+                    bottomLeftRadius: panel.leftJoin ? 0 : radius
+                    bottomRightRadius: panel.rightJoin ? 0 : radius
+                    width: Math.round(parent.width * (panel.preferences.width || 100) / 100)
+                    height: panel.barHeight
+                    radius: Math.min(height / 2, shell.palette.systemRadius ?? shell.barPreferences.rounding ?? 0)
+                    readonly property real backgroundOpacity: (shell.palette.style?.bar ?? panel.preferences.opacity ?? 88) / 100
+                    readonly property real menuOpacity: quickMenu.visible && quickMenu.connected
+                        ? Math.max(.52, backgroundOpacity) : backgroundOpacity
 
                     gradient: SurfaceGradient {
+                        id: barFill
                         palette: shell.palette
                         // Hyprland skips pixels at or below the layer rule's .02 alpha cutoff.
                         alpha: shell.hyprland && shell.blurEnabled
-                               ? Math.max(.03, barBody.backgroundOpacity) : barBody.backgroundOpacity
+                               ? Math.max(.03, barBody.menuOpacity) : barBody.menuOpacity
+                        Behavior on alpha { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                     }
 
                     MouseArea {
@@ -407,28 +533,37 @@ ShellRoot {
                     GridLayout {
                         id: leftControls
                         anchors.left: parent.left
-                        anchors.leftMargin: 10
+                        anchors.leftMargin: barBody.inset
                         anchors.verticalCenter: parent.verticalCenter
                         rows: 1
-                        columnSpacing: 4
+                        columnSpacing: barBody.gap
                     }
                     GridLayout {
                         id: centerControls
                         anchors.centerIn: parent
                         rows: 1
-                        columnSpacing: 4
+                        columnSpacing: barBody.gap
                     }
                     GridLayout {
                         id: rightControls
                         anchors.right: parent.right
-                        anchors.rightMargin: 10
+                        anchors.rightMargin: barBody.inset
                         anchors.verticalCenter: parent.verticalCenter
                         rows: 1
-                        columnSpacing: 4
+                        columnSpacing: barBody.gap
                     }
 
                     Canvas {
+                        id: barEdge
                         anchors.fill: parent
+                        readonly property real railSpan: panel.ownsRail ? panel.rail.width * (panel.leftJoin ? 1 : -1) : 0
+                        readonly property int elbow: panel.elbow
+                        onElbowChanged: requestPaint()
+                        onRailSpanChanged: requestPaint()
+                        readonly property real joinWidth: quickMenu.visible && quickMenu.connected ? quickMenu.width : 0
+                        readonly property real joinX: quickMenu.joinX
+                        onJoinWidthChanged: requestPaint()
+                        onJoinXChanged: if (joinWidth) requestPaint()
                         visible: shell.barPreferences.edgeHighlight !== false
                         readonly property var colors: shell.palette.stops || [panel.accentStart, panel.accentEnd]
                         readonly property bool vertical: shell.palette.vertical === true
@@ -453,19 +588,57 @@ ShellRoot {
                             ctx.strokeStyle = stroke
                             ctx.lineWidth = 1
                             ctx.beginPath()
-                            if (rounding > 0)
+                            if (railSpan && !rounding) {
+                                // Screen edges need no frame. Keep an exposed end on shorter bars.
+                                const left = railSpan > 0
+                                const end = left ? width : 0
+                                const y = height - .5
+                                if (width < panel.width) {
+                                    const x = left ? width - .5 : .5
+                                    ctx.moveTo(x, 0)
+                                    ctx.lineTo(x, y)
+                                } else {
+                                    ctx.moveTo(end, y)
+                                }
+                                ctx.lineTo(left ? railSpan + elbow : width + railSpan - elbow, y)
+                            } else if (railSpan) {
+                                // Mirror the open path for a right-hand rail.
+                                ctx.save()
+                                if (railSpan < 0) {
+                                    ctx.translate(width, 0)
+                                    ctx.scale(-1, 1)
+                                }
+                                const r = Math.max(0, rounding - .5)
+                                const w = width - .5, h = height - .5
+                                ctx.moveTo(.5, height)
+                                ctx.lineTo(.5, r + .5)
+                                ctx.arcTo(.5, .5, r + .5, .5, r)
+                                ctx.lineTo(w - r, .5)
+                                ctx.arcTo(w, .5, w, r + .5, r)
+                                ctx.lineTo(w, h - r)
+                                ctx.arcTo(w, h, w - r, h, r)
+                                ctx.lineTo(Math.abs(railSpan) + elbow, h)
+                                ctx.restore()
+                            } else if (rounding > 0)
                                 ctx.roundedRect(.5, .5, width - 1, height - 1, rounding, rounding)
                             else
                                 ctx.rect(.5, .5, width - 1, height - 1)
                             ctx.stroke()
+                            if (joinWidth > 0)
+                                ctx.clearRect(joinX, height - 1, joinWidth, 1)
                         }
                     }
                 }
 
                 QuickMenu {
                     id: quickMenu
+                    blurEnabled: shell.hyprland && shell.blurEnabled
                     onVisibleChanged: panel.queueHide()
                     bar: panel
+                    barSurface: barBody
+                    sleek: shell.sleek
+                    densityStep: shell.densityStep
+                    edgeAlpha: barEdge.visible ? barEdge.strokeOpacity : 0
                     hyprland: shell.hyprland
                     root: shell.root
                     profile: shell.profile
@@ -489,7 +662,7 @@ ShellRoot {
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("workspaces")
                     visible: shell.showButton("workspaces")
-                    Layout.preferredHeight: panel.height
+                    Layout.preferredHeight: panel.barHeight
                     Layout.preferredWidth: Math.min(workspaceRow.width, barBody.width * .36)
                     contentWidth: workspaceRow.width
                     contentHeight: height
@@ -509,7 +682,7 @@ ShellRoot {
                         id: workspaceRow
                         visible: shell.showButton("workspaces")
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 4
+                        spacing: barBody.itemGap
 
                         Repeater {
                             model: shell.workspaces
@@ -519,15 +692,21 @@ ShellRoot {
                                 apps: modelData.key === "1" && shell.hyprland && shell.dashboard.class === "on"
                                       ? [{name: "PoeDeck", icon: shell.root + (selected ? "/workspace-logo-dark.png" : "/workspace-logo-light.png")}]
                                       : modelData.apps
+                                iconLimit: shell.barPreferences.workspaceIconLimit || 0
+                                workspaceStyle: shell.barPreferences.workspaceStyle || "classic"
                                 showApps: shell.barPreferences.appIcons !== false
-                                buttonSize: shell.buttonSize
-                                textSize: shell.textSize
-                                maximumHeight: shell.barHeight - 4
+                                buttonSize: panel.buttonSize
+                                textSize: panel.textSize
+                                maximumHeight: panel.barHeight - 4
                                 selected: shell.hyprland
                                           ? modelData.key === (shell.barState.workspaces || {}).active
                                           : !!modelData.focused
-                                poePalette: shell.palette
+                                poePalette: shell.controlPalette
                                 foreground: panel.controlInk("workspaces")
+                                onHoveredChanged: {
+                                    if (hovered) workspacePreview.open(modelData, this)
+                                    else if (workspacePreview.trigger === this) workspacePreview.scheduleClose()
+                                }
                                 onClicked: {
                                     if (shell.hyprland)
                                         Quickshell.execDetached(["/usr/bin/python3", shell.root + "/scripts/desktop.py",
@@ -540,11 +719,17 @@ ShellRoot {
                     }
                 }
 
+                WorkspacePreview {
+                    id: workspacePreview
+                    bar: panel
+                    palette: shell.palette
+                }
+
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
                     flat: true
                     foreground: panel.controlInk("dashboard")
                     parent: panel.section("dashboard")
@@ -557,10 +742,10 @@ ShellRoot {
                     onClicked: shell.dashboardAction("toggle")
                 }
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
                     flat: true
                     id: maintenanceButton
                     foreground: panel.controlInk("poedeck-update")
@@ -570,28 +755,59 @@ ShellRoot {
                     visible: shell.showButton("poedeck-update")
                     iconName: "view-refresh-symbolic"
                     text: shell.update.class === "running" ? (shell.update.text || "").trim() : ""
-                    selected: shell.update.class === "running"
-                    explanation: selected ? shell.update.tooltip : "Reload or update PoeDeck"
-                    onClicked: if (!selected) quickMenu.toggle("maintenance", maintenanceButton)
+                    readonly property bool updating: shell.update.class === "running"
+                    selected: updating || (quickMenu.visible && quickMenu.page === "maintenance")
+                    explanation: updating ? shell.update.tooltip : "Reload or update PoeDeck"
+                    onClicked: if (!updating) quickMenu.toggle("maintenance", maintenanceButton)
                 }
-                BarText {
+                ClockCapsule {
+                    id: clockCapsule
                     parent: panel.section("clock")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("clock")
                     visible: shell.showButton("clock")
-                    text: shell.clockTime
-                    Accessible.name: shell.clockDate + " " + text
-                    color: panel.controlInk("clock")
-                    dashboardPalette: shell.palette
-                    textSize: shell.textSize
-                    leftPadding: 7
-                    rightPadding: 7
+                    time: shell.clockTime
+                    date: shell.clockDate
+                    ink: panel.controlInk("clock")
+                    palette: shell.controlPalette
+                    textSize: panel.textSize
+                    buttonSize: panel.buttonSize
+                    barHeight: panel.barHeight
+                    showMedia: visible && shell.barPreferences.nowPlaying !== false
+                    availableWidth: {
+                        // Measure siblings only, so the capsule never feeds its size back into the limit.
+                        let free = barBody.width - 2 * (barBody.inset + barBody.gap)
+                        if (parent === centerControls)
+                            free -= 2 * Math.max(leftControls.implicitWidth, rightControls.implicitWidth)
+                        else
+                            free = (free - centerControls.implicitWidth) / 2
+                        for (const item of parent.children) {
+                            if (item !== clockCapsule && item.visible)
+                                free -= (item === workspaceStrip ? item.Layout.preferredWidth : item.implicitWidth) + barBody.gap
+                        }
+                        return Math.max(0, free)
+                    }
+                }
+                MediaCapsule {
+                    id: mediaCapsule
+                    parent: panel.section("now-playing")
+                    Layout.row: 0
+                    Layout.column: shell.buttonIndex("now-playing")
+                    Layout.leftMargin: 12
+                    root: shell.root
+                    palette: shell.controlPalette
+                    ink: panel.controlInk("now-playing")
+                    textSize: panel.textSize
+                    barHeight: panel.barHeight
+                    maxWidth: Math.max(140, Math.min(360, barBody.width * .28))
+                    visible: shell.barPreferences.nowPlaying !== false && shell.showButton("now-playing") && !!player
+                    onClicked: quickMenu.toggle("media", mediaCapsule)
                 }
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
                     flat: true
                     foreground: panel.controlInk("notifications")
                     parent: panel.section("notifications")
@@ -605,10 +821,10 @@ ShellRoot {
                     onClicked: shell.action("notifications")
                 }
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
                     flat: true
                     parent: panel.section("system-updates")
                     Layout.row: 0
@@ -628,10 +844,11 @@ ShellRoot {
                     }
                 }
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
+                    actionable: false
                     readonly property var battery: shell.battery
                     flat: true
                     foreground: panel.controlInk("battery")
@@ -644,10 +861,10 @@ ShellRoot {
                     explanation: "Battery " + text
                 }
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
                     id: profileButton
                     flat: true
                     foreground: panel.controlInk("profile")
@@ -658,23 +875,28 @@ ShellRoot {
                     iconName: "power-profile-" + (shell.profile.name || "balanced") + "-symbolic"
                     explanation: shell.profile.name ? "Power profile: " + shell.profile.name : "Power profile"
                     selected: quickMenu.visible && quickMenu.page === "profiles"
-                    onClicked: quickMenu.toggle("profiles", profileButton)
+                    onClicked: {
+                        shell.profileError = ""
+                        quickMenu.toggle("profiles", profileButton)
+                    }
                 }
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
                     flat: true
                     foreground: panel.controlInk("volume")
                     parent: panel.section("volume")
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("volume")
-                    visible: shell.showButton("volume") && shell.audio !== null
+                    visible: shell.showButton("volume") && (shell.audio !== null || !!Pipewire.defaultAudioSource)
                     iconName: shell.audio && shell.audio.muted ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic"
                     text: shell.audio && !shell.audio.muted ? Math.round(shell.audio.volume * 100) + "%" : ""
                     explanation: shell.audio && shell.audio.muted ? "Volume muted" : "Volume " + text
-                    onClicked: shell.action("volume")
+                    id: audioButton
+                    selected: quickMenu.visible && quickMenu.page === "audio"
+                    onClicked: quickMenu.toggle("audio", audioButton)
                     WheelHandler {
                         onWheel: event => {
                             if (shell.audio)
@@ -687,22 +909,32 @@ ShellRoot {
                     Layout.row: 0
                     Layout.column: shell.buttonIndex("tray")
                     visible: shell.showButton("tray")
-                    spacing: 4
+                    spacing: barBody.itemGap
                     Repeater {
                         model: shell.showButton("tray") ? SystemTray.items : []
                         delegate: Item {
                             id: tray
+                            readonly property bool activeMenu: quickMenu.visible && quickMenu.trigger === tray
+                            Component.onDestruction: if (quickMenu.trigger === tray) quickMenu.close()
                             required property var modelData
-                            implicitWidth: shell.buttonSize
+                            implicitWidth: panel.buttonSize
                             implicitHeight: shell.buttonHeight
                             Rectangle {
                                 anchors.fill: parent
-                                radius: shell.palette.style?.button ?? 8
-                                visible: shell.palette.buttons?.custom === true
-                                gradient: SurfaceGradient {
+                                radius: shell.sleek ? height / 2 : (shell.palette.style?.button ?? 8)
+                                readonly property color ink: panel.controlInk("tray")
+                                readonly property bool lit: trayPointer.pressed || tray.activeMenu || trayPointer.containsMouse
+                                color: ink
+                                border.width: 1
+                                border.color: ink
+                                opacity: lit ? .27 : .07
+                                Behavior on opacity { NumberAnimation { duration: 350; easing.type: Easing.OutQuint } }
+                                gradient: shell.palette.buttons?.custom ? trayGradient : null
+                                SurfaceGradient {
+                                    id: trayGradient
                                     palette: ({
                                         vertical: shell.palette.buttons?.vertical,
-                                        fills: trayPointer.pressed || trayMenu.visible ? shell.palette.buttons?.selected
+                                        fills: trayPointer.pressed || tray.activeMenu ? shell.palette.buttons?.selected
                                                : trayPointer.containsMouse ? shell.palette.buttons?.hover
                                                : shell.palette.buttons?.normal
                                     })
@@ -710,25 +942,14 @@ ShellRoot {
                             }
                             IconImage {
                                 anchors.centerIn: parent
-                                implicitSize: shell.iconSize
+                                implicitSize: panel.iconSize
                                 source: shell.trayIcon(tray.modelData)
-                            }
-                            QsMenuAnchor {
-                                id: trayMenu
-                                onVisibleChanged: {
-                                    panel.openTrayMenus += visible ? 1 : -1
-                                    panel.queueHide()
+                                layer.enabled: shell.sleek && String(source).includes("/icons/lucide/")
+                                layer.effect: MultiEffect {
+                                    colorization: 1
+                                    colorizationColor: (trayPointer.containsMouse || tray.activeMenu) && shell.palette.buttons?.custom
+                                                       ? shell.palette.buttons.ink : panel.controlInk("tray")
                                 }
-                                Component.onDestruction: {
-                                    if (visible) {
-                                        panel.openTrayMenus -= 1
-                                        panel.queueHide()
-                                    }
-                                }
-                                menu: tray.modelData.menu
-                                anchor.item: tray
-                                anchor.edges: Edges.Bottom
-                                anchor.gravity: Edges.Bottom
                             }
                             MouseArea {
                                 anchors.fill: parent
@@ -739,11 +960,11 @@ ShellRoot {
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                                 onClicked: event => {
                                     const item = tray.modelData
-                                    const settingsApplet = /^(nm-applet|networkmanager|blueman)([-.]|$)/i.test(item.id)
+                                    const page = shell.trayPage(item)
                                     if (event.button === Qt.MiddleButton)
                                         item.secondaryActivate()
-                                    else if (item.hasMenu && (event.button === Qt.RightButton || item.onlyMenu || settingsApplet))
-                                        trayMenu.open()
+                                    else if (item.hasMenu && (page !== "tray" || item.onlyMenu || event.button === Qt.RightButton))
+                                        quickMenu.toggle(page, tray)
                                     else if (event.button === Qt.LeftButton)
                                         item.activate()
                                 }
@@ -756,10 +977,10 @@ ShellRoot {
                     }
                 }
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
                     id: sidebarButton
                     flat: true
                     foreground: panel.controlInk("menu")
@@ -772,10 +993,10 @@ ShellRoot {
                     onClicked: quickMenu.toggle("sidebar", sidebarButton)
                 }
                 BarButton {
-                    buttonSize: shell.buttonSize
-                    textSize: shell.textSize
-                    maximumHeight: shell.barHeight - 4
-                    poePalette: shell.palette
+                    buttonSize: panel.buttonSize
+                    textSize: panel.textSize
+                    maximumHeight: panel.barHeight - 4
+                    poePalette: shell.controlPalette
                     id: powerButton
                     flat: true
                     foreground: panel.controlInk("session-power")

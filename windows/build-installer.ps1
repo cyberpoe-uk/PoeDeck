@@ -54,7 +54,10 @@ try {
     foreach ($dll in $crtFiles) {
         Copy-Item -LiteralPath $dll.FullName -Destination $publish
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination $publish
+    $repo = Split-Path -Parent $PSScriptRoot
+    foreach ($notice in @('LICENSE', 'NOTICE', 'LICENSE.PoeDash', 'LICENSE.PoeDeploy')) {
+        Copy-Item -LiteralPath (Join-Path $repo $notice) -Destination $publish
+    }
 
     foreach ($required in @('PoeDeck.exe', 'PoeDeck.dll', 'Microsoft.UI.Xaml.dll', 'coreclr.dll')) {
         if (!(Test-Path -LiteralPath (Join-Path $publish $required) -PathType Leaf)) {

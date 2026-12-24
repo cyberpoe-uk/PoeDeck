@@ -13,7 +13,9 @@ mapping. Git hashes change when paths and parent histories are filtered.
 
 The embedded dashboard's earlier SOURCE.md attributed its import to commit
 `6f2d9cea87354888cd26662dc3ad6e665dd9cd73`. That upstream attribution is retained
-here. Original copyright notices are preserved in LICENSE and LICENSE.PoeDeploy.
+here. The original MIT notices are preserved in LICENSE.PoeDash and LICENSE.PoeDeploy.
+On 2026-12-24 the combined PoeDeck project adopted GPL-3.0-only for Linux and
+Windows. Earlier MIT releases retain their terms. See NOTICE for component licences.
 Calendar dependencies retain their licences and source notices under
 `shared/calendar-vendor/`.
 

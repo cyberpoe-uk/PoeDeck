@@ -43,6 +43,14 @@ class RailLauncher(unittest.TestCase):
         self.assertIsNone(self.select((10, '1'), (0, '1')))
         self.assertIsNone(self.select((10, '1'), (1, '')))
 
+    def test_group_shortcut_selects_pinned_app_with_filtered_index(self, theme):
+        with patch.object(app_launcher.subprocess, 'run', side_effect=[
+                CompletedProcess([], 11, ''), CompletedProcess([], 0, '0')]) as run:
+            action = app_launcher.choose(Path('.'), self.apps, {'two.desktop'})
+        self.assertEqual(action, ('launch', 'two.desktop'))
+        self.assertIn('Editor', run.call_args_list[1].kwargs['input'])
+        self.assertEqual(run.call_args_list[1].kwargs['input'].count('\n'), 1)
+
 
 class LauncherPalette(unittest.TestCase):
     def test_reload_palette_for_each_open_without_wallpaper_file(self):
@@ -50,10 +58,12 @@ class LauncherPalette(unittest.TestCase):
                 {'start': '#123456', 'end': '#654321', 'surface': '#010203'},
                 {'start': '#ff8844', 'end': '#776655', 'surface': '#ffffff'}]):
             first, second = [app_launcher.theme_args(Path('.')) for _ in range(2)]
-        for args, colors in [(first, ['#123456', '#654321', '#010203']),
-                             (second, ['#ff8844', '#776655', '#ffffff'])]:
+        for args, colors in [(first, ['#123456', '#010203']),
+                             (second, ['#ff8844', '#ffffff'])]:
             rules = args[args.index('-theme-str') + 1]
             self.assertIn('linear-gradient', rules)
             self.assertNotIn('url(', rules)
+            self.assertNotIn('#654321', rules)
+            self.assertNotIn('#776655', rules)
             for color in colors:
                 self.assertIn(color, rules)

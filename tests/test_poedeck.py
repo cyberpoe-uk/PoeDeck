@@ -274,11 +274,11 @@ class Installation(unittest.TestCase):
         self.assertEqual(sidebar.read_text(), 'Different sidebar format\n')
         self.assertEqual(wallpaper.read_text(), 'Different wallpaper script\n')
 
-    def test_apt_update_keeps_previous_ml4w_palette_integration(self):
+    def test_apt_install_and_update_leave_ml4w_palette_alone(self):
         with patch.object(poedeck, 'apt_platform', return_value=True), \
                 patch.object(poedeck, 'restore_ml4w_palette') as restore:
             self.install()
-            restore.assert_called_once_with(self.root, activate=False, default_two_color=True)
+            restore.assert_not_called()
             manifest_path = self.root / 'install.json'
             manifest = json.loads(manifest_path.read_text())
             # Earlier button updates could write false even for an integrated install.
@@ -287,8 +287,8 @@ class Installation(unittest.TestCase):
             self.args.no_integrate = True
             restore.reset_mock()
             self.install()
-            restore.assert_called_once_with(self.root, activate=True, default_two_color=False)
-            self.assertTrue(json.loads(manifest_path.read_text())['ml4w_palette_integration'])
+            restore.assert_not_called()
+            self.assertFalse(json.loads(manifest_path.read_text())['ml4w_palette_integration'])
 
     def test_recovers_legacy_provenance_from_successful_update_log(self):
         from dashboard_install import installation_details
@@ -320,6 +320,8 @@ class Installation(unittest.TestCase):
         for is_apt in (False, True):
             with self.subTest(apt=is_apt), patch.object(poedeck, 'apt_platform', return_value=is_apt):
                 self.install()
+                for notice in ('LICENSE', 'NOTICE', 'LICENSE.PoeDash', 'LICENSE.PoeDeploy'):
+                    self.assertEqual((self.root / notice).read_bytes(), (poedeck.SOURCE / notice).read_bytes())
                 for asset in assets:
                     self.assertEqual((self.root / asset).read_bytes(),
                                      (poedeck.SOURCE / 'assets' / asset).read_bytes())
@@ -386,7 +388,7 @@ class Installation(unittest.TestCase):
         self.assertTrue((self.root / 'scripts/dashboard_native.py').is_file())
         launcher = self.home / '.local/share/applications/poedeck-settings.desktop'
         self.assertIn('display-settings.py', launcher.read_text())
-        self.assertIn('Name=PoeDeck Settings', launcher.read_text())
+        self.assertIn('Name=PoeDeck Control Hub', launcher.read_text())
         self.assertTrue((self.root / 'scripts/workspace.py').stat().st_mode & 0o111)
         self.assertEqual((self.root / 'dashboard-id').read_text(), 'poedeck\n')
         self.assertEqual((self.home / '.config/poedeploy/dashboard').read_text(), 'poedeck\n')

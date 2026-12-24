@@ -53,10 +53,8 @@ For the same stable code as the website installer, check out a
 - **Daily tools** — Seek directly on the player waveform, view Thunderbird events,
   and keep favourite apps in a card or the Apps rail.
 - **Appearance** — Set card colours, transparency, corner radius, fonts, spacing,
-  and clock layout. The PoeDeck card shows the installed version and source and
-  lets supported ML4W setups choose a classic or two-colour wallpaper palette.
-  The installer defaults to two-colour when ML4W supports it and no palette
-  preference is saved. ML4W manages its own Matugen installation.
+  and clock layout. Open Control Hub → Appearance → Colours & transparency
+  for glass cards and dashboard blur. Active controls use one wallpaper accent.
 
 <p align="center">
   <img src="assets/screenshots/edit-menu.png" alt="PoeDeck Edit menu with Appearance, Decks and layouts, and Cards settings" width="774">
@@ -136,11 +134,12 @@ centre as a fallback. An existing notification service keeps ownership.
 The installer includes Rofi with a PoeDeck theme. The external app launcher
 can use an existing Walker installation if Rofi is unavailable.
 
-Use **Sidebar → Wallpapers** to browse a local folder, apply a wallpaper and
-choose two colours, one colour, or keep the current colours. PoeDeck restores
-the selected wallpaper at login. PoeDeck can start `awww` or `swww` on Hyprland
-and uses `swaybg` when neither is available. Matugen supplies the base colours
-where packaged, and PoeDeck derives the gradient from the wallpaper. Use
+Use **Sidebar → Wallpapers** to browse a local folder and select a wallpaper.
+PoeDeck restores it at login and uses one accent for controls and highlights.
+PoeDeck can start `awww` or `swww` on Hyprland and uses `swaybg` when neither
+is available. GIF wallpapers use `awww` or `swww`; video wallpapers use
+`mpvpaper` when installed. FFmpeg extracts a frame for the video palette.
+Matugen supplies the base colours where packaged. Use
 **Sidebar → Capture screen region** to save a screenshot under
 `~/Pictures/Screenshots` and copy it to the clipboard. Find app search on the
 app rail. Click a result to open it or right-click to pin or unpin it.
@@ -174,5 +173,12 @@ supported integrations.
 
 Run the unit tests with `python3 -m unittest discover -s tests -v`. See the
 [feature guide](FEATURES.md) for GTK and Wayland checks and [source
-provenance](SOURCE.md) for project history and attribution. PoeDeck is available
-under the [MIT licence](LICENSE).
+provenance](SOURCE.md) for project history and attribution.
+
+## Licence
+
+PoeDeck for Linux and Windows is distributed under the
+[GNU General Public License version 3 only](LICENSE) (`GPL-3.0-only`).
+See [NOTICE](NOTICE) for attribution, earlier MIT terms and third-party
+exceptions. When distributing binaries, provide corresponding source for
+the exact build, including build and installation scripts.

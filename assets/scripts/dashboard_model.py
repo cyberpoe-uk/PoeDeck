@@ -124,13 +124,15 @@ APP_RAIL_POSITION_SIZES = {
     'right': ('app_rail_width', 'recent_icon_size'),
     'bottom': ('app_rail_bottom_width', 'app_rail_bottom_height', 'recent_icon_size'),
 }
-DEFAULT_APPEARANCE = {'rail_indicator': 'glow', 'dashboard_blur': 'off', 'workspace_radius': 0,
+DEFAULT_APPEARANCE = {'card_glass': True, 'rail_indicator': 'glow', 'dashboard_blur': 'off', 'workspace_radius': 0,
                       'theme_mode': 'dark', 'text_colour': 'auto', 'card_radius': 10, 'scale': 1.0, 'opacity': .70, 'font_size': 14, 'spacing': 10, 'graphs': True,
                       'history_minutes': 15, 'snap': True, 'grid_size': 12,
                       'recent_text_size': 14, 'recent_icon_size': 40, 'show_recent_apps': True, 'app_rail_mode': 'recent',
                       'app_rail_position': 'left', 'app_rail_width': 116, 'app_rail_position_sizes': {},
                       'app_rail_bottom_width': 100, 'app_rail_bottom_height': 104, 'app_rail_alignment': 'start',
                       'app_rail_show_names': True, 'app_rail_show_workspaces': True, 'app_rail_show_empty_workspaces': False, 'app_rail_standalone': False, 'app_rail_blur': False, 'app_tile_opacity': 1.0, 'app_rail_effect': 'highlight',
+                      'app_rail_sleek': True, 'app_rail_density': 'comfortable', 'app_rail_radius': 16,
+                      'app_rail_edge': True, 'app_rail_transparent_border': True, 'app_rail_workspace_text': 14,
                       'app_rail_heading_radius': 11, 'app_tile_radius': 6, 'favorite_icon_effect': 'none', 'app_rail_opacity': None,
                       'font_family': DEFAULT_FONT, 'clock_font_family': '', **CLOCK_DEFAULTS, **CARD_EDGE_DEFAULTS}
 
@@ -391,6 +393,8 @@ def validate_profiles(data, legacy_rail_pins=()):
                 or any(app not in favorites or name not in groups for app, name in assignments.items())):
             raise ValueError('Invalid Favorite Apps rows')
         appearance = profile.get('appearance', {})
+        if type(appearance.setdefault('card_glass', True)) is not bool:
+            raise ValueError('Invalid glass card setting')
         for dimension in ('dashboard_width','dashboard_height'):
             if not number(appearance.get(dimension,100),40,100):
                 raise ValueError('Dashboard width and height must be between 40 and 100 percent')
@@ -404,6 +408,15 @@ def validate_profiles(data, legacy_rail_pins=()):
             raise ValueError('Unknown text colour mode')
         appearance.setdefault('scale', 1.0)
         appearance.setdefault('show_recent_apps', True)
+        for key in ('app_rail_sleek', 'app_rail_edge', 'app_rail_transparent_border'):
+            if type(appearance.setdefault(key, DEFAULT_APPEARANCE[key])) is not bool:
+                raise ValueError('Invalid rail appearance switch')
+        if appearance.setdefault('app_rail_density', 'comfortable') not in ('compact', 'comfortable', 'spacious'):
+            raise ValueError('Invalid rail density')
+        for key, low, high in (('app_rail_radius', 0, 64), ('app_rail_workspace_text', 1, 54)):
+            value = appearance.setdefault(key, DEFAULT_APPEARANCE[key])
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError('Invalid rail appearance size')
         rail_mode = appearance.setdefault('app_rail_mode', 'recent')
         if rail_mode == 'pinned':
             rail_mode = appearance['app_rail_mode'] = 'favorites'
@@ -560,6 +573,67 @@ def validate(data, *, legacy_rail_pins=()):
     if not isinstance(expected, list) or any(not isinstance(p, str) or not p.startswith('/') for p in expected):
         raise ValueError('Expected shares must be absolute mount paths')
     return data
+
+
+class LayoutGuard:
+    """Protect the pair of Hub files until the new layout survives a main-loop grace period."""
+    files = ('dashboard.json', 'bar-preferences.json')
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.path = self.root / 'state' / 'pending-layout.json'
+
+    def arm(self):
+        if self.path.exists():
+            return
+        snapshot = {}
+        for name in self.files:
+            path = self.root / name
+            if path.exists():
+                snapshot[name] = json.loads(path.read_text())
+            else:
+                snapshot[name] = None
+        atomic_json(self.path, snapshot)
+
+    def confirm(self):
+        self.path.unlink(missing_ok=True)
+        return False
+
+    def recover(self):
+        if not self.path.exists():
+            return False
+        saved = read_json(self.path)
+        if not isinstance(saved, dict) or set(saved) != set(self.files):
+            self.path.rename(self.path.with_suffix('.invalid'))
+            return False
+        # Preserve the interrupted edit for inspection before restoring either file.
+        failed = {name: read_json(self.root / name) for name in self.files}
+        atomic_json(self.path.with_name('interrupted-layout.json'), failed)
+        for name in self.files:
+            if saved[name] is None:
+                (self.root / name).unlink(missing_ok=True)
+            else:
+                atomic_json(self.root / name, saved[name])
+        self.confirm()
+        return True
+
+    def interrupted(self):
+        value = read_json(self.path.with_name('interrupted-layout.json'))
+        return value if isinstance(value, dict) and set(value) == set(self.files) else None
+
+    def retry(self):
+        value = self.interrupted()
+        if value is None:
+            raise ValueError('No interrupted layout is available')
+        if value['dashboard.json'] is not None:
+            validate(deepcopy(value['dashboard.json']))
+        self.arm()
+        for name in self.files:
+            if value[name] is None:
+                (self.root / name).unlink(missing_ok=True)
+            else:
+                atomic_json(self.root / name, value[name])
+        return value
 
 
 class Settings:

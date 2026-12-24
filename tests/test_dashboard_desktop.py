@@ -145,6 +145,15 @@ class RecentApplications(unittest.TestCase):
 
 
 class Workspaces(unittest.TestCase):
+    def test_corner_clearance_uses_tighter_gap_and_handles_missing_settings(self):
+        for value, expected in [('3 3 3 3', (3, 3)), ('6 2 0 8', (6, 2)), ('0', (0, 0)),
+                                ('4 6', (4, 4)), ('8 3 0', (3, 3))]:
+            with patch.object(desktop, 'call', return_value=json.dumps({'css': value})):
+                self.assertEqual(desktop.corner_gaps(), dict(zip(('left', 'right'), expected)))
+        with patch.object(desktop, 'call', side_effect=OSError()):
+            self.assertEqual(desktop.corner_gaps(), {})
+
+
     def test_current_workspace_and_open_apps_exclude_special_workspaces(self):
         apps = {'firefox.desktop': app('firefox'), 'code.desktop': app('code')}
         windows = [
@@ -181,6 +190,23 @@ class Workspaces(unittest.TestCase):
 
 
 class Activation(unittest.TestCase):
+    def test_spotify_follows_manual_activation_except_on_the_dashboard(self):
+        for workspace, disabled, move in [(3, False, True), (1, False, False), (1, True, True), (2, False, False)]:
+            with self.subTest(workspace=workspace, disabled=disabled), tempfile.TemporaryDirectory() as tmp:
+                if disabled:
+                    (Path(tmp) / 'disabled').touch()
+                existing = dict(window('spotify'), workspace={'id': 2})
+                with patch.object(desktop, 'ROOT', Path(tmp)), patch.object(desktop, 'clients', return_value=[existing]), \
+                     patch.object(desktop, 'call', return_value=json.dumps({'id': workspace})), \
+                     patch.object(desktop, 'hypr_eval', return_value=True) as dispatch, \
+                     patch.object(desktop, 'start') as start, patch.object(desktop, 'remember'):
+                    desktop.launch(app('spotify'))
+                start.assert_not_called()
+                self.assertEqual(dispatch.call_count, 2 if move else 1)
+                if move:
+                    self.assertIn(f'workspace = "{workspace}"', dispatch.call_args_list[0].args[0])
+                self.assertIn('focus({window = "address:0x123"', dispatch.call_args.args[0])
+
     def test_existing_window_is_focused_without_launching_a_duplicate(self):
         with patch.object(desktop, 'clients', return_value=[window('firefox')]), \
                 patch.object(desktop, 'call', return_value='ok') as command, \

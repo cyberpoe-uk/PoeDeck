@@ -83,7 +83,7 @@ def build_editor(root, page, prefs, refresh, wallpaper, linked, set_linked, base
             cr.set_font_size(13)
             cr.move_to(x+21, 29)
             cr.show_text(names[theme[variant]])
-            for j, role in enumerate(('accent', 'secondary', 'muted', 'border')):
+            for j, role in enumerate(('accent', 'muted', 'border')):
                 paint(role)
                 rounded_path(cr, x+21+j*31, 37, 26, 7, 3)
                 cr.fill()
@@ -103,6 +103,8 @@ def build_editor(root, page, prefs, refresh, wallpaper, linked, set_linked, base
     editor.set_active_id(mode)
     swatches = {}
     for role in themes.ROLES:
+        if role == 'secondary':
+            continue
         widget = Gtk.Button()
         widget.get_accessible().set_name('Edit ' + role)
         sample = Gtk.DrawingArea(width_request=25, height_request=18)
@@ -149,7 +151,7 @@ def build_editor(root, page, prefs, refresh, wallpaper, linked, set_linked, base
             return
         theme['keep'] = [k for k, checkbox in keep_controls.items() if checkbox.get_active()]
         refresh()
-    for index, (key, title) in enumerate(themes.OVERRIDES.items()):
+    for index, (key, title) in enumerate((k, v) for k, v in themes.OVERRIDES.items() if k not in ('rail', 'gradient', 'buttons', 'geometry')):
         item = Gtk.CheckButton(label=title)
         keep_controls[key] = item
         item.connect('toggled', keep_changed, key)

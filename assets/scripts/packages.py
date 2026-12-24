@@ -520,7 +520,13 @@ def repository_buttons(sources, current, styles=None):
                   'background-color: #829aff66; border: 0px 0px 2px; border-color: #ffad42;'
                   if selected else 'background-color: #829aff18;',
                   '}', f'{widget} hover {{ background-color: #829aff55; }}']
-        if styles:
+        if styles and styles.get('flat'):
+            accent, ink = styles['selected'][0], styles['activeInk']
+            background = accent if selected else 'transparent'
+            text = ink if selected else styles['ink']
+            rules.append(f'{widget} {{ background-color: {background}; text-color: {text}; border: 0px; }}')
+            rules.append(f'{widget} hover {{ background-color: {accent}; text-color: {ink}; }}')
+        elif styles:
             from surface_theme import button_css
             state = 'selected' if selected else 'normal'
             rules.append(f"{widget} {{ background-image: {button_css(styles, state)}; text-color: {styles['ink']}; }}")

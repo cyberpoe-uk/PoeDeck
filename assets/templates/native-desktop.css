@@ -119,3 +119,15 @@ menu menuitem:hover, popover modelbutton:hover, .poedeck-notifications button:ho
 .poedeck-notifications button:active {
     background: @SELECTED@;
 }
+
+.poedeck-quicklauncher-panel button, .poedeck-notifications button {
+    border-color: transparent;
+    border-radius: 999px;
+    box-shadow: none;
+}
+.poedeck-quicklauncher-panel button:hover label, .poedeck-quicklauncher-panel button.selected label,
+.poedeck-quicklauncher-panel button:active label, .poedeck-quicklauncher-panel button:checked label,
+.poedeck-notifications button:hover label, .poedeck-notifications button:active label,
+menu menuitem:hover label, popover modelbutton:hover label {
+    color: @ACTIVE_TEXT@;
+}

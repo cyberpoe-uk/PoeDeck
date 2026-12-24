@@ -90,11 +90,12 @@ def applications():
                 argv = shlex.split(entry.get('Exec', ''))
                 if argv and Path(argv[0]).name not in ('env', 'flatpak', 'sh', 'bash'):
                     aliases.add(Path(argv[0]).name.casefold())
-                if 'spotify-launcher' in aliases:
+                if aliases & {'spotify-launcher', 'com.spotify.client'}:
                     aliases.add('spotify')
                 result[identifier] = {'id': identifier, 'name': entry['Name'],
                     'icon': entry.get('Icon') or 'application-x-executable',
                     'path': str(path), 'aliases': aliases - {''},
+                    'categories': [name for name in entry.get('Categories', '').split(';') if name],
                     'calendar': 'Calendar' in entry.get('Categories', '').split(';')}
             except (OSError, UnicodeError, ValueError, KeyError, configparser.Error):
                 continue
@@ -273,12 +274,38 @@ def hypr_eval(code):
         return False
 
 
+def bring_spotify_here(window, address):
+    """Explicit activation follows the user. Never move a window onto the dashboard."""
+    try:
+        active = workspace_key(json.loads(call('hyprctl', 'activeworkspace', '-j')))
+        if not active or active == workspace_key(window.get('workspace') or {}):
+            return
+        if active == '1' and not (ROOT / 'disabled').exists():
+            return  # Focusing the existing window switches to its regular workspace.
+        target = json.dumps(active, ensure_ascii=False)
+        move = ('hl.dispatch(hl.dsp.window.move({window = hl.get_window("address:' + address +
+                '"), workspace = ' + target + ', silent = true}))')
+        if not hypr_eval(move):
+            call('hyprctl', 'dispatch', 'movetoworkspacesilent', active + ',address:' + address)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # Focus the existing window even if moving it was unavailable.
+
+
 def focus(app):
     for window in sorted(clients(), key=lambda item: item.get('focusHistoryID', 100000)):
         classes = {window.get('class', '').casefold(), window.get('initialClass', '').casefold()}
         address = window.get('address', '')
         if classes & app['aliases'] and re.fullmatch(r'0x[0-9a-fA-F]+', address):
-            return hypr_eval('hl.dispatch(hl.dsp.focus({window = "address:' + address + '"}))')
+            if 'spotify' in app['aliases']:
+                bring_spotify_here(window, address)
+            if hypr_eval('hl.dispatch(hl.dsp.focus({window = "address:' + address + '"}))'):
+                return True
+            if 'spotify' in app['aliases']:
+                try:
+                    return call('hyprctl', 'dispatch', 'focuswindow', 'address:' + address) == 'ok'
+                except (OSError, subprocess.SubprocessError):
+                    return False
+            return False
     return False
 
 
@@ -421,16 +448,32 @@ def record_focus_usage(identifier):
         return counts
 
 
+def corner_gaps():
+    """Compositor gaps exclude window borders. Expand CSS shorthand to both upper corners."""
+    try:
+        option = json.loads(call('hyprctl', '-j', 'getoption', 'general:gaps_out'))
+        values = [max(0, int(v)) for v in str(option.get('css', option.get('int', 0))).split()]
+        if 1 <= len(values) <= 4:
+            top = values[0]
+            right = values[1] if len(values) > 1 else top
+            left = values[3] if len(values) == 4 else right
+            return {'left': min(top, left), 'right': min(top, right)}
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        pass
+    return {}
+
+
 def listen():
     previous, indexed = None, 0
     apps, catalog = {}, []
     focused = None
     usage = record_focus_usage(None)
+    gaps = {}
     def emit():
         nonlocal previous, indexed, apps, catalog, focused, usage
         if time.monotonic() - indexed > 30 or not apps:
             apps, indexed = applications(), time.monotonic()
-            catalog = [{key: app[key] for key in ('id', 'name', 'icon')}
+            catalog = [{key: app[key] for key in ('id', 'name', 'icon', 'categories')}
                        for app in sorted(apps.values(), key=lambda item: item['name'].casefold())]
         windows = clients()
         active = next((window for window in windows if window.get('focusHistoryID') == 0), {})
@@ -443,11 +486,12 @@ def listen():
         running = sorted({app['id'] for window in windows if
                           (app := match_app(apps, window.get('initialClass', ''), window.get('class', '')))})
         data = json.dumps({**app_lists(apps, windows), 'catalog': catalog, 'usage': usage, 'running': running,
-                           'workspaces': workspace_strip(apps, windows)})
+                           'cornerGaps': gaps, 'workspaces': workspace_strip(apps, windows)})
         if data != previous:
             print(data, flush=True)
             previous = data
     while True:
+        gaps = corner_gaps()
         emit()
         try:
             environment = hyprland_environment()
@@ -465,12 +509,16 @@ def listen():
                         buffer += chunk.decode(errors='replace')
                         lines = buffer.split('\n')
                         buffer = lines.pop()
-                        events = ('activewindow', 'activewindowv2', 'openwindow', 'closewindow',
+                        if any(line.startswith('configreloaded>>') for line in lines):
+                            gaps = corner_gaps()
+                        events = ('configreloaded', 'activewindow', 'activewindowv2', 'openwindow', 'closewindow',
                                   'workspace', 'workspacev2', 'movewindow', 'movewindowv2',
                                   'focusedmon', 'focusedmonv2', 'renameworkspace', 'createworkspace',
                                   'createworkspacev2', 'destroyworkspace', 'destroyworkspacev2')
                         if not any(line.partition('>>')[0] in events for line in lines):
                             continue
+                    else:
+                        gaps = corner_gaps()
                     emit()
         except (OSError, KeyError):
             pass
@@ -479,7 +527,7 @@ def listen():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('listen', 'recent', 'recent-clean', 'launch', 'pin', 'pin-add', 'pin-remove', 'pin-swap', 'media', 'calendar', 'launcher', 'workspace'))
+    parser.add_argument('action', choices=('listen', 'recent', 'recent-clean', 'launch', 'pin', 'pin-add', 'pin-remove', 'pin-swap', 'media', 'spotify', 'calendar', 'launcher', 'workspace'))
     parser.add_argument('identifier', nargs='?')
     parser.add_argument('target', nargs='?')
     parser.add_argument('--root', type=Path, default=ROOT)
@@ -537,6 +585,11 @@ def main():
         values = change_pin(args.identifier, args.action.removeprefix('pin-'), args.target)
         print(json.dumps([{key: apps[item][key] for key in ('id', 'name', 'icon')}
                           for item in values if item in apps]))
+    elif args.action == 'spotify':
+        spotify = match_app(apps, 'spotify', 'spotify-launcher', 'com.spotify.client')
+        if not spotify:
+            raise RuntimeError('Spotify is not installed.')
+        launch(spotify)
     elif args.action == 'media':
         open_player(apps)
     else:

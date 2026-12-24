@@ -27,19 +27,18 @@ except (ImportError, ValueError):
     GtkLayerShell = None
 
 ROOT = Path(__file__).resolve().parents[1]
+VIDEO_WALLPAPERS = {'.mp4', '.webm', '.mkv', '.mov'}
 DESKTOP = 'org.poedeck.Desktop'
 NOTIFICATIONS = 'org.freedesktop.Notifications'
 NOTIFICATION_PATH = '/org/freedesktop/Notifications'
 DESKTOP_PATH = '/org/poedeck/Desktop'
 PRIMARY_OWNER = 1
 DO_NOT_QUEUE = 4
-PALETTE_MODES = {'two-color': 'Two colours', 'single-color': 'One colour', 'keep': 'Keep current colours'}
 API = f"""<node>
   <interface name="{DESKTOP}">
     <method name="ToggleNotifications"><arg type="b" direction="out"/></method>
     <method name="NotificationStatus"><arg type="u" direction="out"/><arg type="b" direction="out"/></method>
     <method name="SetWallpaper"><arg type="s" direction="in"/></method>
-    <method name="SetPaletteMode"><arg type="s" direction="in"/></method>
     <signal name="NotificationStatusChanged"><arg type="u"/><arg type="b"/></signal>
   </interface>
   <interface name="{NOTIFICATIONS}">
@@ -66,8 +65,8 @@ def read_state(path):
         return {}
 
 
-def colors_for_image(pixbuf, single_color=False):
-    """Find prominent wallpaper hues and derive a readable PoeDeck palette."""
+def colors_for_image(pixbuf):
+    """Find the dominant wallpaper hue and derive a readable PoeDeck palette."""
     rgb = pixbuf.get_pixels()
     width, height = pixbuf.get_width(), pixbuf.get_height()
     stride, channels = pixbuf.get_rowstride(), pixbuf.get_n_channels()
@@ -81,11 +80,6 @@ def colors_for_image(pixbuf, single_color=False):
             if saturation >= .20 and value >= .22:
                 buckets[int(hue * 24) % 24] += saturation * value
     first = buckets.most_common(1)[0][0] if buckets else 17
-    second = next((key for key, _ in buckets.most_common() if 4 <= (key - first) % 24 <= 20),
-                  (first + 5) % 24)
-    if single_color:
-        second = first
-
     def color(key, saturation, value):
         return '#' + ''.join(f'{round(channel * 255):02x}'
                              for channel in colorsys.hsv_to_rgb((key + .5) / 24, saturation, value))
@@ -101,11 +95,7 @@ def colors_for_image(pixbuf, single_color=False):
 
     return {**strip, 'accent': color(first, .30, .99), 'background': color(first, .24, .08),
             'card': color(first, .21, .14), 'foreground': '#f4effa', 'muted': '#a29aaf',
-            'secondary': color(second, .22, .91), 'border': color(first, .23, .34),
-            'button_primary': color(first, .38, .78), 'button_secondary': color(second, .30, .85),
-            'button_tertiary': color(second, .46, .87),
-            'wallpaper_gradient_start': color(first, .56, .75),
-            'wallpaper_gradient_end': color(second, .59, .67)}
+            'border': color(first, .23, .34)}
 
 
 @dataclass
@@ -292,7 +282,7 @@ class Desktop:
         path = Path(filename).expanduser().resolve(strict=True)
         if not path.is_file():
             raise ValueError('Choose a wallpaper image.')
-        palette = self.wallpaper_palette(path, self.state.get('palette_mode')) if not restore else None
+        palette = self.wallpaper_palette(path) if not restore else None
         process = self.render_wallpaper(path)
         try:
             if not restore:
@@ -348,16 +338,12 @@ class Desktop:
         self.wallpaper_polling = True
         generation = self.wallpaper_generation
         signature = self.wallpaper_signature
-        mode = self.state.get('palette_mode')
         monitor = read_state(self.root / 'settings.json').get('monitor')
         # A PoeDeck-managed swaybg surface already supplies the active image.
         own_wallpaper = self.observed_wallpaper if self.wallpaper and self.wallpaper.poll() is None else None
 
         def update(detected, palette):
             self.wallpaper_polling = False
-            if detected and mode == 'keep' and generation == self.wallpaper_generation and detected != signature:
-                self.note_wallpaper(detected[0])
-                self.wallpaper_signature = detected
             if detected and palette and generation == self.wallpaper_generation:
                 try:
                     self.write_palette(palette)
@@ -374,8 +360,8 @@ class Desktop:
                 path = own_wallpaper or self.current_wallpaper(monitor)
                 if path:
                     detected = (path, path.stat().st_mtime_ns)
-                    if detected != signature and mode != 'keep':
-                        palette = self.wallpaper_palette(path, mode)
+                    if detected != signature:
+                        palette = self.wallpaper_palette(path)
             except (OSError, GLib.Error, ValueError):
                 pass
             GLib.idle_add(update, detected, palette)
@@ -383,12 +369,21 @@ class Desktop:
         threading.Thread(target=observe, name='poedeck-wallpaper-colours', daemon=True).start()
         return True
 
-    def wallpaper_palette(self, path, mode):
-        image = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 80, 80, True)
-        if mode == 'keep':
-            return None
-        palette = colors_for_image(image, single_color=mode == 'single-color')
-        if executable := shutil.which('matugen'):
+    def wallpaper_palette(self, path):
+        if path.suffix.casefold() in VIDEO_WALLPAPERS:
+            ffmpeg = shutil.which('ffmpeg')
+            if not ffmpeg:
+                raise ValueError('Install FFmpeg to use a video wallpaper and derive its colours.')
+            with tempfile.TemporaryDirectory(prefix='poedeck-wallpaper-frame-') as directory:
+                frame = Path(directory) / 'frame.png'
+                subprocess.run([ffmpeg, '-v', 'error', '-y', '-i', str(path), '-frames:v', '1',
+                                str(frame)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                               timeout=15, check=True)
+                image = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(frame), 80, 80, True)
+        else:
+            image = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 80, 80, True)
+        palette = colors_for_image(image)
+        if path.suffix.casefold() not in VIDEO_WALLPAPERS and (executable := shutil.which('matugen')):
             palette.update(self.matugen_palette(executable, path))
         return palette
 
@@ -417,23 +412,26 @@ class Desktop:
             scss = ''.join(f'${key}: {value};\n' for key, value in palette.items())
             GLib.file_set_contents(str(self.root / 'colors.scss'), scss.encode())
 
-    def set_palette_mode(self, mode):
-        if mode not in PALETTE_MODES:
-            raise ValueError('Unknown wallpaper colour mode.')
-        filename = self.observed_wallpaper or self.state.get('wallpaper')
-        if filename and Path(filename).is_file():
-            self.write_palette(self.wallpaper_palette(filename, mode))
-        self.state['palette_mode'] = mode
-        self.wallpaper_generation += 1
-        self.wallpaper_signature = None
-        self.save()
-
     def render_wallpaper(self, path):
+        if path.suffix.casefold() in VIDEO_WALLPAPERS:
+            executable = shutil.which('mpvpaper')
+            if not executable:
+                raise ValueError('Install mpvpaper to use a video wallpaper.')
+            process = subprocess.Popen([executable, '-p', '-o', 'no-audio loop-file=inf', 'ALL', str(path)],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+            try:
+                process.wait(timeout=.3)
+            except subprocess.TimeoutExpired:
+                return process
+            raise ValueError('mpvpaper exited. Check that this is a Wayland session.')
         # Reuse a running animated renderer. On a fresh install own only our swaybg process.
         for command in ('awww', 'swww'):
             executable = shutil.which(command)
             if executable and self.use_animated_wallpaper(executable, command, path):
                 return None
+        if path.suffix.casefold() == '.gif':
+            raise ValueError('Install and start swww or awww to use an animated GIF wallpaper.')
         executable = shutil.which('swaybg')
         if not executable:
             raise ValueError('Install swaybg or start an awww/swww wallpaper daemon.')
@@ -493,9 +491,6 @@ class Desktop:
             if interface == DESKTOP:
                 if method == 'SetWallpaper':
                     self.set_wallpaper(args[0])
-                    result = None
-                elif method == 'SetPaletteMode':
-                    self.set_palette_mode(args[0])
                     result = None
                 elif method == 'ToggleNotifications':
                     if self.notification_api:

@@ -279,10 +279,11 @@ def dependencies(dry_run=False, *, integrate=True, native_bar=False, hyprland=Tr
             packages.append('xterm')
         if native_bar and hyprland:
             packages += ['swaybg', 'grim', 'slurp', 'wl-clipboard', 'libnotify-bin',
-                         'pavucontrol', 'power-profiles-daemon', 'blueman', 'swaylock', 'upower']
+                         'pavucontrol', 'power-profiles-daemon', 'blueman', 'swaylock', 'upower',
+                         'brightnessctl', 'ffmpeg']
             if shutil.which('nmcli'):
                 packages.append('network-manager-gnome')
-            for choices in (('awww', 'swww'), ('matugen',), ('sway-notification-center',), ('fastfetch',), ('hypridle',)):
+            for choices in (('awww', 'swww'), ('matugen',), ('sway-notification-center',), ('fastfetch',), ('hypridle',), ('mpvpaper',)):
                 if package := next((name for name in choices if apt_has_package(name)), None):
                     packages.append(package)
             packages.append('quickshell' if apt_has_package('quickshell') else 'waybar')
@@ -302,7 +303,8 @@ def dependencies(dry_run=False, *, integrate=True, native_bar=False, hyprland=Tr
     packages = [*PACKAGES, *(['hyprland'] if integrate else []), *(['quickshell'] if native_bar else [])]
     if native_bar:
         packages += ['swaybg', 'grim', 'slurp', 'wl-clipboard', 'libnotify', 'pavucontrol',
-                     'power-profiles-daemon', 'blueman', 'hyprlock', 'rofi', 'awww', 'matugen', 'swaync', 'upower', 'fastfetch', 'hypridle']
+                     'power-profiles-daemon', 'blueman', 'hyprlock', 'rofi', 'awww', 'matugen', 'swaync', 'upower', 'fastfetch', 'hypridle',
+                     'brightnessctl', 'ffmpeg']
         if shutil.which('nmcli'):
             packages.append('network-manager-applet')
     missing = [p for p in packages if subprocess.run(['pacman', '-Q', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
@@ -616,6 +618,8 @@ def install(args, root):
         if state_source.is_dir():
             shutil.copytree(state_source, root / 'state', dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns('native.sock', 'surface-backend', 'eww-host', 'share-count.json', 'wave-size.json', '__pycache__'))
+    for notice in ('LICENSE', 'NOTICE', 'LICENSE.PoeDash', 'LICENSE.PoeDeploy'):
+        shutil.copy2(SOURCE / notice, root / notice)
     for directory in ('scripts', 'templates', 'fonts'):
         shutil.copytree(assets / directory, root / directory, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     if not staged:
@@ -698,14 +702,11 @@ def install(args, root):
     launcher_command = ' '.join(json.dumps(str(value), ensure_ascii=False).replace('%', '%%')
                                 for value in (sys.executable, root / 'scripts/display-settings.py'))
     if not staged:
-        atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDeck Settings\n'
-           'Comment=Change dashboard size and appearance\nExec=' + launcher_command +
+        atomic(launcher, '[Desktop Entry]\nType=Application\nName=PoeDeck Control Hub\n'
+           'Comment=Configure the dashboard, app rail and top bar\nKeywords=Settings;Preferences;Dashboard;\nExec=' + launcher_command +
            '\nIcon=preferences-desktop-display\nTerminal=false\nCategories=Settings;DesktopSettings;\n')
-    # The in-app updater skips rewriting compositor integration. Maintain the
-    # palette hook if this installation already opted into integration.
-    palette_enabled = ml4w_integration and (not args.no_integrate or
-                                            manifest.get('ml4w_palette_integration', False) or
-                                            bool(manifest.get('hyprland_config')))
+    # Do not patch ML4W's palette selector during installs or updates.
+    palette_enabled = ml4w_integration and bool(manifest.get('ml4w_palette_integration'))
     manifest.update({'bin': str(binpath), 'backup': str(backup), 'settings_launcher': str(launcher),
                      'package_backend': 'apt' if apt_platform() else 'pacman',
                      'ml4w_palette_integration': palette_enabled, 'ml4w_integration': ml4w_integration,
@@ -736,9 +737,6 @@ def install(args, root):
     show_install_progress(4, 'Checking icons and finishing setup')
     if not staged:
         ensure_kora_icons()
-        if palette_enabled:
-            restore_ml4w_palette(root, activate=not args.no_start or args.no_integrate,
-                                 default_two_color=not args.no_integrate)
         atomic(config_home / 'poedeploy/dashboard', 'poedeck\n', 0o600)
     if not args.no_start:
         try:
@@ -851,8 +849,6 @@ def main():
                         run([sys.executable, root / 'scripts/dashboard-control.py', '--root', root, 'quickshell'])
                     except (OSError, subprocess.SubprocessError) as exc:
                         print(f'WARNING: Could not restore the PoeDeck status bar controls: {exc}', file=sys.stderr)
-                if ml4w_integration and manifest.get('ml4w_palette_integration', bool(manifest.get('hyprland_config'))):
-                    restore_ml4w_palette(root)
             native_control(root, 'reload')
     elif args.action == 'start':
         run([root / 'scripts/start.sh'])

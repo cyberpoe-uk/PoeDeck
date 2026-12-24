@@ -2,6 +2,10 @@
 
 PoeDeck's Windows 11 x64 edition opens the Main deck in a standard WinUI 3 window. It includes the system overview, CPU and memory readings, connectivity, power status, and shortcuts to everyday Windows apps and settings. The Settings flyout controls the refresh interval and clock seconds.
 
+PoeDeck is licensed under [GPL-3.0-only](LICENSE). See the [project notices](../NOTICE).
+Distribute the installer with its matching source, build scripts and any changes.
+The Windows CI artifact includes a source archive from the same commit.
+
 ## Build the Windows test installer
 
 Use a Windows 11 x64 build machine with:

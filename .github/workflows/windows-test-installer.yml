@@ -53,6 +53,10 @@ jobs:
 
           .\build-installer.ps1 -Version $version -InnoCompiler $compiler
           $directory = Join-Path artifacts $version
+          $source = Join-Path $directory 'PoeDeck-source.zip'
+          $output = Join-Path (Get-Location).Path $source
+          git -C .. archive --format=zip --prefix=PoeDeck/ "--output=$output" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed.' }
           $file = Join-Path $directory 'PoeDeck-Setup.exe'
           $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -LiteralPath (Join-Path $directory 'SHA256SUMS.txt') -Value "$digest  PoeDeck-Setup.exe"
@@ -63,6 +67,7 @@ jobs:
           name: PoeDeck-Windows-x64-test
           path: |
             windows/artifacts/${{ inputs.version }}/PoeDeck-Setup.exe
+            windows/artifacts/${{ inputs.version }}/PoeDeck-source.zip
             windows/artifacts/${{ inputs.version }}/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

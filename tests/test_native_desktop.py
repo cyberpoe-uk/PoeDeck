@@ -14,6 +14,26 @@ except (ImportError, ValueError):
 
 @unittest.skipUnless(native_desktop is not None, 'GTK 3 PyGObject required')
 class NativeDesktop(unittest.TestCase):
+    def test_video_wallpaper_needs_renderer_before_touching_existing_wallpaper(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'scene.webm'
+            path.touch()
+            with patch.object(native_desktop.shutil, 'which', return_value=None):
+                with self.assertRaisesRegex(ValueError, 'mpvpaper'):
+                    self.desktop.render_wallpaper(path)
+
+    def test_video_wallpaper_starts_owned_pausing_renderer(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'scene.webm'
+            path.touch()
+            process = Mock()
+            process.wait.side_effect = native_desktop.subprocess.TimeoutExpired('mpvpaper', .3)
+            with patch.object(native_desktop.shutil, 'which', return_value='/usr/bin/mpvpaper'), \
+                 patch.object(native_desktop.subprocess, 'Popen', return_value=process) as popen:
+                self.assertIs(self.desktop.render_wallpaper(path), process)
+            self.assertEqual(popen.call_args.args[0],
+                             ['/usr/bin/mpvpaper', '-p', '-o', 'no-audio loop-file=inf', 'ALL', str(path)])
+
     def setUp(self):
         desktop = self.desktop = native_desktop.Desktop.__new__(native_desktop.Desktop)
         desktop.notices = {}
@@ -73,10 +93,12 @@ class NativeDesktop(unittest.TestCase):
         self.assertEqual([palette['bar_' + side] for side in ('left', 'center', 'right')],
                          ['#000000', '#808080', '#ffffff'])
 
-    def test_wallpaper_palette_uses_two_distinct_hues(self):
+    def test_wallpaper_palette_uses_one_accent(self):
         pixbuf = native_desktop.GdkPixbuf.Pixbuf.new_from_bytes(
             native_desktop.GLib.Bytes.new(bytes([255, 25, 15, 40, 90, 255])),
             native_desktop.GdkPixbuf.Colorspace.RGB, False, 8, 2, 1, 6)
         palette = native_desktop.colors_for_image(pixbuf)
-        self.assertNotEqual(palette['wallpaper_gradient_start'], palette['wallpaper_gradient_end'])
+        self.assertIn('accent', palette)
+        self.assertNotIn('wallpaper_gradient_end', palette)
+        self.assertNotIn('secondary', palette)
         self.assertTrue(all(len(color) == 7 and color.startswith('#') for color in palette.values()))

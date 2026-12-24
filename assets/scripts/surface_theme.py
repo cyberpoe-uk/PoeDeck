@@ -107,6 +107,14 @@ def button_styles(palette, raw=None):
     spec = button_preferences(raw)
     custom = spec['mode'] != 'follow'
     base = palette['card']
+    if palette.get('singleAccent'):
+        accent = palette['accent']
+        linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055)**2.4
+                  for v in (channel / 255 for channel in rgb_channels(accent))]
+        luminance = sum(v * w for v, w in zip(linear, (.2126, .7152, .0722)))
+        return dict(custom=False, flat=True, vertical=False, ink=palette['foreground'],
+                    activeInk='#000000' if luminance > .179 else '#ffffff',
+                    normal=[base, base], hover=[accent, accent], selected=[accent, accent])
     if custom:
         if spec['mode'] == 'solid':
             spec.update(count=1, mirror=False)
@@ -131,6 +139,9 @@ def button_styles(palette, raw=None):
 
 
 def button_css(styles, state='normal', opacity=1):
+    if styles.get('flat') and state == 'normal':
+        red, green, blue = rgb_channels(styles['ink'])
+        return f'rgba({red},{green},{blue},{.07 * opacity:g})'
     return stops_css(styles[state], styles['vertical'], opacity)
 
 
@@ -167,14 +178,13 @@ def read_palette(root, palette=None, *, prefs=None):
     bg = palette.get('surface', '#f1f4fa' if light else colors.get('background', '#161421'))
     fg = palette.get('foreground', '#202a3b' if light else colors.get('foreground', '#f5f0ff'))
     card = palette.get('card', '#ffffff' if light else colors.get('card', bg))
-    start = palette.get('start', colors.get('wallpaper_gradient_start', colors.get('accent', '#7886be')))
-    end = palette.get('end', colors.get('wallpaper_gradient_end', colors.get('secondary', '#933e9e')))
-    result = dict(surface=bg, foreground=fg, card=card, start=palette.get('wallStart', start),
-                  end=palette.get('wallEnd', end), accent=colors.get('accent', start))
+    accent = palette.get('accent', palette.get('start', colors.get('accent', '#91b6ed')))
+    result = dict(surface=bg, foreground=fg, card=card, singleAccent=True)
     selected = colors_for(theme, 'light' if light else 'dark')
-    if selected:
-        result.update(surface=selected['background'], card=selected['card'], foreground=selected['foreground'],
-                      start=selected['accent'], end=selected['secondary'], accent=selected['accent'])
+    if selected and not palette.get('accent'):
+        result.update(surface=selected['background'], card=selected['card'], foreground=selected['foreground'])
+        accent = selected['accent']
+    result.update(start=accent, end=accent, accent=accent)
     result['style'] = styling(theme)
     gradient, buttons = surface_specs(prefs, 'light' if light else 'dark')
     apply_gradient(result, gradient)
@@ -189,7 +199,7 @@ def desktop_css(root, template='native-desktop.css', palette=None):
               'ACCENT': colors['accent'], 'START': colors['start'], 'END': colors['end'],
               'GRADIENT': gradient_css(colors), 'BUTTON': button_css(buttons),
               'HOVER': button_css(buttons, 'hover'), 'SELECTED': button_css(buttons, 'selected'),
-              'BUTTON_TEXT': buttons['ink']}
+              'BUTTON_TEXT': buttons['ink'], 'ACTIVE_TEXT': buttons['activeInk']}
     css = (root / 'templates' / template).read_text()
     for key, value in tokens.items():
         css = css.replace('@' + key + '@', value)

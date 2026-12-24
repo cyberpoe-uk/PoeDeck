@@ -25,7 +25,7 @@ from urllib.request import urlopen
 
 MODES = ('auto', 'native', 'ml4w')
 HEIGHT = 38
-BAR_BUTTONS = ('workspaces', 'dashboard', 'poedeck-update', 'clock', 'notifications',
+BAR_BUTTONS = ('workspaces', 'dashboard', 'poedeck-update', 'clock', 'now-playing', 'notifications',
                'system-updates', 'battery', 'profile', 'volume', 'tray', 'session-power')
 HYPRMOD_REVISION = '4a7ce3cf920b277c7a48ba4891ade75785534eed'
 HYPRMOD_INSTALLER_SHA256 = '6ce0cb46e4e73b59957c39f3219df0e6eccad6743b9afa21262a3b1dffc838b4'
@@ -45,11 +45,42 @@ def read_settings(path):
 
 BAR_GROUPS = {
     'left': ['workspaces'],
-    'center': ['dashboard', 'poedeck-update', 'clock', 'notifications'],
-    'right': ['system-updates', 'battery', 'profile', 'volume', 'tray', 'menu', 'session-power'],
+    'center': ['dashboard', 'poedeck-update', 'clock', 'now-playing'],
+    'right': ['notifications', 'system-updates', 'battery', 'profile', 'volume', 'tray', 'menu', 'session-power'],
 }
+WORKSPACE_STYLES = ('classic', 'numbers', 'dots', 'pills', 'applications', 'minimal')
+DENSITIES = ('compact', 'comfortable', 'spacious')
 BAR_LIMITS = {'height': (32, 90, HEIGHT), 'width': (40, 100, 100), 'opacity': (0, 100, 88),
-              'rounding': (0, 32, 0), 'buttonSize': (24, 80, 34), 'textSize': (1, 54, 14)}
+              'rounding': (0, 32, 0), 'buttonSize': (24, 80, 34), 'textSize': (1, 54, 14),
+              'workspaceIconLimit': (0, 99, 0), 'blurSize': (0, 100, 0)}
+MONITOR_BAR_KEYS = ('height', 'width', 'opacity', 'buttonSize', 'textSize')
+
+
+def monitor_bar_preferences(raw):
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for name, overrides in raw.items():
+        if not isinstance(name, str) or not name or len(name) > 80 or not isinstance(overrides, dict):
+            continue
+        accepted = {key: max(BAR_LIMITS[key][0], min(BAR_LIMITS[key][1], overrides[key]))
+                    for key in MONITOR_BAR_KEYS if type(overrides.get(key)) is int}
+        if type(overrides.get('autoHide')) is bool:
+            accepted['autoHide'] = overrides['autoHide']
+        if accepted:
+            result[name] = accepted
+    return result
+
+
+def connected_monitors():
+    if not is_hyprland():
+        return []
+    try:
+        value = json.loads(subprocess.check_output(['hyprctl', 'monitors', '-j'], text=True,
+                                                   stderr=subprocess.DEVNULL, timeout=2))
+        return [entry['name'] for entry in value if isinstance(entry, dict) and isinstance(entry.get('name'), str)]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
 
 
 def bar_preferences(root):
@@ -59,16 +90,20 @@ def bar_preferences(root):
     prefs = {key: min(high, max(low, raw[key])) if type(raw.get(key)) is int else default
              for key, (low, high, default) in BAR_LIMITS.items()}
     prefs.update({key: raw[key] if type(raw.get(key)) is bool else default
-                  for key, default in (('appIcons', True), ('edgeHighlight', True), ('autoHide', False), ('blur', False), ('transparentBorder', False))})
+                  for key, default in (('sleek', False), ('nowPlaying', True), ('appIcons', True), ('edgeHighlight', True), ('autoHide', False), ('blur', False), ('transparentBorder', False))})
     import theme_manager
     if raw.get('barProvider') in ('native', 'ml4w'):
         prefs['barProvider'] = raw['barProvider']
+    style = raw.get('workspaceStyle')
+    prefs['workspaceStyle'] = style if style in WORKSPACE_STYLES else 'classic'
+    prefs['density'] = raw['density'] if raw.get('density') in DENSITIES else 'comfortable'
     prefs['theme'] = theme_manager.preferences(raw.get('theme'))
     prefs['wallpaperThemes'] = theme_manager.library(raw.get('wallpaperThemes'))
     prefs['savedThemes'] = theme_manager.library(raw.get('savedThemes'))
     prefs['gradient'] = gradient_preferences(raw.get('gradient'))
     prefs['buttons'] = button_preferences(raw.get('buttons'))
     prefs['launcher'] = raw['launcher'] if raw.get('launcher') in ('rofi', 'walker') else 'rofi'
+    prefs['monitorOverrides'] = monitor_bar_preferences(raw.get('monitorOverrides'))
     hidden = raw.get('hidden', [])
     prefs['hidden'] = [key for key in BAR_BUTTONS if isinstance(hidden, list) and key in hidden]
     saved_groups = raw.get('groups', {})
@@ -84,6 +119,9 @@ def bar_preferences(root):
                         seen.add(key)
     for group, keys in BAR_GROUPS.items():
         prefs['groups'][group].extend(key for key in keys if key not in seen)
+    if 'notifications' in prefs['groups']['center']:
+        prefs['groups']['center'].remove('notifications')
+        prefs['groups']['right'].insert(0, 'notifications')
     swap = raw.get('workspaceCenterSwap')
     if isinstance(swap, dict) and swap.get('origin') in ('left', 'right') and isinstance(swap.get('controls'), list):
         prefs['workspaceCenterSwap'] = {'origin': swap['origin'],
@@ -215,6 +253,46 @@ def ensure_layer_blur(surface):
         raise RuntimeError(f'Hyprland could not apply the {surface} blur.')
 
 
+def hyprland_rounding():
+    try:
+        value = json.loads(hypr_command('-j', 'getoption', 'decoration:rounding'))['int']
+        if type(value) is int and value >= 0:
+            return value
+    except (ImportError, OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def release_blur_override(root):
+    """Release a previous version’s override only if it still owns the current value."""
+    state = root / 'state'
+    state.mkdir(exist_ok=True)
+    path = state / 'blur-override.json'
+    with (state / 'blur-override.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        session = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
+        previous = read_settings(path)
+        if not previous:
+            return
+        current = json.loads(hypr_command('-j', 'getoption', 'decoration:blur:size'))['int']
+        if type(current) is not int or not 0 <= current <= 100:
+            raise ValueError('Invalid Hyprland blur size')
+        original = previous.get('original')
+        owned = (session and previous.get('session') == session and current == previous.get('applied')
+                 and type(original) is int and 0 <= original <= 100)
+        target = original if owned else current
+        if current != target:
+            try:
+                result = hypr_command('eval', 'hl.config({decoration={blur={size=' + str(target) + '}}})')
+            except subprocess.CalledProcessError:
+                result = ''
+            if result.lower() != 'ok':
+                hypr_command('keyword', 'decoration:blur:size', str(target))
+            if json.loads(hypr_command('-j', 'getoption', 'decoration:blur:size'))['int'] != target:
+                raise RuntimeError('Hyprland did not apply the blur size')
+        path.unlink(missing_ok=True)
+
+
 def set_bar_blur(enabled):
     value = 'true' if enabled else 'false'
     command = ('if not poedeck_bar_blur then poedeck_bar_blur = hl.layer_rule({'
@@ -224,7 +302,15 @@ def set_bar_blur(enabled):
         result = hypr_command('eval', command)
     except subprocess.CalledProcessError:
         result = ''
-    if result.lower() != 'ok':
+    if result.lower() == 'ok':
+        # Keep popup support optional on older Hyprland releases.
+        try:
+            hypr_command('eval', 'if not poedeck_popup_blur then poedeck_popup_blur = hl.layer_rule({'
+                         'name = "poedeck-popup-blur", match = {namespace = "^poedeck-quicklauncher$"}, '
+                         'blur_popups = true}) end; poedeck_popup_blur:set_enabled(' + value + ')')
+        except subprocess.CalledProcessError:
+            pass
+    else:
         if enabled:
             result = hypr_command('keyword', 'layerrule', 'blur,^poedeck-quicklauncher$')
         else:
@@ -440,6 +526,9 @@ def write_waybar_style(root, palette):
 
     path = root / 'state/quicklauncher.css'
     css = desktop_css(root, 'quicklauncher.css', palette)
+    prefs = effective_bar_preferences(root)
+    radius = min(prefs['rounding'], prefs['height'] / 2)
+    css += f'\nwindow#waybar.poedeck-quicklauncher {{ border-radius: {radius:g}px; }}\n'.encode()
     if not path.exists() or path.read_bytes() != css:
         path.write_bytes(css)
     return path
@@ -453,6 +542,8 @@ def start(root, palette=None):
         icon_roots = (Path.home() / '.local/share/icons', Path.home() / '.icons', Path('/usr/share/icons'))
         icon_theme = 'kora' if any((path / 'kora/index.theme').is_file() for path in icon_roots) else 'Adwaita'
         environment = {**os.environ, 'POEDECK_ROOT': str(root), 'QS_ICON_THEME': icon_theme}
+        environment['POEDECK_HAS_BRIGHTNESS'] = ('1' if shutil.which('brightnessctl')
+                                                   and any(Path('/sys/class/backlight').glob('*')) else '0')
         if is_hyprland() and not environment.get('HYPRLAND_INSTANCE_SIGNATURE'):
             try:
                 instances = json.loads(subprocess.check_output(['hyprctl', 'instances', '-j'], timeout=2))
@@ -578,7 +669,6 @@ def screenshot():
 
 def wallpaper_carousel(root, window, body):
     from gi.repository import GdkPixbuf, GLib, Gtk
-    from native_desktop import PALETTE_MODES
 
     window.set_title('PoeDeck wallpapers')
     state = root / 'state/quicklauncher-wallpaper.json'
@@ -678,11 +768,23 @@ def wallpaper_carousel(root, window, body):
                 for path in sorted(folder.iterdir(), key=lambda value: value.name.casefold()):
                     if requested != generation:
                         return
-                    if path.suffix.casefold() not in ('.png', '.jpg', '.jpeg', '.webp'):
+                    if path.suffix.casefold() not in ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mkv', '.mov'):
                         continue
                     try:
-                        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 196, 124, True)
-                    except GLib.Error:
+                        if path.suffix.casefold() in ('.mp4', '.webm', '.mkv', '.mov'):
+                            ffmpeg = shutil.which('ffmpeg')
+                            if not ffmpeg:
+                                continue
+                            frame = subprocess.run([ffmpeg, '-v', 'error', '-i', str(path), '-frames:v', '1',
+                                                    '-f', 'image2pipe', '-vcodec', 'png', '-'],
+                                                   capture_output=True, timeout=8, check=True).stdout
+                            loader = GdkPixbuf.PixbufLoader.new_with_type('png')
+                            loader.write(frame)
+                            loader.close()
+                            pixbuf = loader.get_pixbuf().scale_simple(196, 124, GdkPixbuf.InterpType.BILINEAR)
+                        else:
+                            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 196, 124, True)
+                    except (GLib.Error, OSError, subprocess.SubprocessError):
                         continue
                     GLib.idle_add(show_tile, path, pixbuf)
                     count += 1
@@ -725,42 +827,6 @@ def wallpaper_carousel(root, window, body):
     browse.connect('clicked', choose)
     controls = Gtk.Box(spacing=10)
     controls.pack_start(browse, False, False, 0)
-    controls.pack_end(Gtk.Label(label='Wallpaper colours'), False, False, 0)
-    palette = Gtk.ComboBoxText()
-    for key, title in PALETTE_MODES.items():
-        palette.append(key, title)
-    palette.set_active_id(applied.get('palette_mode') or 'two-color')
-    controls.pack_end(palette, False, False, 0)
-
-    def change_palette(combo):
-        requested = combo.get_active_id()
-        if not requested or requested == applied.get('palette_mode'):
-            return
-        combo.set_sensitive(False)
-
-        def finish(ok):
-            if ok:
-                applied['palette_mode'] = requested
-                set_status('Wallpaper colour preference saved')
-            else:
-                with combo.handler_block(previous_handler):
-                    combo.set_active_id(applied['palette_mode'])
-                set_status('Could not change wallpaper colours.')
-            combo.set_sensitive(True)
-            return False
-
-        def work():
-            try:
-                desktop_call('SetPaletteMode', requested)
-            except (OSError, subprocess.SubprocessError):
-                GLib.idle_add(finish, False)
-            else:
-                GLib.idle_add(finish, True)
-
-        threading.Thread(target=work, daemon=True).start()
-
-    applied.setdefault('palette_mode', 'two-color')
-    previous_handler = palette.connect('changed', change_palette)
     gallery.pack_start(controls, False, False, 0)
     gallery.reorder_child(controls, 2)
     pictures = Path.home() / 'Pictures'
@@ -768,189 +834,11 @@ def wallpaper_carousel(root, window, body):
     open_folder(Path(settings.get('folder') or default_folder))
 
 
-def gradient_editor(root, page, prefs, publish, provider, *, buttons=False):
-    from gi.repository import Gdk, Gtk
-    from surface_theme import (button_css, button_styles, button_preferences, DIRECTIONS, apply_gradient, desktop_css, gradient_css,
-                               read_palette, gradient_preferences)
-
-    spec = prefs['buttons' if buttons else 'gradient']
-    preview = Gtk.Button(label='Button preview', height_request=50) if buttons else Gtk.Label(label='PoeDeck', height_request=50)
-    preview.get_style_context().add_class('gradient-preview')
-    preview_css = Gtk.CssProvider()
-    preview.get_style_context().add_provider(preview_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-    if buttons:
-        preview.set_halign(Gtk.Align.CENTER)
-        preview.set_size_request(240, 44)
-    page.pack_start(preview, False, False, 0)
-
-    def row(title, control):
-        line = Gtk.Box(spacing=8)
-        line.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
-        control.get_accessible().set_name(('Button ' if buttons and title != 'Button style' else '') + title)
-        line.pack_end(control, False, False, 0)
-        page.pack_start(line, False, False, 0)
-
-    def combo(title, options):
-        control = Gtk.ComboBoxText()
-        for key, caption in options.items():
-            control.append(key, caption)
-        row(title, control)
-        return control
-
-    if buttons:
-        source = combo('Button style', {'follow': 'Follow background', 'solid': 'Solid colour',
-                                 'gradient': 'Custom gradient'})
-    else:
-        source = combo('Gradient colours', {'auto': 'Follow wallpaper', 'manual': 'Custom'})
-    direction = combo('Direction', DIRECTIONS)
-    count = Gtk.SpinButton.new_with_range(2 if buttons else 1, 4, 1)
-    row('Number of colours', count)
-    picks = Gtk.Box(spacing=8)
-    row('Colours in order', picks)
-    def draw_sample(area, cr):
-        Gdk.cairo_set_source_rgba(cr, area.tint)
-        cr.paint()
-        return False
-
-    swatches = []
-    for index in range(4):
-        swatch = Gtk.Button()
-        sample = Gtk.DrawingArea(width_request=36, height_request=18)
-        sample.connect('draw', lambda area, cr: draw_sample(area, cr))
-        sample.show()
-        swatch.add(sample)
-        swatch.get_accessible().set_name(('Button ' if buttons else '') + f'Colour {index+1}')
-        swatch.set_no_show_all(True)
-        picks.pack_start(swatch, False, False, 0)
-        swatches.append(swatch)
-    mirror = Gtk.CheckButton(label='Mirror the button gradient' if buttons else 'Mirror the gradient')
-    page.pack_start(mirror, False, False, 0)
-    opacity = Gtk.SpinButton.new_with_range(0, 100, 1)
-    row('Tint opacity (%)' if buttons else 'Gradient opacity (%)', opacity)
-    hint = ('Hover or press the preview to check the button states. Status and warning colours stay distinct.'
-            if buttons else 'Adjusts the tint over the base colour. Bar and rail opacity stay independent.')
-    page.pack_start(Gtk.Label(label=hint,
-                              xalign=0, wrap=True), False, False, 0)
-    reset = Gtk.Button(label='Follow background colours' if buttons else 'Restore wallpaper gradient')
-    page.pack_start(reset, False, False, 0)
-
-    def render():
-        palette = read_palette(root, prefs=prefs)
-        colors = palette.copy()
-        if buttons:
-            styles = colors['buttons']
-            css = ''.join(f'button.gradient-preview{pseudo} {{ background: {button_css(styles, state)}; '
-                          f'color: {styles["ink"]}; }}' for pseudo, state in
-                          [('', 'normal'), (':hover', 'hover'), (':active', 'selected')])
-            manual = spec['mode'] != 'follow'
-            solid = spec['mode'] == 'solid'
-            count.set_sensitive(spec['mode'] == 'gradient')
-            opacity.set_sensitive(manual)
-        else:
-            css = ('.gradient-preview { border: 1px solid alpha(' + colors['foreground'] +
-                   ', .3); border-radius: 9px; background: ' + gradient_css(colors) + '; }')
-            manual = spec['manual']
-            solid = manual and spec['count'] == 1
-            count.set_sensitive(manual)
-        preview_css.load_from_data(css.encode())
-        if provider is not None:
-            provider.load_from_data(desktop_css(root, palette=colors))
-        direction.set_sensitive(not solid and (not buttons or manual))
-        mirror.set_sensitive(direction.get_sensitive())
-        samples = spec['colors'][:1 if solid else spec['count']] if manual else (
-            colors['stops'][:4] if buttons else [palette['wallStart'], palette['wallEnd']])
-        for i, swatch in enumerate(swatches):
-            swatch.set_visible(i < len(samples))
-            if i >= len(samples):
-                continue
-            swatch.set_sensitive(manual)
-            color = Gdk.RGBA()
-            color.parse(samples[i])
-            swatch.get_child().tint = color
-            swatch.get_child().queue_draw()
-            swatch.set_tooltip_text(samples[i])
-
-    resetting = False
-
-    def sync(*_):
-        nonlocal resetting
-        resetting = True
-        source.set_active_id(spec['mode'] if buttons else 'manual' if spec['manual'] else 'auto')
-        direction.set_active_id(spec['direction'])
-        count.set_value(spec['count'])
-        opacity.set_value(spec['opacity'])
-        mirror.set_active(spec['mirror'])
-        resetting = False
-        render()
-
-    def change(*_):
-        if resetting:
-            return
-        if buttons:
-            spec['mode'] = source.get_active_id()
-        else:
-            spec['manual'] = source.get_active_id() == 'manual'
-        override = 'buttons' if buttons else 'gradient'
-        keep = prefs['theme']['keep']
-        if override not in keep and (spec['mode'] != 'follow' if buttons else spec['manual']):
-            keep.append(override)
-        spec.update(direction=direction.get_active_id(),
-                    count=count.get_value_as_int(), opacity=opacity.get_value_as_int(),
-                    mirror=mirror.get_active())
-        publish()
-        render()
-
-    def pick_color(widget, index):
-        # Layer-shell overlays obscure a separate native colour dialog.
-        popover = Gtk.Popover.new(widget)
-        popover.set_constrain_to(Gtk.PopoverConstraint.NONE)
-        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=10)
-        chooser = Gtk.ColorChooserWidget(use_alpha=False, show_editor=True)
-        chooser.set_rgba(widget.get_child().tint)
-        layout.pack_start(chooser, True, True, 0)
-        accept = Gtk.Button(label='Use colour')
-
-        def use_color(*_):
-            c = chooser.get_rgba()
-            spec['colors'][index] = '#{:02x}{:02x}{:02x}'.format(
-                *(round(v * 255) for v in (c.red, c.green, c.blue)))
-            change()
-            popover.popdown()
-
-        accept.connect('clicked', use_color)
-        chooser.connect('color-activated', use_color)
-        layout.pack_start(accept, False, False, 0)
-        popover.add(layout)
-        popover.connect('closed', lambda popup: popup.destroy())
-        popover.show_all()
-        popover.popup()
-
-    def restore(*_):
-        if buttons:
-            spec['mode'] = 'follow'
-        else:
-            spec.update(gradient_preferences({}))
-        publish()
-        sync()
-
-    sync()
-    source.connect('changed', change)
-    direction.connect('changed', change)
-    mirror.connect('toggled', change)
-    count.connect('value-changed', change)
-    opacity.connect('value-changed', change)
-    for i, swatch in enumerate(swatches):
-        swatch.connect('clicked', pick_color, i)
-    reset.connect('clicked', restore)
-
-    return sync
-
-
-def desktop_actions(root, page, window, save_changes, notice):
+def desktop_actions(root, page, window, save_changes, notice, embedded=False):
     from gi.repository import GLib, Gtk
 
     def desktop_action(_, action):
-        if not save_changes():
+        if not embedded and not save_changes():
             return
         try:
             if action == 'match':
@@ -967,7 +855,8 @@ def desktop_actions(root, page, window, save_changes, notice):
                     connection.sendall((action + '\n').encode())
                     if connection.recv(32).strip() != b'ok':
                         raise OSError('PoeDeck could not open the requested setting.')
-            window.destroy()
+            if not embedded:
+                window.destroy()
         except (OSError, GLib.Error, subprocess.SubprocessError) as exc:
             notice.set_text(str(exc))
 
@@ -985,38 +874,77 @@ def desktop_actions(root, page, window, save_changes, notice):
         page.pack_start(strip, False, False, 0)
 
 
-def bar_settings_panel(root, window, body, max_width=1200, provider=None):
+def pack_number(row, spin):
+    """Use one adjustment for pointer, keyboard and exact numeric edits."""
+    from gi.repository import GObject, Gtk
+    caption = row.get_children()[0]
+    if isinstance(caption, Gtk.Label):
+        caption.set_width_chars(24)
+        caption.set_max_width_chars(24)
+        caption.set_line_wrap(True)
+        row.child_set_property(caption, 'expand', False)
+    slider = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=spin.get_adjustment())
+    slider.set_draw_value(False)
+    slider.set_round_digits(spin.get_digits())
+    slider.set_size_request(110, -1)
+    slider.get_accessible().set_name('Adjust ' + spin.get_accessible().get_name())
+    spin.bind_property('sensitive', slider, 'sensitive', GObject.BindingFlags.SYNC_CREATE)
+    row.pack_end(spin, False, False, 0)
+    row.pack_end(slider, True, True, 0)
+    return slider
+
+
+def pack_blur_size(parent, adjustment):
+    from gi.repository import Gtk
+    row = Gtk.Box(spacing=8)
+    row.pack_start(Gtk.Label(label='Wallpaper blur (px)', xalign=0), True, True, 0)
+    spin = Gtk.SpinButton(adjustment=adjustment, climb_rate=1, digits=0, numeric=True)
+    spin.get_accessible().set_name('Wallpaper blur size')
+    pack_number(row, spin)
+    parent.pack_start(row, False, False, 0)
+    parent.pack_start(Gtk.Label(label='Uses the wallpaper selected in PoeDeck. Set to 0 to turn off.', xalign=0, wrap=True), False, False, 0)
+
+
+def bar_settings_panel(root, window, body, max_width=1200, provider=None, *, embedded=False):
     from gi.repository import Gtk
 
-    window.set_title('PoeDeck Bar Settings')
     body.get_style_context().add_class('poedeck-bar-editor')
-    heading = Gtk.Label(label='PoeDeck Bar Settings', xalign=0)
-    heading.get_style_context().add_class('summary')
-    body.pack_start(heading, False, False, 0)
-    body.drag_handle = heading
+    if not embedded:
+        window.set_title('PoeDeck Control Hub')
     tabs = Gtk.Notebook()
+    if embedded:
+        tabs.set_show_tabs(False)
+        tabs.set_show_border(False)
+        body.pages = tabs
     body.pack_start(tabs, True, True, 0)
     pages = []
     tabs.set_scrollable(True)
-    for label in ('Appearance', 'Controls', 'Desktop', 'Buttons', 'System', 'Theme Manager'):
+    for label in ('Appearance', 'Controls', 'Desktop', 'System', 'Theme Manager'):
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, border_width=8)
-        scroll.set_propagate_natural_width(True)
+        contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=8)
+        scroll.set_propagate_natural_width(not embedded)
+        if embedded:
+            scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         scroll.set_max_content_width(max_width)
         scroll.add(contents)
         tabs.append_page(scroll, Gtk.Label(label=label))
         pages.append(contents)
-    options, controls, desktop, button_page, system, theme_page = pages
+    options, controls, desktop, system, theme_page = pages
 
     session = (root / 'bar-preview.lock').open('a')
     try:
         fcntl.flock(session, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         session.close()
+        if embedded:
+            body.pack_start(Gtk.Label(label='Bar settings are already open. Close the other editor and try again.'), False, False, 0)
+            return None
         window.destroy()
         return
     preview = root / 'bar-preview.json'
+    # The previous editor may have died before its destroy callback ran.
+    preview.unlink(missing_ok=True)
     import theme_manager
     saved = bar_preferences(root)
     wallpaper = theme_manager.wallpaper(root)
@@ -1042,7 +970,7 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None):
         finally:
             session.close()
 
-    window.connect('destroy', discard)
+    (body if embedded else window).connect('destroy', discard)
     notice = Gtk.Label(xalign=0)
 
     def save_changes(*_):
@@ -1069,7 +997,18 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None):
         notice.set_text('Bar settings saved.')
         return True
 
+    size_controls = {}
+
+    def active_opacity():
+        style = theme_manager.styling(prefs['theme'])
+        if style['bar'] is not None and 'bar' not in prefs['theme']['keep']:
+            return style['bar']
+        return prefs['opacity']
+
     def publish():
+        control, handler = size_controls['opacity']
+        with control.handler_block(handler):
+            control.set_value(active_opacity())
         try:
             write_bar_preferences(preview, prefs)
         except OSError as error:
@@ -1077,10 +1016,10 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None):
         else:
             notice.set_text('')
 
-    size_controls = {}
-
     def save(key, value):
         previous = prefs[key]
+        if key == 'opacity' and 'bar' not in prefs['theme']['keep']:
+            prefs['theme']['keep'].append('bar')
         prefs[key] = value
         if key in ('buttonSize', 'textSize') and value > previous:
             height = bar_height(prefs, key)
@@ -1091,27 +1030,168 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None):
                     control.set_value(height)
         publish()
 
+    options.pack_start(Gtk.Label(label='Appearance settings also apply to the attached side rail.',
+                                 xalign=0, wrap=True), False, False, 0)
+    if is_hyprland():
+        options.pack_start(Gtk.Label(label='Blur strength and corner radius follow Hyprland.', xalign=0), False, False, 0)
+    else:
+        body.blur_toggle = Gtk.CheckButton(label='Blur behind the bar and attached rail', active=prefs['blur'])
+        body.blur_toggle.connect('toggled', lambda widget: save('blur', widget.get_active()))
+        options.pack_start(body.blur_toggle, False, False, 0)
+        low, high, _ = BAR_LIMITS['blurSize']
+        body.blur_adjustment = Gtk.Adjustment(value=prefs['blurSize'], lower=low, upper=high,
+                                             step_increment=1, page_increment=5)
+        body.blur_adjustment.connect('value-changed', lambda adj: save('blurSize', round(adj.get_value())))
+        pack_blur_size(options, body.blur_adjustment)
+
+    density_row = Gtk.Box(spacing=8)
+    density_row.pack_start(Gtk.Label(label='Interface density', xalign=0), True, True, 0)
+    density_group = Gtk.Box(homogeneous=True, spacing=9)
+    first = None
+    for key in DENSITIES:
+        option = Gtk.RadioButton.new_with_label_from_widget(first, key.title())
+        if first is None:
+            first = option
+        option.set_mode(False)
+        option.set_active(key == prefs['density'])
+        option.connect('toggled', lambda widget, value=key: save('density', value) if widget.get_active() else None)
+        density_group.pack_start(option, True, True, 0)
+    density_row.pack_end(density_group, False, False, 0)
+    density_row.set_tooltip_text('Change spacing in the native QuickShell bar and menus. '
+                                 'Icon sizes and dashboard cards stay unchanged.')
+    options.pack_start(density_row, False, False, 0)
+
+    workspace_row = Gtk.Box(spacing=8)
+    workspace_row.pack_start(Gtk.Label(label='Workspace style', xalign=0), True, True, 0)
+    workspace_style = Gtk.ComboBoxText()
+    workspace_style.get_accessible().set_name('Workspace style')
+    for style in WORKSPACE_STYLES:
+        workspace_style.append(style, style.title())
+    workspace_style.set_active_id(prefs['workspaceStyle'])
+    workspace_style.connect('changed', lambda widget: save('workspaceStyle', widget.get_active_id()))
+    workspace_row.pack_end(workspace_style, False, False, 0)
+    options.pack_start(workspace_row, False, False, 0)
+
     for label, key, unit in (
             ('Height', 'height', 'px'), ('Width', 'width', '%'), ('Opacity', 'opacity', '%'),
             ('Corner rounding', 'rounding', 'px'), ('Top bar button size', 'buttonSize', 'px'),
-            ('Top bar text size', 'textSize', 'px')):
+            ('Top bar text size', 'textSize', 'px'),):
+        if key == 'rounding' and is_hyprland():
+            continue
         low, high, _ = BAR_LIMITS[key]
         row = Gtk.Box(spacing=8)
         row.pack_start(Gtk.Label(label=label + ' (' + unit + ')', xalign=0), True, True, 0)
         spin = Gtk.SpinButton.new_with_range(low, high, 1)
-        spin.set_value(prefs[key])
+        spin.set_value(active_opacity() if key == 'opacity' else prefs[key])
         spin.get_accessible().set_name(label)
         handler = spin.connect('value-changed', lambda widget, field=key: save(field, widget.get_value_as_int()))
+        if key == 'rounding':
+            spin.set_tooltip_text('Up to half the bar height. The inside bend also follows the workspace gaps.')
+        if key == 'opacity':
+            spin.set_tooltip_text('Editing opacity overrides the theme. Clear Bar opacity in Theme Manager to follow it again.')
         size_controls[key] = spin, handler
-        row.pack_end(spin, False, False, 0)
+        pack_number(row, spin)
         options.pack_start(row, False, False, 0)
 
-    for label, key in (('Show app icons in workspace buttons', 'appIcons'),
-                       ('Highlight all edges', 'edgeHighlight'), ('Transparent border', 'transparentBorder'),
-                       ('Blur behind the bar (Hyprland)', 'blur'), ('Auto-hide the bar', 'autoHide')):
+    monitors = connected_monitors()
+    if monitors:
+        options.pack_start(Gtk.Separator(), False, False, 4)
+        monitor_row = Gtk.Box(spacing=8)
+        monitor_row.pack_start(Gtk.Label(label='Monitor-specific bar settings', xalign=0), True, True, 0)
+        monitor_choice = Gtk.ComboBoxText()
+        for name in monitors:
+            monitor_choice.append(name, name)
+        monitor_choice.set_active(0)
+        monitor_row.pack_end(monitor_choice, False, False, 0)
+        options.pack_start(monitor_row, False, False, 0)
+        monitor_controls = {}
+
+        def refresh_monitor(*_):
+            name = monitor_choice.get_active_id()
+            overrides = prefs['monitorOverrides'].get(name, {})
+            for field, (control, handler) in monitor_controls.items():
+                with control.handler_block(handler):
+                    control.set_value(overrides.get(field, prefs[field]))
+            with monitor_auto.handler_block(auto_handler):
+                monitor_auto.set_active(overrides.get('autoHide', prefs['autoHide']))
+            monitor_reset.set_sensitive(bool(overrides))
+
+        def save_monitor(field, value):
+            name = monitor_choice.get_active_id()
+            if not name:
+                return
+            override = prefs['monitorOverrides'].setdefault(name, {})
+            override[field] = value
+            if field in ('buttonSize', 'textSize'):
+                height = bar_height({**prefs, **override}, field)
+                if height > override.get('height', prefs['height']):
+                    override['height'] = min(BAR_LIMITS['height'][1], height)
+                    height_control, handler = monitor_controls['height']
+                    with height_control.handler_block(handler):
+                        height_control.set_value(override['height'])
+            monitor_reset.set_sensitive(True)
+            publish()
+
+        for label, field in (('Height', 'height'), ('Width', 'width'), ('Opacity', 'opacity'),
+                             ('Button size', 'buttonSize'), ('Text size', 'textSize')):
+            low, high, _ = BAR_LIMITS[field]
+            row = Gtk.Box(spacing=8)
+            row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+            control = Gtk.SpinButton.new_with_range(low, high, 1)
+            handler = control.connect('value-changed', lambda widget, key=field: save_monitor(key, widget.get_value_as_int()))
+            monitor_controls[field] = control, handler
+            pack_number(row, control)
+            options.pack_start(row, False, False, 0)
+        monitor_auto = Gtk.CheckButton(label='Auto-hide on this monitor')
+        auto_handler = monitor_auto.connect('toggled', lambda widget: save_monitor('autoHide', widget.get_active()))
+        options.pack_start(monitor_auto, False, False, 0)
+        monitor_reset = Gtk.Button(label='Use shared settings for this monitor')
+
+        def reset_monitor(*_):
+            prefs['monitorOverrides'].pop(monitor_choice.get_active_id(), None)
+            refresh_monitor()
+            publish()
+
+        monitor_reset.connect('clicked', reset_monitor)
+        options.pack_start(monitor_reset, False, False, 0)
+        monitor_choice.connect('changed', refresh_monitor)
+        refresh_monitor()
+
+    limit_row = Gtk.Box(spacing=8)
+    limit_row.pack_start(Gtk.Label(label='Icons per workspace (0 = unlimited)', xalign=0), True, True, 0)
+    limit = Gtk.SpinButton.new_with_range(*BAR_LIMITS['workspaceIconLimit'][:2], 1)
+    limit.get_accessible().set_name('Icons per workspace')
+    limit.set_value(prefs['workspaceIconLimit'])
+    limit.connect('value-changed', lambda widget: save('workspaceIconLimit', widget.get_value_as_int()))
+    pack_number(limit_row, limit)
+    options.pack_start(limit_row, False, False, 0)
+
+    for label, key in (('Sleek controls (QuickShell)', 'sleek'),
+                       ('Now playing beside the clock', 'nowPlaying'),
+                       ('Show app icons in workspace buttons', 'appIcons'),
+                       ('Highlight edges', 'edgeHighlight'), ('Transparent border', 'transparentBorder'),
+                       ('Auto-hide the bar', 'autoHide')):
         toggle = Gtk.CheckButton(label=label, active=prefs[key])
-        if key == 'blur':
-            toggle.set_sensitive(is_hyprland())
+        if key == 'sleek':
+            toggle.set_tooltip_text('Use Lucide icons, rounded highlights and wider spacing. '
+                                    'Button colours appear on hover and selection.')
+        if key == 'appIcons':
+            def update_icon_toggle(combo, control=toggle):
+                style = combo.get_active_id()
+                control.set_sensitive(style in ('classic', 'pills'))
+                limit_row.set_sensitive(style == 'applications' or (control.get_sensitive() and control.get_active()))
+            toggle.connect('toggled', lambda _: update_icon_toggle(workspace_style))
+            workspace_style.connect('changed', update_icon_toggle)
+            update_icon_toggle(workspace_style)
+            toggle.set_tooltip_text('Applies to Classic and Pills. Applications always shows available icons.')
+        if key == 'edgeHighlight':
+            toggle.set_tooltip_text('Square joined bars highlight only edges facing the workspace.')
+            edge_toggle = toggle
+        if key == 'transparentBorder':
+            toggle.set_no_show_all(True)
+            toggle.set_visible(edge_toggle.get_active())
+            edge_toggle.connect('toggled', lambda widget, control=toggle:
+                                control.set_visible(widget.get_active()))
         toggle.connect('toggled', lambda widget, field=key: save(field, widget.get_active()))
         options.pack_start(toggle, False, False, 0)
 
@@ -1163,7 +1243,7 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None):
                 toggle.set_sensitive(key != 'menu')
                 toggle.connect('toggled', toggle_control, key)
                 card.pack_start(toggle, False, False, 0)
-                actions = Gtk.Box(spacing=2)
+                actions = Gtk.Box(spacing=7)
                 position = Gtk.ComboBoxText()
                 position.get_accessible().set_name(label + ' position')
                 for location, caption in (('left', 'Left'), ('center', 'Centre'), ('right', 'Right')):
@@ -1233,24 +1313,22 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None):
                                   'poedeck-fastfetch', binary], start_new_session=True), 'Opened Fastfetch.'))
     system.pack_start(fastfetch, False, False, 0)
 
-    render_gradient = gradient_editor(root, desktop, prefs, publish, provider)
-    desktop_actions(root, desktop, window, save_changes, notice)
-    render_buttons = gradient_editor(root, button_page, prefs, publish, provider, buttons=True)
-    def refresh_theme():
-        publish()
-        render_gradient()
-        render_buttons()
+    desktop.pack_start(Gtk.Label(label='PoeDeck uses one wallpaper accent for active controls and highlights.',
+                                 xalign=0, wrap=True), False, False, 0)
+    desktop_actions(root, desktop, window, save_changes, notice, embedded)
 
     def set_linked(value):
         nonlocal linked
         linked = value
 
     from theme_editor import build_editor
-    sync_manager = build_editor(root, theme_page, prefs, refresh_theme, wallpaper, linked, set_linked, base)
-    tabs.connect('switch-page', lambda _, page, index: sync_manager(False) if index == 5 else None)
-    tabs.connect('switch-page', lambda _, page, index: render_buttons() if index == 3 else None)
+    sync_manager = build_editor(root, theme_page, prefs, publish, wallpaper, linked, set_linked, base)
+    tabs.connect('switch-page', lambda _, page, index: sync_manager(False) if index == 4 else None)
     render_rows()
     body.pack_start(notice, False, False, 0)
+    if embedded:
+        publish()
+        return save_changes
     buttons = Gtk.ButtonBox(layout_style=Gtk.ButtonBoxStyle.END, spacing=8)
     close = Gtk.Button(label='Close')
     close.connect('clicked', lambda *_: window.destroy())
@@ -1268,6 +1346,10 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None):
 
 
 def show_panel(root, panel):
+    if panel == 'bar-settings':
+        subprocess.Popen([sys.executable, str(root / 'scripts/display-settings.py'), '--section', 'bar'],
+                         start_new_session=True)
+        return
     import gi
     gi.require_version('Gtk', '3.0')
     gi.require_version('Gdk', '3.0')
@@ -1279,13 +1361,11 @@ def show_panel(root, panel):
     provider.load_from_data(desktop_css(root))
     Gtk.StyleContext.add_provider_for_screen(window.get_screen(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     is_wallpaper = panel == 'wallpapers'
-    modal_panel = is_wallpaper or panel in ('bar-settings', 'sidebar', 'maintenance', 'power')
-    centered = is_wallpaper or panel == 'bar-settings'
-    save_on_outside = None
+    modal_panel = is_wallpaper or panel in ('sidebar', 'maintenance', 'power')
+    centered = is_wallpaper
 
     def dismiss_outside(*_):
-        if save_on_outside is None or save_on_outside():
-            window.destroy()
+        window.destroy()
         return True
 
     layer_shell = GtkLayerShell is not None and GtkLayerShell.is_supported()
@@ -1297,11 +1377,10 @@ def show_panel(root, panel):
     if layer_shell:
         GtkLayerShell.init_for_window(window)
         namespace = ('poedeck-wallpaper-picker' if is_wallpaper else
-                     'poedeck-bar-settings' if panel == 'bar-settings' else 'poedeck-quicklauncher-panel')
+                     'poedeck-quicklauncher-panel')
         GtkLayerShell.set_namespace(window, namespace)
         GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.ON_DEMAND)
-    editor_width = 1200
     if modal_panel and layer_shell:
         display = window.get_display()
         pointer = display.get_default_seat().get_pointer()
@@ -1329,8 +1408,6 @@ def show_panel(root, panel):
         card.get_style_context().add_class('poedeck-quicklauncher-panel')
         bounds = monitor.get_geometry() if monitor else None
         width, height = (1000, 630) if is_wallpaper else (760, 580)
-        if bounds:
-            editor_width = max(280, bounds.width - 68)
         if centered:
             card.set_size_request(min(width, bounds.width - 32) if bounds else width,
                                   min(height, bounds.height - 32) if bounds else height)
@@ -1406,9 +1483,7 @@ def show_panel(root, panel):
         title = Gtk.Label(label='PoeDeck' if panel != 'power' else 'Power', xalign=0)
         title.get_style_context().add_class('summary')
         body.pack_start(title, False, False, 0)
-    if panel == 'bar-settings':
-        save_on_outside = bar_settings_panel(root, window, body, editor_width, provider)
-    elif panel == 'wallpapers':
+    if panel == 'wallpapers':
         wallpaper_carousel(root, window, body)
     elif panel == 'hyprmod':
         GLib.idle_add(hyprmod, True)
@@ -1427,7 +1502,7 @@ def show_panel(root, panel):
         ):
             add(title, icon, lambda title=title, command=command: confirmed(title + '?', '', command))
     else:
-        add('PoeDeck settings', 'preferences-system-symbolic',
+        add('PoeDeck Control Hub', 'preferences-system-symbolic',
             lambda: launch([sys.executable, str(root / 'scripts/display-settings.py'), '--current-workspace']))
         if is_hyprland():
             add('HyprMod', 'preferences-desktop-display-symbolic', hyprmod)
@@ -1499,7 +1574,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('dashboard-status', 'update-status', 'package-status', 'notifications',
                                            'volume', 'sidebar', 'maintenance', 'power', 'wallpapers', 'hyprmod-install',
-                                           'profile-status', 'profile-set', 'bar-state', 'hyprmod', 'notification-status', 'screenshot', 'lock', 'bar-button', 'bar-settings', 'bar-blur'))
+                                           'profile-status', 'profile-set', 'bar-state', 'bar-show', 'bar-hide', 'hyprmod', 'notification-status', 'screenshot', 'lock', 'bar-button', 'bar-settings', 'bar-blur'))
     parser.add_argument('value', nargs='?')
     parser.add_argument('visibility', nargs='?', choices=('show', 'hide'))
     args = parser.parse_args()
@@ -1551,12 +1626,13 @@ def main():
                 show_panel(root, 'hyprmod')
     elif args.action == 'hyprmod-install':
         return install_hyprmod()
-    elif args.action == 'bar-state':
+    elif args.action in ('bar-state', 'bar-show', 'bar-hide'):
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(.5)
                 connection.connect(str(root / 'state/native.sock'))
-                connection.sendall(b'quicklauncher-state\n')
+                command = 'quicklauncher-state' if args.action == 'bar-state' else args.action
+                connection.sendall((command + '\n').encode())
                 with connection.makefile('rb') as stream:
                     sys.stdout.buffer.write(stream.readline())
         except OSError:

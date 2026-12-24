@@ -13,6 +13,33 @@ import quicklauncher
 
 
 class Quicklauncher(unittest.TestCase):
+    def test_monitor_overrides_validate_and_clamp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'bar-preferences.json').write_text(json.dumps({'monitorOverrides': {
+                'DP-1': {'height': 200, 'opacity': 0, 'autoHide': True, 'width': False},
+                'HDMI-A-1': {'textSize': 3},
+                '': {'height': 40}, 'DP-2': {'height': 'big'}}}))
+            self.assertEqual(quicklauncher.bar_preferences(root)['monitorOverrides'], {
+                'DP-1': {'height': 90, 'opacity': 0, 'autoHide': True},
+                'HDMI-A-1': {'textSize': 3}})
+
+    def test_only_release_an_owned_legacy_override(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE='test'):
+            root = Path(directory)
+            (root / 'state').mkdir()
+            path = root / 'state/blur-override.json'
+            for current in (7, 8):
+                quicklauncher.write_bar_preferences(path, dict(session='test', applied=7, original=4))
+                replies = [json.dumps({'int': current}), 'ok', json.dumps({'int': 4})]
+                with patch.object(quicklauncher, 'hypr_command', side_effect=replies) as command:
+                    quicklauncher.release_blur_override(root)
+                self.assertFalse(path.exists())
+                if current == 7:
+                    self.assertIn('size=4', command.call_args_list[1].args[1])
+                else:
+                    self.assertEqual(command.call_count, 1)
+
     def test_bar_keeps_workspaces_and_moves_app_search_out_of_the_top_bar(self):
         with patch.dict(os.environ, {'XDG_CURRENT_DESKTOP': 'Hyprland'}):
             config = quicklauncher.bar_config(Path('/tmp/PoeDeck example'))
@@ -49,6 +76,34 @@ class Quicklauncher(unittest.TestCase):
             quicklauncher.set_bar_button(root, 'clock', True)
             self.assertEqual(quicklauncher.bar_preferences(root)['groups'], settings['groups'])
             self.assertEqual(quicklauncher.bar_preferences(root)['height'], 62)
+
+    def test_workspace_icon_limit_bounds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for value, expected in ((None, 0), (True, 0), (-1, 0), (3, 3), (1000, 99)):
+                (root / 'bar-preferences.json').write_text(json.dumps({'workspaceIconLimit': value}))
+                self.assertEqual(quicklauncher.bar_preferences(root)['workspaceIconLimit'], expected)
+
+    def test_density_is_independent_of_sizes_and_theme(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'bar-preferences.json'
+            path.write_text('{"density": [], "height": 39, "buttonSize": 30}')
+            original = quicklauncher.bar_preferences(root)
+            self.assertEqual(original['density'], 'comfortable')
+            for density in ('compact', 'spacious', 'comfortable'):
+                quicklauncher.update_bar_preferences(root, lambda prefs: prefs.update(density=density))
+                self.assertEqual(quicklauncher.bar_preferences(root), dict(original, density=density))
+
+    def test_sleek_opt_in_preserves_colours_and_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'bar-preferences.json'
+            path.write_text('{"sleek":"false","buttons":{"mode":"gradient"},"width":70}')
+            original = quicklauncher.bar_preferences(root)
+            self.assertFalse(original['sleek'])
+            quicklauncher.update_bar_preferences(root, lambda prefs: prefs.update(sleek=True))
+            self.assertEqual(quicklauncher.bar_preferences(root), dict(original, sleek=True))
 
     def test_text_and_icons_have_independent_sizes_and_reserve_room(self):
         with tempfile.TemporaryDirectory() as directory:

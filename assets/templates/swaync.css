@@ -19,5 +19,5 @@
 }
 .widget-dnd { padding: 7px; }
 
-.widget-title button:hover, .notification-action:hover { background: @HOVER@; }
-.widget-title button:active, .notification-action:active { background: @SELECTED@; }
+.widget-title button:hover, .notification-action:hover { background: @HOVER@; color: @ACTIVE_TEXT@; }
+.widget-title button:active, .notification-action:active { background: @SELECTED@; color: @ACTIVE_TEXT@; }

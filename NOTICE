@@ -1,0 +1,30 @@
+PoeDeck for Linux and Windows
+Copyright (c) 2026 CyberPoe and PoeDeck contributors
+SPDX-License-Identifier: GPL-3.0-only
+
+PoeDeck is free software. You may redistribute and modify it under version 3
+of the GNU General Public License as published by the Free Software Foundation.
+It is provided without warranty, including any implied warranty of merchantability
+or fitness for a particular purpose. See LICENSE for the full terms.
+
+Project source and build instructions are at https://github.com/cyberpoe-uk/PoeDeck
+Use the source accompanying your build or its exact release tag or commit.
+
+Prior code and separately licensed components
+
+The original MIT notices for the PoeDash and PoeDeploy code are preserved in
+LICENSE.PoeDash and LICENSE.PoeDeploy. The change to GPL-3.0-only for the
+combined project does not withdraw permissions granted for earlier releases.
+
+Bundled third-party material retains its own terms. The following paths are
+relative to the source tree. Linux installations place the contents of assets
+in the installation root and calendar-vendor under scripts.
+
+* Fonts: assets/fonts/OFL.txt and FiraSans-OFL.txt
+* Lucide and Feather icons: assets/templates/quickshell/icons/lucide/LICENSE
+  and LICENSE.feather
+* Theme palettes: assets/templates/themes/LICENSE.cxOrz
+* ML4W integration: assets/templates/ml4w-wallpaper-palette/LICENSE and SOURCE.md
+* Calendar libraries: shared/calendar-vendor/dateutil-LICENSE and six-LICENSE
+
+Windows runtime and redistributable components retain their respective terms.

@@ -28,7 +28,10 @@ class SurfaceTheme(unittest.TestCase):
             for name in ['native-desktop.css', 'swaync.css', 'quicklauncher.css']:
                 with self.subTest(surface=surface, name=name):
                     css = theme.desktop_css(ASSETS, name, palette).decode()
-                    self.assertIn(theme.gradient_css(palette), css)
+                    resolved = theme.read_palette(ASSETS, palette)
+                    self.assertEqual(resolved['start'], resolved['end'])
+                    self.assertIn(theme.gradient_css(resolved), css)
+                    self.assertRegex(theme.button_css(resolved['buttons']), r'^rgba\(\d+,\d+,\d+,0\.07\)$')
                     self.assertNotRegex(css, r'@[A-Z]+@')
                     self.assertNotRegex(css, r'linear-gradient\((?!to right,)')
 

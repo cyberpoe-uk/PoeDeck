@@ -13,7 +13,7 @@ window#waybar.poedeck-quicklauncher {
     min-height: 26px;
     margin: 4px 2px;
     padding: 0 8px;
-    background-color: @PANEL@;
+    background-color: transparent;
     border: 1px solid transparent;
     border-radius: 7px;
     color: @TEXT@;
@@ -27,14 +27,14 @@ window#waybar.poedeck-quicklauncher {
 #workspaces button.active, #workspaces button.focused, #custom-dashboard.on,
 #custom-deck-update.running {
     color: #ffffff;
-    background-color: #44325d;
-    border-color: #715593;
+    background: @SELECTED@; color: @ACTIVE_TEXT@;
+    border-color: transparent;
 }
 #workspaces button:hover, #custom-dashboard:hover, #custom-deck-update:hover,
 #clock:hover, #custom-notifications:hover, #custom-packages:hover,
 #power-profiles-daemon:hover, #pulseaudio:hover, #custom-sidebar:hover, #custom-power:hover {
-    background-color: #4b385f;
-    border-color: #8b6ba9;
+    background: @HOVER@; color: @ACTIVE_TEXT@;
+    border-color: transparent;
 }
 
 #custom-dashboard, #custom-notifications, #power-profiles-daemon, #custom-sidebar, #custom-power {
@@ -79,8 +79,8 @@ menu, tooltip {
     background: @GRADIENT@;
     color: @TEXT@;
 }
-menuitem:hover { background: @HOVER@; }
+menuitem:hover { background: @HOVER@; color: @ACTIVE_TEXT@; }
 
 #workspaces button { background: @BUTTON@; color: @BUTTON_TEXT@; }
-#workspaces button:hover { background: @HOVER@; }
-#workspaces button.active, #workspaces button.focused { background: @SELECTED@; color: @BUTTON_TEXT@; }
+#workspaces button:hover { background: @HOVER@; color: @ACTIVE_TEXT@; }
+#workspaces button.active, #workspaces button.focused { background: @SELECTED@; color: @ACTIVE_TEXT@; }

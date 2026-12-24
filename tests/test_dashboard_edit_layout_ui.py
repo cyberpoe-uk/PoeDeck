@@ -17,6 +17,7 @@ class EditLayoutGeometry(unittest.TestCase):
     def setUp(self):
         import dashboard_native as native
         self.native=native
+        self.enterContext(patch.object(native.quicklauncher, 'is_hyprland', return_value=False))
         self.temporary=tempfile.TemporaryDirectory(prefix='poedeck-edit-layout-')
         self.addCleanup(self.temporary.cleanup)
         self.root=Path(self.temporary.name)
@@ -64,7 +65,7 @@ class EditLayoutGeometry(unittest.TestCase):
         start = app.drawer.translate_coordinates(app.overlay, 0, 0)
         caption = app.drawer.get_children()[0].get_center_widget()
         point = caption.translate_coordinates(app.overlay, 1, 1)
-        app.begin_drawer_drag(app.drawer_drag_gesture, *point, caption)
+        app.begin_drawer_drag(app.drawer_drag_gesture, *point, caption.get_parent(), caption.get_parent().get_children()[-1])
         app.move_drawer(app.drawer_drag_gesture, 45, 20)
         self.pump()
         self.assertEqual(app.drawer.translate_coordinates(app.overlay, 0, 0),
@@ -74,11 +75,38 @@ class EditLayoutGeometry(unittest.TestCase):
         self.pump()
         self.assertEqual(app.drawer.translate_coordinates(app.overlay, 0, 0), start)
 
+    def test_layer_hub_drag_tracks_motion_before_release(self):
+        app, Gtk = self.app, self.native.Gtk
+        host = Gtk.OffscreenWindow()
+        host.set_size_request(1600, 1000)
+        canvas = Gtk.Overlay()
+        canvas.add(Gtk.Box())
+        host.add(canvas)
+        host.show_all()
+        app.hub_layer, app.hub_canvas = host, canvas
+        with patch.object(app, 'drawer_host', app.hub_layer_host):
+            app.open_hub()
+        self.pump()
+        start = app.drawer.translate_coordinates(canvas, 0, 0)
+        heading = app.drawer.get_children()[0]
+        close = next(item for item in heading if isinstance(item, Gtk.Button))
+        point = heading.translate_coordinates(host, 12, 12)
+        drag = app.drawer_drag_gesture
+        app.begin_drawer_drag(drag, *point, heading, close)
+        for dx, dy in ((30, 15), (85, 42), (-12, 24)):
+            app.move_drawer(drag, dx, dy)
+            self.pump(.06)
+            self.assertEqual(app.drawer.translate_coordinates(canvas, 0, 0),
+                             (start[0] + dx, start[1] + dy))
+        app.end_drawer_drag(drag, -12, 24)
+        app.close_panel()
+        self.assertFalse(host.get_visible())
+
     def test_disable_card_shares_space_and_saves_in_current_layout(self):
         app = self.app
         original = self.geometry()
         app.card_menu(app.cards['system'])
-        content = app.drawer.get_children()[1].get_child().get_child()
+        content = app.hub_pane.get_child().get_child()
         disable = next(widget for widget in content.get_children()
                        if isinstance(widget, self.native.Gtk.Button)
                        and widget.get_label() == 'Disable this card')
@@ -95,7 +123,7 @@ class EditLayoutGeometry(unittest.TestCase):
         self.pump()
         self.assertEqual(self.geometry(), original)
         app.card_menu(app.cards['system'])
-        content = app.drawer.get_children()[1].get_child().get_child()
+        content = app.hub_pane.get_child().get_child()
         next(widget for widget in content.get_children()
              if isinstance(widget, self.native.Gtk.Button)
              and widget.get_label() == 'Disable this card').clicked()
@@ -349,7 +377,19 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertNotIn('network', app.settings.data['health_checks'])
         self.assertNotIn('Network disconnected', app.health_label.get_text())
 
-    def test_edit_menu_centers_three_rows_and_back_keeps_draft(self):
+    def test_hub_x_closes_every_page_while_back_traces_history(self):
+        app = self.app
+        app.open_hub()
+        app.open_settings('Appearance')
+        app.open_settings('App rail')
+        self.assertTrue(app.drawer_history)
+        app.close_panel()
+        self.assertTrue(app.drawer.get_visible())
+        app.close_hub()
+        self.assertFalse(app.drawer.get_visible())
+        self.assertFalse(app.drawer_history)
+
+    def test_control_hub_centers_sidebar_and_back_keeps_draft(self):
         app, Gtk, Gdk = self.app, self.native.Gtk, self.native.Gdk
         app.edit_button.clicked()
         self.pump()
@@ -362,11 +402,15 @@ class EditLayoutGeometry(unittest.TestCase):
                                app.window.get_allocated_height() / 2, delta=2)
 
         actions = app.edit_actions
-        menu_row = lambda name: actions[name].get_parent().get_parent()
-        self.assertIs(menu_row('Move & resize cards'), menu_row('Card refresh intervals'))
-        self.assertIs(menu_row('Appearance'), menu_row('Clock & date'))
-        self.assertIs(menu_row('Decks'), menu_row('Layouts'))
-        self.assertEqual(len({menu_row('Appearance'), menu_row('Decks'), menu_row('Add / hide cards')}), 3)
+        self.assertTrue(app.hub_active)
+        self.assertIs(actions['Appearance'].get_parent(), actions['Top bar'].get_parent())
+        self.assertIs(actions['Decks'].get_parent(), actions['App rail'].get_parent())
+        self.assertIn('Theme Manager', actions)
+        search = app.hub_body.get_children()[0].get_children()[0]
+        search.set_text('workspace icons')
+        self.assertTrue(actions['Top bar'].get_visible())
+        self.assertFalse(actions['Layouts'].get_visible())
+        search.set_text('')
         self.assertTrue(all(button.get_tooltip_text() for button in actions.values()))
         self.assertNotIn('Colours & transparency', actions)
 
@@ -386,6 +430,40 @@ class EditLayoutGeometry(unittest.TestCase):
         app.cancel()
         self.assertNotEqual(app.deck_preferences['appearance']['opacity'], .49)
 
+    def test_control_hub_shared_preview_and_direct_routes(self):
+        app, Gtk = self.app, self.native.Gtk
+        app.visible = False
+        with patch.object(app, 'run') as run:
+            app.open_app_rail_context_settings()
+            self.assertEqual(app.drawer_route[0], 'App rail')
+            self.assertTrue(app.hub_active)
+            run.assert_not_called()
+        app.visible = True
+        app.deck_preferences['appearance']['app_rail_radius'] = 25
+        app.open_hub('bar')
+        editor = app.hub_bar
+        self.assertIsNotNone(editor)
+        controls = editor.pages.get_nth_page(0).get_child().get_child().get_children()
+        sleek = next(item for item in controls if isinstance(item, Gtk.CheckButton)
+                     and item.get_label().startswith('Sleek'))
+        sleek.set_active(True)
+        app.edit_actions['Appearance'].clicked()
+        self.assertTrue(self.native.quicklauncher.effective_bar_preferences(self.root)['sleek'])
+        app.edit_actions['Theme Manager'].clicked()
+        self.assertIs(app.hub_bar, editor)
+        self.assertEqual(editor.pages.get_current_page(), 4)
+        app.cancel()
+        self.assertFalse(self.native.quicklauncher.bar_preferences(self.root)['sleek'])
+        self.assertFalse((self.root / 'bar-preview.json').exists())
+        self.assertNotEqual(app.deck_preferences['appearance']['app_rail_radius'], 25)
+        app.open_hub('bar')
+        app.edit_actions['App rail'].clicked()
+        app.deck_preferences['appearance']['app_rail_radius'] = 25
+        app.save()
+        self.assertFalse(app.drawer.get_visible())
+        self.assertFalse((self.root / 'bar-preview.json').exists())
+        self.assertEqual(self.native.Settings(self.root).deck_preferences['appearance']['app_rail_radius'], 25)
+
     def test_weather_configuration_lives_in_the_centered_card_settings(self):
         app, Gtk = self.app, self.native.Gtk
         app.profile.update(visible=['weather'], layouts={})
@@ -395,7 +473,7 @@ class EditLayoutGeometry(unittest.TestCase):
         configure.clicked()
         self.assertEqual(app.drawer_route[0], 'Weather - Settings')
         self.assertEqual(app.drawer.get_valign(), Gtk.Align.CENTER)
-        pane = app.drawer.get_children()[1]
+        pane = app.hub_pane
         self.assertGreaterEqual(pane.get_margin_bottom(), 12)
         page = pane.get_child().get_child()
         titles = [child.get_text() for child in page.get_children() if isinstance(child, Gtk.Label)]
@@ -432,6 +510,16 @@ class EditLayoutGeometry(unittest.TestCase):
                 for child in widget.get_children():
                     yield from controls(child)
 
+        (self.root / 'bar-preferences.json').write_text(json.dumps({'theme': {'style': 'glass'}}))
+
+        def assert_corner(value):
+            self.pump()
+            cairo = self.native.cairo
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 100)
+            Gtk.render_background(app.cards['power'].get_style_context(), cairo.Context(surface), 0, 0, 100, 100)
+            alpha = int.from_bytes(surface.get_data()[808:812], sys.byteorder) >> 24
+            self.assertEqual(alpha > 0, value == 0)
+
         def edit_radius(value):
             app.open_settings('Appearance')
             radius = next(widget for widget in controls(app.drawer)
@@ -439,6 +527,7 @@ class EditLayoutGeometry(unittest.TestCase):
                           and widget.get_accessible().get_name() == 'Card corner radius')
             radius.set_value(value)
             self.assertEqual(app.deck_preferences['appearance']['card_radius'], value)
+            assert_corner(value)
 
         edit_radius(0)
         app.cancel()
@@ -447,6 +536,7 @@ class EditLayoutGeometry(unittest.TestCase):
         app.save()
         app.reload()
         self.assertEqual(app.deck_preferences['appearance']['card_radius'], 26)
+        assert_corner(26)
 
     def test_process_highlight_follows_selection_and_drawer(self):
         app = self.app
@@ -471,64 +561,24 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertTrue(app.health_summary.get_style_context().has_class('health-summary'))
         self.assertEqual(app.healthbar.get_children(), [app.health_summary])
 
-    def test_header_can_choose_palette_without_the_ml4w_menu_switch(self):
+    def test_wallpaper_accent_ignores_old_palette_and_glass_is_reversible(self):
         app, Gtk = self.app, self.native.Gtk
-        manifest = {'package_backend': 'apt', 'installation': {
-            'version': 'v1.0.3', 'source': 'GitHub release',
-            'repository': 'github.com/cyberpoe-uk/PoeDeck', 'commit': 'a' * 40}}
-        palette = {'available': True, 'engine': True, 'sidebar': False,
-                   'mode': 'Two-color', 'gradient': '#ee0f2c → #f0f2f5'}
+        self.assertFalse(hasattr(app, 'palette_picker'))
+        (self.root / 'colors.scss').write_text('$accent: #acccee; $wallpaper_gradient_end: #ff0000;')
+        app.apply_appearance()
+        self.assertEqual(app.quicklauncher_palette['stops'], ['#acccee', '#acccee'])
+        self.assertTrue(app.quicklauncher_palette['buttons']['flat'])
+        app.open_settings('Appearance', 'colours')
+        glass = next(widget for widget in self.app_rail_controls().values()
+                     if isinstance(widget, Gtk.CheckButton) and widget.get_label() == 'Glass cards')
+        glass.set_active(False)
+        self.assertFalse(app.deck_preferences['appearance']['card_glass'])
+        app.cancel()
+        self.assertTrue(app.deck_preferences['appearance']['card_glass'])
         app.profile.update(visible=['poedeck'], layouts={})
-        with patch.object(app, 'read_installation', return_value=(manifest, palette)), \
-                patch.object(app, 'palette_action') as action:
-            app.build_cards()
-            body = app.cards['poedeck'].body
-
-            def children(widget):
-                yield widget
-                if isinstance(widget, Gtk.Container):
-                    for child in widget.get_children():
-                        yield from children(child)
-
-            labels = [widget.get_text() for widget in children(body) if isinstance(widget, Gtk.Label)]
-            self.assertIn('v1.0.3', labels)
-            self.assertIn('APT', labels)
-            self.assertIn('Two-color', labels)
-            self.assertIn('#ee0f2c → #f0f2f5', labels)
-            actions = {widget.get_label(): widget for widget in children(body)
-                       if isinstance(widget, Gtk.Button)}
-            self.assertEqual(set(actions), {'Repair & reload'})
-            actions['Repair & reload'].clicked()
-            action.assert_called_with('repair')
-
-            app.refresh_palette_picker(palette)
-            header = app.header_controls.get_children()
-            position = header.index(app.palette_picker.get_parent())
-            self.assertIs(header[position - 1], app.layout_picker.get_parent())
-            self.assertIs(header[position + 1], app.boot_picker.get_parent())
-            self.assertEqual(app.palette_picker_caption.get_text(), 'Two colour')
-            for label, mode in [('Classic', 'classic'), ('Two colour', 'faithful')]:
-                control = next(item for item in app.palette_picker_choices.get_children()
-                               if item.get_label() == label)
-                control.clicked()
-                action.assert_called_with(mode)
-
-            app.profile['visible'] = []
-            app.build_cards()
-            app.engine.on_battery = True
-            app.check_palette()
-            palette['mode'] = 'Classic'
-            app.tick()
-            self.assertEqual(app.palette_picker_caption.get_text(), 'Two colour')
-
-            app.palette_checked_at -= 3600
-            app.engine.paused = True
-            app.tick()
-            self.assertEqual(app.palette_picker_caption.get_text(), 'Two colour')
-
-            app.engine.paused = False
-            app.tick()
-            self.assertEqual(app.palette_picker_caption.get_text(), 'Classic')
+        app.build_cards()
+        self.assertIn('Desktop appearance', [w.get_label() for w in app.cards['poedeck'].body
+                                             if isinstance(w, Gtk.Button)])
 
     def test_favorites_grid_uses_fixed_tiles_and_has_a_launcher(self):
         app, Gtk = self.app, self.native.Gtk
@@ -567,7 +617,7 @@ class EditLayoutGeometry(unittest.TestCase):
         title = next(widget for widget in controls if isinstance(widget, Gtk.Label)
                      and widget.get_style_context().has_class('panel-title'))
         self.assertEqual(title.get_xalign(), .5)
-        self.assertEqual(title.get_text(), 'Favorite Apps - Settings')
+        self.assertEqual(title.get_text(), 'PoeDeck Control Hub  ·  Favorite Apps - Settings')
         self.assertFalse(any(isinstance(widget, Gtk.Button) and widget.get_label() == 'Layout'
                              for widget in controls))
         effects = next(widget for widget in controls if isinstance(widget, Gtk.ComboBoxText)
@@ -865,11 +915,96 @@ class EditLayoutGeometry(unittest.TestCase):
         return {widget.get_accessible().get_name(): widget for widget in descendants(app.drawer)
                 if isinstance(widget, (Gtk.ComboBoxText, Gtk.SpinButton, Gtk.CheckButton))}
 
+    def test_joined_rail_shares_bar_style_without_overwriting_bottom_rail(self):
+        app = self.app
+        app.deck_preferences['appearance'].update(show_recent_apps=True, app_rail_position='left',
+            app_rail_radius=6, app_rail_blur=False, app_rail_opacity=.2, app_rail_edge=True,
+            app_rail_transparent_border=True)
+        settings = app.surface_settings()
+        style = dict(settings[-1], rounding=32, blur=True, transparentBorder=True,
+                     edgeHighlight=True, opacity=75)
+        theme = dict(settings[2], keep=['bar'])
+        with patch.object(app, 'surface_settings', return_value=(*settings[:2], theme, True, False, 39, style)):
+            app.apply_appearance()
+            app.open_settings('App rail')
+            controls = self.app_rail_controls()
+            self.assertEqual(app.rail_radius, 19.5)
+            self.assertTrue(app.rail_blur)
+            self.assertEqual(app.rail_edge_alpha, .75)
+            self.assertFalse(controls['Rail rounding'].get_parent().get_parent().get_visible())
+            controls['Position'].set_active_id('bottom')
+            self.assertTrue(controls['Rail rounding'].get_parent().get_parent().get_visible())
+            self.assertEqual(app.rail_radius, 6)
+            self.assertFalse(app.rail_blur)
+            self.assertEqual(app.rail_edge_alpha, .2)
+            style.update(rounding=0, edgeHighlight=False)
+            controls['Position'].set_active_id('right')
+            self.assertEqual(app.rail_radius, 0)
+            self.assertEqual(app.rail_edge_alpha, 0)
+            self.assertEqual(app.deck_preferences['appearance']['app_rail_radius'], 6)
+        app.cancel()
+
+    def test_rail_sliders_share_adjustments_and_cancel(self):
+        app, Gtk = self.app, self.native.Gtk
+        original = app.deck_preferences['appearance']['app_rail_opacity']
+        app.open_settings('App rail')
+        controls = self.app_rail_controls()
+        for name, value in [('Rail opacity', .28), ('Rail rounding', 11), ('App box opacity', .33)]:
+            spin = controls[name]
+            slider = next(w for w in spin.get_parent().get_children() if isinstance(w, Gtk.Scale))
+            self.assertEqual(slider.get_adjustment(), spin.get_adjustment())
+            slider.set_value(value)
+            self.assertAlmostEqual(spin.get_value(), value)
+        self.assertAlmostEqual(app.deck_preferences['appearance']['app_rail_opacity'], .28)
+        app.cancel()
+        self.assertEqual(app.deck_preferences['appearance']['app_rail_opacity'], original)
+
+    def test_system_radius_is_visual_only(self):
+        app = self.app
+        appearance = app.deck_preferences['appearance']
+        saved = dict(appearance)
+        for radius in (12, 0):
+            app.system_radius = radius
+            app.apply_appearance()
+            self.assertEqual(app.quicklauncher_palette['systemRadius'], radius)
+            self.assertEqual(app.rail_radius, radius)
+            self.assertEqual(appearance, saved)
+
+    def test_software_blur_paints_wallpaper(self):
+        app, native = self.app, self.native
+        path = self.root / 'wallpaper.png'
+        surface = native.cairo.ImageSurface(native.cairo.FORMAT_ARGB32, 120, 60)
+        cr = native.cairo.Context(surface)
+        cr.set_source_rgb(1, 0, 0)
+        cr.paint()
+        surface.write_to_png(str(path))
+        with patch.object(native.theme_manager, 'wallpaper', return_value=str(path)):
+            app.load_wallpaper_sample(8)
+            app.wallpaper_source(cr, 0, 0)
+            self.assertEqual(cr.get_source().get_filter(), native.cairo.FILTER_BILINEAR)
+            cr.paint()
+            app.load_wallpaper_sample(0)
+            self.assertIsNone(app.wallpaper_sample)
+
+    def test_shared_blur_slider_across_hub_pages(self):
+        app = self.app
+        with patch.object(self.native.quicklauncher, 'is_hyprland', return_value=False):
+            app.open_settings('App rail')
+            rail = self.app_rail_controls()['Wallpaper blur size']
+            rail.set_value(7)
+            app.open_hub('bar')
+            bar = self.app_rail_controls()['Wallpaper blur size']
+            self.assertEqual(bar.get_value_as_int(), 7)
+            bar.set_value(3)
+            app.open_settings('App rail')
+            self.assertEqual(self.app_rail_controls()['Wallpaper blur size'].get_value_as_int(), 3)
+            app.cancel()
+
     def test_rail_blur_preview_cancel_and_save(self):
         app = self.app
         for commit in (False, True):
             app.open_settings('App rail')
-            blur = self.app_rail_controls()['Blur behind the rail (Hyprland)']
+            blur = self.app_rail_controls()['Blur behind the rail']
             self.assertFalse(blur.get_active())
             blur.set_active(True)
             self.assertTrue(app.deck_preferences['appearance']['app_rail_blur'])

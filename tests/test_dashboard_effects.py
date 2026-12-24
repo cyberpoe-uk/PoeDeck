@@ -29,6 +29,56 @@ class DashboardEffects(unittest.TestCase):
         offset = y * self.surface.get_stride() + 4 * x
         return int.from_bytes(self.surface.get_data()[offset:offset+4], sys.byteorder) >> 24
 
+    def test_inside_bend_clears_window_border(self):
+        self.app.rail_side = 'left'
+        for gap, radius in [(0, 0), (1, 2), (3, 6), (12, 19)]:
+            self.app.app_lists = {'cornerGaps': {'left': gap}}
+            self.assertEqual(native.Dashboard.corner_radius(self.app, 39), radius)
+
+    def test_rail_edge_follows_gradient_and_respects_visibility(self):
+        self.app.joined_side = None
+        self.app.rail_shoulder = 19
+        self.app.rail_radius = 12
+        self.app.rail_side = None
+        self.app.rail_edge_alpha = .3
+        self.app.rail_stops = lambda stops: native.Dashboard.rail_stops(self.app, stops)
+        self.app.quicklauncher_palette = dict(vertical=False, stops=['#ff0000', '#0000ff'])
+        def draw():
+            self.surface = native.cairo.ImageSurface(native.cairo.FORMAT_ARGB32, 120, 100)
+            native.Dashboard.draw_rail_edge(self.app, region(0, 0, 120, 100), native.cairo.Context(self.surface))
+            self.surface.flush()
+        draw()
+        self.assertAlmostEqual(self.alpha(0, 50), 255 * .3, delta=2)
+        self.assertEqual(self.alpha(0, 0), 0)
+        self.assertEqual(self.alpha(60, 50), 0)
+        self.app.rail_edge_alpha = 1
+        draw()
+        self.assertEqual(self.alpha(0, 50), 255)
+        for side, first in [('left', '#ff0000'), ('right', '#0000ff')]:
+            self.app.rail_side = self.app.joined_side = side
+            self.app.rail_radius = 12
+            draw()
+            self.assertEqual(self.alpha(60, 0), 0)
+            outer, inner = (0, 119) if side == 'left' else (119, 0)
+            self.assertEqual(self.alpha(outer, 0), 255)
+            self.assertEqual(self.alpha(inner, 18), 0)
+            self.assertEqual(self.alpha(inner, 19), 255)
+            self.assertEqual(self.app.rail_stops(self.app.quicklauncher_palette['stops'])[0], first)
+            self.app.rail_radius = 0
+            draw()
+            self.assertEqual(self.alpha(outer, 50), 0)
+            self.assertEqual(self.alpha(60, 99), 0)
+            self.assertEqual(self.alpha(inner, 18), 0)
+            self.assertEqual(self.alpha(inner, 19), 255)
+            self.assertEqual(self.alpha(inner, 99), 255)
+            self.app.joined_side = None
+            draw()
+            self.assertEqual(self.alpha(inner, 0), 255)
+            self.assertEqual(self.alpha(outer, 50), 0)
+        self.app.rail_edge_alpha = 0
+        draw()
+        self.assertEqual(self.alpha(0, 50), 0)
+
     def test_blur_shapes_and_visibility(self):
         self.app.window = region(0, 0, 120, 100)
         self.app.board_view = SimpleNamespace(get_child=lambda: region(0, 0, 120, 75))
