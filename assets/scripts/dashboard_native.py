@@ -2386,9 +2386,9 @@ class Dashboard:
             rail_opacity = max(.03, rail_opacity)
         self.joined_side = self.rail_side if not auto_hide or getattr(self, 'bar_revealed', False) else None
         self.rail_shoulder = self.corner_radius(height)
-        # Keep the two translucent surfaces adjacent. Painting the rail behind
-        # the bar composites their backgrounds twice and darkens the join.
-        self.rail_offset = height if self.joined_side else 0
+        # Hyprland already places this exclusive surface below the bar's
+        # reservation. Only an auto-hidden bar needs an explicit reveal offset.
+        self.rail_offset = height if self.joined_side and auto_hide else 0
         rail_base = palette['surface']
         rail_background = gradient_css(palette, rail_base, opacity=rail_opacity)
         rail_corners = f'{self.rail_radius:g}px'
@@ -2408,7 +2408,12 @@ class Dashboard:
                 join_color = sample_stops(fills, join_x / bar_width)
             palette['joinColor'] = join_color
             rail_corners = f'0 0 {rail_corners} {rail_corners}'
-            rail_background = stops_css([join_color, *self.rail_stops(fills)[1:]], True, rail_opacity)
+            # The side is the continuation of this edge of the Frame, rather
+            # than a second copy of the full bar gradient.
+            rail_background = stops_css([join_color, join_color], True, rail_opacity)
+            if system_blur and not auto_hide:
+                # QuickShell owns the single L-shaped glass background.
+                rail_background = 'transparent'
 
         stand_shadow = ('inset 0 -1px 0 ' + rgba('foreground', .18)
                         if appearance['rail_indicator'] == 'dot' else 'none')
@@ -2920,7 +2925,9 @@ class Dashboard:
         blur = self.rail_blur_enabled()
         # An embedded rail cannot be blurred without blurring the whole dashboard.
         standalone = bool(self.tint_window is not None and show_rail and (appearance['app_rail_standalone'] or blur or self.rail_side))
-        namespace = 'poedeck-app-rail-blur' if blur else 'poedeck-app-rail'
+        shared_glass = bool(self.joined_side and not self.gradient_settings[4]
+                            and quicklauncher.is_hyprland())
+        namespace = 'poedeck-app-rail-blur' if blur and not shared_glass else 'poedeck-app-rail'
         # Never remap a full-height side surface with bottom anchors. Its old
         # size and pending configure can race the first horizontal configure.
         if standalone and (self.rail_window is None or view.position != position
@@ -3542,6 +3549,11 @@ class Dashboard:
         pattern.set_matrix(matrix)
 
     def draw_wallpaper_rail(self, widget, cr):
+        # Hyprland supplies the same live backdrop blur as the top surface.
+        # Painting a wallpaper snapshot here replaces that backdrop and makes
+        # the side visibly different even with identical tint and opacity.
+        if quicklauncher.is_hyprland():
+            return False
         if not self.wallpaper_sample or not self.rail_blur:
             return False
         bounds = self.monitor.get_geometry()

@@ -296,6 +296,66 @@ ShellRoot {
             readonly property int barHeight: preferences.height || shell.barHeight
             readonly property bool autoHide: preferences.autoHide === true
 
+            // One glass surface owns the whole joined Frame. The GTK rail and
+            // the top controls are transparent above it, so blur is applied once.
+            PanelWindow {
+                screen: screenScope.modelData
+                anchors { top: true; bottom: true; left: true; right: true }
+                exclusiveZone: -1
+                WlrLayershell.namespace: "poedeck-quicklauncher"
+                WlrLayershell.layer: WlrLayer.Bottom
+                color: "transparent"
+                mask: Region {}
+                visible: panel.ownsRail && !panel.autoHide
+                Canvas {
+                    id: frameGlass
+                    anchors.fill: parent
+                    readonly property var palette: shell.palette
+                    readonly property int railWidth: panel.rail.width || 0
+                    readonly property bool rightSide: panel.rightJoin
+                    readonly property int barHeight: panel.barHeight
+                    readonly property real alpha: barBody.menuOpacity
+                    readonly property int elbow: panel.elbow
+                    onPaletteChanged: requestPaint()
+                    onRailWidthChanged: requestPaint()
+                    onRightSideChanged: requestPaint()
+                    onBarHeightChanged: requestPaint()
+                    onAlphaChanged: requestPaint()
+                    onElbowChanged: requestPaint()
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
+                    onVisibleChanged: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        if (!visible || railWidth <= 0) return
+                        ctx.save()
+                        if (rightSide) { ctx.translate(width, 0); ctx.scale(-1, 1) }
+                        const r = elbow
+                        ctx.beginPath()
+                        ctx.moveTo(0, 0)
+                        ctx.lineTo(width, 0)
+                        ctx.lineTo(width, barHeight)
+                        ctx.lineTo(railWidth + r, barHeight)
+                        ctx.arcTo(railWidth, barHeight, railWidth, barHeight + r, r)
+                        ctx.lineTo(railWidth, height)
+                        ctx.lineTo(0, height)
+                        ctx.closePath()
+                        const fills = palette.fills || [palette.surface || "#211c2f"]
+                        const gradient = palette.vertical
+                            ? ctx.createLinearGradient(0, 0, 0, height)
+                            : ctx.createLinearGradient(rightSide ? width : 0, 0, rightSide ? 0 : width, 0)
+                        for (let i = 0; i < fills.length; i++) {
+                            const c = Qt.color(fills[i])
+                            gradient.addColorStop(i / Math.max(1, fills.length - 1), Qt.rgba(c.r, c.g, c.b, alpha))
+                        }
+                        ctx.fillStyle = gradient
+                        ctx.fill()
+                        ctx.restore()
+                    }
+                }
+            }
+
             PanelWindow {
                 screen: screenScope.modelData
                 anchors { top: true; left: true; right: true }
@@ -451,7 +511,7 @@ ShellRoot {
                 }
 
                 RailCorner {
-                    visible: panel.barVisible && panel.elbow > 0
+                    visible: panel.barVisible && panel.elbow > 0 && panel.autoHide
                     width: panel.elbow + 1
                     height: width
                     x: panel.leftJoin ? panel.rail.width - 1 : panel.width - (panel.rail.width || 0) - panel.elbow
@@ -512,7 +572,7 @@ ShellRoot {
                         id: barFill
                         palette: shell.palette
                         // Hyprland skips pixels at or below the layer rule's .02 alpha cutoff.
-                        alpha: barBody.menuOpacity
+                        alpha: panel.ownsRail && !panel.autoHide ? 0 : barBody.menuOpacity
                         Behavior on alpha { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                     }
 

@@ -302,7 +302,7 @@ PopupWindow {
                     onClicked: {
                         switch (modelData.action) {
                         case "reload":
-                            menu.launch(["/usr/bin/python3", menu.root + "/scripts/dashboard_native.py", "--root", menu.root, "--control", "reload"])
+                            menu.launch(["systemctl", "--user", "restart", "poedeck-session.service"])
                             break
                         case "update":
                             menu.launch(["/usr/bin/python3", menu.root + "/scripts/dashboard-control.py", "--root", menu.root, "update"])
