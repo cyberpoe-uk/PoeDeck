@@ -1,8 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// The first row continues the bar's gradient at the trigger's screen position.
-// Fade into the menu surface below it so text stays readable on clear bars.
+// Continue the bar's gradient and alpha throughout the joined menu.
 Canvas {
     id: surface
     required property var palette
@@ -58,14 +57,6 @@ Canvas {
         ctx.fillStyle = vertical ? fills[fills.length - 1] : ramp(ctx, fills, false)
         ctx.fill()
         ctx.globalAlpha = 1
-        const fade = ctx.createLinearGradient(0, 0, 0, Math.max(12, s + 8))
-        const base = Qt.color(palette.card || palette.surface || "#211c2f")
-        fade.addColorStop(0, Qt.rgba(base.r, base.g, base.b, 0))
-        // Keep the bar tint, adding only enough backing for legible menu text.
-        const backing = blurEnabled ? Math.max(0, (.65 - barAlpha) / Math.max(.001, 1 - barAlpha)) : .96
-        fade.addColorStop(1, Qt.rgba(base.r, base.g, base.b, backing))
-        ctx.fillStyle = fade
-        ctx.fill()
         if (edgeAlpha > 0) {
             const stops = palette.stops || [palette.start || "#7886be", palette.end || "#933e9e"]
             ctx.globalAlpha = edgeAlpha

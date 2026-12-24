@@ -293,6 +293,39 @@ def release_blur_override(root):
         path.unlink(missing_ok=True)
 
 
+def set_frame_blur_strength(root, strength):
+    """Apply a saved frame blur size while retaining the user's Hyprland value."""
+    if not 0 <= strength <= 100:
+        raise ValueError('Blur strength must be between 0 and 100.')
+    if strength == 0:
+        release_blur_override(root)
+        return
+    state = root / 'state'
+    state.mkdir(exist_ok=True)
+    path = state / 'blur-override.json'
+    with (state / 'blur-override.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = json.loads(hypr_command('-j', 'getoption', 'decoration:blur:size'))['int']
+        if type(current) is not int or not 0 <= current <= 100:
+            raise ValueError('Invalid Hyprland blur size')
+        previous = read_settings(path)
+        owned = (previous.get('session') == os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') and
+                 previous.get('applied') == current and type(previous.get('original')) is int)
+        original = previous['original'] if owned else current
+        if current != strength:
+            try:
+                result = hypr_command('eval', 'hl.config({decoration={blur={size=' + str(strength) + '}}})')
+            except subprocess.CalledProcessError:
+                result = ''
+            if result.lower() != 'ok':
+                hypr_command('keyword', 'decoration:blur:size', str(strength))
+            actual = json.loads(hypr_command('-j', 'getoption', 'decoration:blur:size'))['int']
+            if actual != strength:
+                raise RuntimeError('Hyprland did not apply the frame blur strength')
+        write_bar_preferences(path, {'session': os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'),
+                                     'original': original, 'applied': strength})
+
+
 def set_bar_blur(enabled):
     value = 'true' if enabled else 'false'
     command = ('if not poedeck_bar_blur then poedeck_bar_blur = hl.layer_rule({'
@@ -897,15 +930,22 @@ def pack_number(row, spin):
 def pack_blur_size(parent, adjustment):
     from gi.repository import Gtk
     row = Gtk.Box(spacing=8)
-    row.pack_start(Gtk.Label(label='Wallpaper blur (px)', xalign=0), True, True, 0)
+    row.pack_start(Gtk.Label(label='Frame blur strength', xalign=0), True, True, 0)
+    slider = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment)
+    slider.set_draw_value(False)
+    slider.set_hexpand(True)
+    row.pack_start(slider, True, True, 0)
     spin = Gtk.SpinButton(adjustment=adjustment, climb_rate=1, digits=0, numeric=True)
-    spin.get_accessible().set_name('Wallpaper blur size')
+    spin.get_accessible().set_name('Frame blur strength')
     pack_number(row, spin)
     parent.pack_start(row, False, False, 0)
-    parent.pack_start(Gtk.Label(label='Uses the wallpaper selected in PoeDeck. Set to 0 to turn off.', xalign=0, wrap=True), False, False, 0)
+    parent.pack_start(Gtk.Label(label=('On Hyprland this changes the compositor blur size for all blurred surfaces; '
+                                       '0 follows its existing setting. Elsewhere, it controls wallpaper sampling.'),
+                                xalign=0, wrap=True), False, False, 0)
 
 
-def bar_settings_panel(root, window, body, max_width=1200, provider=None, *, embedded=False):
+def bar_settings_panel(root, window, body, max_width=1200, provider=None, *, embedded=False,
+                       rail_settings=None):
     from gi.repository import Gtk
 
     body.get_style_context().add_class('poedeck-bar-editor')
@@ -919,7 +959,9 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None, *, emb
     body.pack_start(tabs, True, True, 0)
     pages = []
     tabs.set_scrollable(True)
-    for label in ('Appearance', 'Controls', 'Desktop', 'System', 'Theme Manager'):
+    page_names = ('Top bar', 'Bar controls', 'Side bar', 'Desktop', 'System', 'Theme Manager') if rail_settings else (
+        'Top bar', 'Bar controls', 'Desktop', 'System', 'Theme Manager')
+    for label in page_names:
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=8)
@@ -930,7 +972,10 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None, *, emb
         scroll.add(contents)
         tabs.append_page(scroll, Gtk.Label(label=label))
         pages.append(contents)
-    options, controls, desktop, system, theme_page = pages
+    if rail_settings:
+        options, controls, rail_page, desktop, system, theme_page = pages
+    else:
+        options, controls, desktop, system, theme_page = pages
 
     session = (root / 'bar-preview.lock').open('a')
     try:
@@ -1030,19 +1075,19 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None, *, emb
                     control.set_value(height)
         publish()
 
-    options.pack_start(Gtk.Label(label='Appearance settings also apply to the attached side rail.',
+    options.pack_start(Gtk.Label(label='PoeDeck Frame appearance applies to the joined top and side surfaces.',
                                  xalign=0, wrap=True), False, False, 0)
-    if is_hyprland():
-        options.pack_start(Gtk.Label(label='Blur strength and corner radius follow Hyprland.', xalign=0), False, False, 0)
-    else:
+    if not is_hyprland():
         body.blur_toggle = Gtk.CheckButton(label='Blur behind the bar and attached rail', active=prefs['blur'])
         body.blur_toggle.connect('toggled', lambda widget: save('blur', widget.get_active()))
         options.pack_start(body.blur_toggle, False, False, 0)
-        low, high, _ = BAR_LIMITS['blurSize']
-        body.blur_adjustment = Gtk.Adjustment(value=prefs['blurSize'], lower=low, upper=high,
-                                             step_increment=1, page_increment=5)
-        body.blur_adjustment.connect('value-changed', lambda adj: save('blurSize', round(adj.get_value())))
-        pack_blur_size(options, body.blur_adjustment)
+    low, high, _ = BAR_LIMITS['blurSize']
+    body.blur_adjustment = Gtk.Adjustment(value=prefs['blurSize'], lower=low, upper=high,
+                                         step_increment=1, page_increment=5)
+    body.blur_adjustment.connect('value-changed', lambda adj: save('blurSize', round(adj.get_value())))
+    pack_blur_size(options, body.blur_adjustment)
+    if is_hyprland():
+        options.pack_start(Gtk.Label(label='Corner radius follows Hyprland.', xalign=0), False, False, 0)
 
     density_row = Gtk.Box(spacing=8)
     density_row.pack_start(Gtk.Label(label='Interface density', xalign=0), True, True, 0)
@@ -1138,6 +1183,7 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None, *, emb
             row = Gtk.Box(spacing=8)
             row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
             control = Gtk.SpinButton.new_with_range(low, high, 1)
+            control.get_accessible().set_name('Monitor ' + label)
             handler = control.connect('value-changed', lambda widget, key=field: save_monitor(key, widget.get_value_as_int()))
             monitor_controls[field] = control, handler
             pack_number(row, control)
@@ -1321,9 +1367,11 @@ def bar_settings_panel(root, window, body, max_width=1200, provider=None, *, emb
         nonlocal linked
         linked = value
 
+    if rail_settings:
+        rail_settings(rail_page)
     from theme_editor import build_editor
     sync_manager = build_editor(root, theme_page, prefs, publish, wallpaper, linked, set_linked, base)
-    tabs.connect('switch-page', lambda _, page, index: sync_manager(False) if index == 4 else None)
+    tabs.connect('switch-page', lambda _, page, index: sync_manager(False) if index == len(pages) - 1 else None)
     render_rows()
     body.pack_start(notice, False, False, 0)
     if embedded:
@@ -1593,6 +1641,7 @@ def main():
         if is_hyprland():
             try:
                 set_bar_blur(args.value == 'on')
+                set_frame_blur_strength(root, effective_bar_preferences(root)['blurSize'])
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 print(f'Could not apply PoeDeck bar blur: {error}', file=sys.stderr)
                 return 1

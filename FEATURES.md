@@ -12,7 +12,7 @@ AUR helper are not needed for the dashboard itself.
 ## PoeDeck Control Hub
 
 Open **PoeDeck Control Hub** from the app launcher, the bar menu or the dashboard’s
-**Edit** button. **Edit Rail**, **Bar settings** and each card’s settings shortcut
+**Edit** button. **Edit Rail**, **PoeDeck Frame settings** and each card’s settings shortcut
 open their respective Hub pages. Use the sidebar search to filter sections by
 name or keyword. Press Enter to open the first match.
 
@@ -22,6 +22,14 @@ To arrange cards directly, open **Dashboard** on the dashboard workspace.
 **Save** applies the dashboard, rail and bar previews together. **Cancel**
 discards them. Actions marked as immediate, including switching providers,
 run independently of the draft.
+
+## PoeDeck Frame
+
+The native top bar and a joined side rail form **PoeDeck Frame**. Open its
+**Top bar** and **Side bar** sections in the Control Hub. They share the same
+gradient, opacity and blur strength when joined. A detached or bottom rail
+keeps its own appearance controls. The media pill includes previous, play/pause
+and next controls; clicking the artwork or title opens the larger player menu.
 
 ## Top bar
 
@@ -115,12 +123,12 @@ or **Unpin from rail**. Drag a pinned app to the leading or trailing half of
 another pin to insert it there. In **Favourites**, **Add apps** opens a searchable
 list of installed apps. **Recent** also shows recently used apps and offers
 **Clean recent apps** to clear closed apps from that history.
-Under **Edit → App rail**, choose whether to show the rail and move it left,
+Under **PoeDeck Frame → Side bar**, choose whether to show the rail and move it left,
 right, or bottom. Set the side width or the bottom rail's width and minimum height.
 Under **Edit Rail → Rail appearance**, **Running indicator** defaults to
 **Glow stand**. Open apps have a downward glow and closed apps a thin line.
 Choose **Dot** for the original running indicator instead.
-On Hyprland, set blur in **Top bar** for a joined rail or **Rail appearance** for a standalone rail. Even at zero opacity, blur uses a 3% fill so the compositor
+On Hyprland, set shared blur strength in **Top bar** or **Side bar** for a joined rail, or use **Rail appearance** for a standalone rail. Even at zero opacity, blur uses a 3% fill so the compositor
 can detect the rail. Turn off blur to restore full transparency.
 Below 64 px, the bottom rail reduces padding and scales icons down as needed.
 Larger icons and visible labels expand the rail only when they need more room.
@@ -174,12 +182,11 @@ Sleek connects the PoeDeck, maintenance, power profile, session power and
 right-click settings menus to the bar. Escape dismisses the drawer. The
 power profile menu marks the current profile and stays open on failure.
 
-**Top bar → Now playing beside the clock** shows a Smart Capsule for a
-playing or paused MPRIS player. The track appears to the left of the time
-and transport buttons to its right. The active player takes priority.
-The capsule follows the clock's position and adapts to available space.
-It drops previous and next first, then returns to the plain clock.
-Hide the clock or turn off the option to hide the capsule.
+**Top bar → Now playing beside the clock** shows a separate music pill for a
+playing or paused MPRIS player. It shows artwork, title, waveform, remaining
+time, and previous, play/pause and next controls. Click the artwork or title
+to open the larger player menu. On narrow bars, previous and next hide first.
+Turn off the option to hide the music pill.
 
 All native bar tray menus use the Power Profiles dropdown style. Right-click
 an app icon for its menu. Spotify, NetworkManager, Blueman and menu-only
@@ -199,17 +206,17 @@ its own workspace. Workspace 1 works normally when the dashboard is disabled.
 The side rail and native QuickShell bar form an L with a curved inner corner.
 The curve fits within Hyprland’s outer gaps and becomes square when the gap is zero. A narrower
 bar aligns to the same side. A shared tint continues down the rail.
-**Top bar** sets rounding, opacity, blur, edge highlights, border transparency,
+**PoeDeck Frame → Top bar** sets rounding, opacity, blur, edge highlights, border transparency,
 density and Sleek controls for both parts of the L. At zero rounding only
 workspace-facing edges have an outline. The inside bend stays curved.
 The shared radius is capped at half the bar height. Cards and dashboard
 background retain their own rounding.
 
-**App rail** controls position, app icons, labels and running indicators.
+**PoeDeck Frame → Side bar** controls position, app icons, labels and running indicators.
 Moving the rail to the bottom or using a different bar provider restores
 the rail's own appearance controls and saved values.
 
-Right-click the bar and choose **Bar settings** to change the native bar.
+Right-click the bar and choose **PoeDeck Frame settings** to change the native bar.
 Drag a slider or enter an exact value beside it. Changing opacity overrides the
 theme's bar opacity. Clear **Theme Manager → Keep my settings → Bar opacity**
 to follow the theme again.

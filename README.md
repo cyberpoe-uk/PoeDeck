@@ -62,7 +62,7 @@ For the same stable code as the website installer, check out a
 
 ## Apps rail
 
-Switch between **Recent** and **Favourites** in **Edit → App rail**. Right-click
+Switch between **Recent** and **Favourites** in **Control Hub → Side bar**. Right-click
 the rail to open its settings, add installed apps to Favourites, or clear closed
 apps from Recent. Drag a favourite onto another to swap them, or drop it outside
 the rail to remove it.
@@ -88,7 +88,7 @@ sample app and system data.
 
 - **Build a daily layout.** Start with **Day-to-day**, add System, Calendar, and
   Favourite Apps, then open **Edit → Layouts** to save your arrangement.
-- **Keep a launcher on other workspaces.** Open **Edit → App rail**, select
+- **Keep a launcher on other workspaces.** Open **Control Hub → Side bar**, select
   **Favourites**, set **Position** to **Bottom**, and enable **Show rail on all
   workspaces**. Right-click the rail and choose **Add apps**.
 - **Set up a homelab view.** Switch to **Homelab** and add cards for shares,

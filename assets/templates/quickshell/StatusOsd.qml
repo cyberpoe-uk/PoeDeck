@@ -6,6 +6,7 @@ PopupWindow {
     id: osd
     required property var bar
     required property var palette
+    required property real surfaceAlpha
     property string title: ""
     property real level: 0
     visible: false
@@ -28,10 +29,10 @@ PopupWindow {
     Rectangle {
         anchors.fill: parent
         radius: Math.max(8, osd.palette.systemRadius || 0)
-        color: osd.palette.card || osd.palette.surface || "#211c2f"
+        readonly property color fill: osd.palette.card || osd.palette.surface || "#211c2f"
+        color: Qt.rgba(fill.r, fill.g, fill.b, osd.surfaceAlpha)
         border.width: 1
         border.color: osd.palette.border || "#66537d"
-        opacity: .94
     }
     Column {
         anchors.fill: parent

@@ -7,6 +7,7 @@ PopupWindow {
     id: preview
     required property var bar
     required property var palette
+    required property real surfaceAlpha
     property var workspace: ({name: "", apps: []})
     property Item trigger
     readonly property var entries: workspace.apps || []
@@ -32,7 +33,8 @@ PopupWindow {
     Rectangle {
         anchors.fill: parent
         radius: preview.palette.systemRadius ?? preview.palette.style?.radius ?? 10
-        color: preview.palette.card || preview.palette.surface || "#211c2f"
+        readonly property color fill: preview.palette.card || preview.palette.surface || "#211c2f"
+        color: Qt.rgba(fill.r, fill.g, fill.b, preview.surfaceAlpha)
         border.width: 1
         border.color: preview.palette.border || "#66537d"
     }

@@ -404,7 +404,7 @@ class EditLayoutGeometry(unittest.TestCase):
         actions = app.edit_actions
         self.assertTrue(app.hub_active)
         self.assertIs(actions['Appearance'].get_parent(), actions['Top bar'].get_parent())
-        self.assertIs(actions['Decks'].get_parent(), actions['App rail'].get_parent())
+        self.assertIs(actions['Decks'].get_parent(), actions['Side bar'].get_parent())
         self.assertIn('Theme Manager', actions)
         search = app.hub_body.get_children()[0].get_children()[0]
         search.set_text('workspace icons')
@@ -425,17 +425,17 @@ class EditLayoutGeometry(unittest.TestCase):
         header = app.drawer.get_children()[0]
         close = next(control for control in header.get_children() if isinstance(control, Gtk.Button))
         close.clicked()
-        self.assertEqual(app.drawer_route[0], 'Edit dashboard')
+        self.assertFalse(app.drawer.get_visible())
+        self.assertIsNone(app.drawer_route)
         self.assertEqual(app.deck_preferences['appearance']['opacity'], .49)
-        app.cancel()
-        self.assertNotEqual(app.deck_preferences['appearance']['opacity'], .49)
+        self.assertEqual(self.native.Settings(self.root).deck_preferences['appearance']['opacity'], .49)
 
     def test_control_hub_shared_preview_and_direct_routes(self):
         app, Gtk = self.app, self.native.Gtk
         app.visible = False
         with patch.object(app, 'run') as run:
             app.open_app_rail_context_settings()
-            self.assertEqual(app.drawer_route[0], 'App rail')
+            self.assertEqual(app.drawer_route[0], 'Side bar')
             self.assertTrue(app.hub_active)
             run.assert_not_called()
         app.visible = True
@@ -451,13 +451,13 @@ class EditLayoutGeometry(unittest.TestCase):
         self.assertTrue(self.native.quicklauncher.effective_bar_preferences(self.root)['sleek'])
         app.edit_actions['Theme Manager'].clicked()
         self.assertIs(app.hub_bar, editor)
-        self.assertEqual(editor.pages.get_current_page(), 4)
+        self.assertEqual(editor.pages.get_current_page(), 5)
         app.cancel()
         self.assertFalse(self.native.quicklauncher.bar_preferences(self.root)['sleek'])
         self.assertFalse((self.root / 'bar-preview.json').exists())
         self.assertNotEqual(app.deck_preferences['appearance']['app_rail_radius'], 25)
         app.open_hub('bar')
-        app.edit_actions['App rail'].clicked()
+        app.edit_actions['Side bar'].clicked()
         app.deck_preferences['appearance']['app_rail_radius'] = 25
         app.save()
         self.assertFalse(app.drawer.get_visible())
@@ -990,14 +990,14 @@ class EditLayoutGeometry(unittest.TestCase):
         app = self.app
         with patch.object(self.native.quicklauncher, 'is_hyprland', return_value=False):
             app.open_settings('App rail')
-            rail = self.app_rail_controls()['Wallpaper blur size']
+            rail = self.app_rail_controls()['Frame blur strength']
             rail.set_value(7)
             app.open_hub('bar')
-            bar = self.app_rail_controls()['Wallpaper blur size']
+            bar = self.app_rail_controls()['Frame blur strength']
             self.assertEqual(bar.get_value_as_int(), 7)
             bar.set_value(3)
             app.open_settings('App rail')
-            self.assertEqual(self.app_rail_controls()['Wallpaper blur size'].get_value_as_int(), 3)
+            self.assertEqual(self.app_rail_controls()['Frame blur strength'].get_value_as_int(), 3)
             app.cancel()
 
     def test_rail_blur_preview_cancel_and_save(self):
@@ -1019,7 +1019,7 @@ class EditLayoutGeometry(unittest.TestCase):
         app, Gtk = self.app, self.native.Gtk
         app.deck_preferences['appearance']['rail_indicator'] = 'dot'
         app.edit_menu()
-        app.edit_actions['App rail'].clicked()
+        app.edit_actions['Side bar'].clicked()
         controls = self.app_rail_controls()
         recent = {'id': 'fixture.desktop', 'name': 'A long application label', 'icon': ''}
         app.deck_preferences['rail_pins'] = [recent['id']]

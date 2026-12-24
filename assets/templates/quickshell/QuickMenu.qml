@@ -134,7 +134,7 @@ PopupWindow {
         clip: menu.connected
         color: "transparent"
         gradient: menu.connected ? null : standardFill
-        SurfaceGradient { id: standardFill; palette: menu.palette }
+        SurfaceGradient { id: standardFill; palette: menu.palette; alpha: menu.barSurface.menuOpacity }
         DrawerSurface {
             id: drawer
             blurEnabled: menu.blurEnabled
@@ -179,7 +179,7 @@ PopupWindow {
                             return name.charAt(0).toUpperCase() + name.slice(1)
                         }
                         return ({media: "Now playing", audio: "Audio", network: "Network", bluetooth: "Bluetooth", spotify: "Spotify",
-                                 profiles: "Power profile", power: "Power", bar: "PoeDeck Bar"})[menu.page] || "PoeDeck"
+                                 profiles: "Power profile", power: "Power", bar: "PoeDeck Frame"})[menu.page] || "PoeDeck"
                     }
                     color: menu.palette.foreground || "#f7f0ff"
                     font.family: menu.palette.fontFamily || "Fira Sans"
@@ -286,7 +286,7 @@ PopupWindow {
                     {name: "Reload PoeDeck", icon: "view-refresh-symbolic", action: "reload"},
                     {name: "Update PoeDeck", icon: "software-update-available-symbolic", action: "update"}
                 ] : menu.page === "bar" ? [
-                    {name: "Bar settings", icon: "open-menu-symbolic", action: "bar-settings"}
+                    {name: "PoeDeck Frame settings", icon: "open-menu-symbolic", action: "bar-settings"}
                 ] : []
                 delegate: BarButton {
                     Layout.fillWidth: true

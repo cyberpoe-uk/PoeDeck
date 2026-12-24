@@ -45,6 +45,7 @@ ShellRoot {
     readonly property int iconSize: Math.min(buttonHeight - 4, Math.round(buttonSize * (sleek ? .6 : .5)))
     readonly property int textSize: Math.min(barPreferences.textSize || 14, Math.floor((barHeight - 8) / 1.5))
     readonly property bool blurEnabled: hyprland || barPreferences.blur === true
+    readonly property int frameBlurSize: barPreferences.blurSize || 0
     readonly property var laptopBatteries: UPower.devices.values.filter(device => device.isLaptopBattery && device.isPresent)
     readonly property var displayBattery: UPower.displayDevice
     readonly property var battery: laptopBatteries.length
@@ -54,7 +55,9 @@ ShellRoot {
     // Coalesce wallpaper palette updates and reloads before restoring the rule.
     readonly property string blurPalette: JSON.stringify(palette.wallpaperTop || []) + (palette.surface || "")
     onBlurEnabledChanged: if (hyprland && root) blurRefresh.restart()
+    onFrameBlurSizeChanged: if (hyprland && root) blurRefresh.restart()
     onBlurPaletteChanged: if (hyprland && root && blurEnabled) blurRefresh.restart()
+    Component.onCompleted: if (hyprland && root) blurRefresh.restart()
     Connections {
         target: shell.hyprland ? Hyprland : null
         function onRawEvent(event) {
@@ -330,6 +333,7 @@ ShellRoot {
                     id: statusOsd
                     bar: panel
                     palette: shell.palette
+                    surfaceAlpha: barBody.menuOpacity
                 }
                 Connections {
                     target: shell.audio
@@ -455,7 +459,7 @@ ShellRoot {
                     mirrorSide: panel.rightJoin
                     readonly property bool last: panel.rightJoin || shell.palette.vertical === true
                     readonly property var fills: shell.palette.fills || [shell.palette.surface || "#211c2f"]
-                    fillColor: fills[last ? fills.length - 1 : 0]
+                    fillColor: shell.palette.joinColor || fills[last ? fills.length - 1 : 0]
                     edgeColor: barEdge.colors[last ? barEdge.colors.length - 1 : 0]
                     topAlpha: barFill.alpha
                     topEdge: barEdge.visible ? barEdge.strokeOpacity : 0
@@ -501,15 +505,14 @@ ShellRoot {
                     height: panel.barHeight
                     radius: Math.min(height / 2, shell.palette.systemRadius ?? shell.barPreferences.rounding ?? 0)
                     readonly property real backgroundOpacity: (shell.palette.style?.bar ?? panel.preferences.opacity ?? 88) / 100
-                    readonly property real menuOpacity: quickMenu.visible && quickMenu.connected
-                        ? Math.max(.52, backgroundOpacity) : backgroundOpacity
+                    readonly property real menuOpacity: shell.hyprland && shell.blurEnabled
+                        ? Math.max(.03, backgroundOpacity) : backgroundOpacity
 
                     gradient: SurfaceGradient {
                         id: barFill
                         palette: shell.palette
                         // Hyprland skips pixels at or below the layer rule's .02 alpha cutoff.
-                        alpha: shell.hyprland && shell.blurEnabled
-                               ? Math.max(.03, barBody.menuOpacity) : barBody.menuOpacity
+                        alpha: barBody.menuOpacity
                         Behavior on alpha { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                     }
 
@@ -723,6 +726,7 @@ ShellRoot {
                     id: workspacePreview
                     bar: panel
                     palette: shell.palette
+                    surfaceAlpha: barBody.menuOpacity
                 }
 
                 BarButton {
@@ -799,7 +803,7 @@ ShellRoot {
                     ink: panel.controlInk("now-playing")
                     textSize: panel.textSize
                     barHeight: panel.barHeight
-                    maxWidth: Math.max(140, Math.min(360, barBody.width * .28))
+                    maxWidth: Math.max(220, Math.min(420, barBody.width * .32))
                     visible: shell.barPreferences.nowPlaying !== false && shell.showButton("now-playing") && !!player
                     onClicked: quickMenu.toggle("media", mediaCapsule)
                 }

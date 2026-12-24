@@ -40,6 +40,21 @@ class Quicklauncher(unittest.TestCase):
                 else:
                     self.assertEqual(command.call_count, 1)
 
+    def test_frame_blur_strength_preview_restores_original_hyprland_value(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE='test'):
+            root = Path(directory)
+            replies = [json.dumps({'int': 7}), 'ok', json.dumps({'int': 12})]
+            with patch.object(quicklauncher, 'hypr_command', side_effect=replies) as command:
+                quicklauncher.set_frame_blur_strength(root, 12)
+            state = quicklauncher.read_settings(root / 'state/blur-override.json')
+            self.assertEqual(state, {'session': 'test', 'original': 7, 'applied': 12})
+            self.assertIn('size=12', command.call_args_list[1].args[1])
+            replies = [json.dumps({'int': 12}), 'ok', json.dumps({'int': 7})]
+            with patch.object(quicklauncher, 'hypr_command', side_effect=replies) as command:
+                quicklauncher.set_frame_blur_strength(root, 0)
+            self.assertFalse((root / 'state/blur-override.json').exists())
+            self.assertIn('size=7', command.call_args_list[1].args[1])
+
     def test_bar_keeps_workspaces_and_moves_app_search_out_of_the_top_bar(self):
         with patch.dict(os.environ, {'XDG_CURRENT_DESKTOP': 'Hyprland'}):
             config = quicklauncher.bar_config(Path('/tmp/PoeDeck example'))

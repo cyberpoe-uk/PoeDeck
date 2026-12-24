@@ -9,6 +9,11 @@ import surface_theme as theme
 
 
 class SurfaceTheme(unittest.TestCase):
+    def test_join_colour_samples_the_bar_gradient(self):
+        self.assertEqual(theme.sample_stops(['#000000', '#ffffff'], .25), '#404040')
+        self.assertEqual(theme.sample_stops(['#000000', '#ff0000', '#ffffff'], .5), '#ff0000')
+        self.assertEqual(theme.sample_stops(['#000000', '#ffffff'], 2), '#ffffff')
+
     palette = dict(surface='#000000', start='#ff0000', end='#0000ff',
                    foreground='#ffffff', card='#121212')
 

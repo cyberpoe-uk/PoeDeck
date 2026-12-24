@@ -44,7 +44,7 @@ Item {
         text: media.title
         font.pixelSize: media.textSize
     }
-    implicitWidth: visible ? Math.min(maxWidth, Math.max(220, 128 + titleMetrics.width)) : 0
+    implicitWidth: visible ? Math.min(maxWidth, Math.max(220, 208 + titleMetrics.width)) : 0
     implicitHeight: barHeight - 4
 
     Timer {
@@ -68,6 +68,7 @@ Item {
         border.color: Qt.rgba(media.ink.r, media.ink.g, media.ink.b, .16)
         border.width: 1
     }
+    MouseArea { anchors.fill: parent; onClicked: media.clicked() }
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 10
@@ -90,6 +91,7 @@ Item {
         }
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 30
             spacing: 1
             Text {
                 Layout.fillWidth: true
@@ -111,6 +113,30 @@ Item {
             color: media.ink
             font.pixelSize: Math.max(9, media.textSize - 2)
         }
+        Repeater {
+            model: ["Previous", "Play/Pause", "Next"]
+            delegate: BarButton {
+                required property string modelData
+                Layout.preferredWidth: Math.max(21, media.barHeight - 14)
+                Layout.preferredHeight: Layout.preferredWidth
+                visible: modelData === "Play/Pause" || media.width >= 320
+                buttonSize: Layout.preferredWidth
+                maximumHeight: buttonSize
+                textSize: Math.max(9, media.textSize - 2)
+                poePalette: media.palette
+                foreground: media.ink
+                flat: true
+                iconName: modelData === "Previous" ? "media-previous" : modelData === "Next" ? "media-next" :
+                          media.player?.isPlaying ? "media-pause" : "media-play"
+                explanation: modelData
+                enabled: modelData === "Previous" ? !!media.player?.canGoPrevious :
+                         modelData === "Next" ? !!media.player?.canGoNext : !!media.player?.canTogglePlaying
+                onClicked: {
+                    if (modelData === "Previous") media.player.previous()
+                    else if (modelData === "Next") media.player.next()
+                    else media.player.togglePlaying()
+                }
+            }
+        }
     }
-    MouseArea { anchors.fill: parent; onClicked: media.clicked() }
 }

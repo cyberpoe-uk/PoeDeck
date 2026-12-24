@@ -27,7 +27,7 @@ import cairo
 import gi
 import quicklauncher
 import theme_manager
-from surface_theme import rounded_path, blend_colors, rgb_channels, stops_css, gradient_css, surface_stops, apply_gradient, button_styles, button_css
+from surface_theme import rounded_path, blend_colors, rgb_channels, stops_css, gradient_css, surface_stops, sample_stops, apply_gradient, button_styles, button_css
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('PangoCairo', '1.0')
@@ -1698,7 +1698,8 @@ class Dashboard:
         self.wallpaper_sample = None
         if self.guard and quicklauncher.is_hyprland():
             self.system_radius = quicklauncher.hyprland_rounding()
-            if (self.root / 'state/blur-override.json').exists():
+            if ((self.root / 'state/blur-override.json').exists() and
+                    quicklauncher.bar_preferences(self.root)['blurSize'] == 0):
                 threading.Thread(target=self.release_blur_override, daemon=True).start()
         if self.guard and self.guard.recover():
             print('Recovered the previous PoeDeck layout after an interrupted save.', file=sys.stderr)
@@ -2385,13 +2386,29 @@ class Dashboard:
             rail_opacity = max(.03, rail_opacity)
         self.joined_side = self.rail_side if not auto_hide or getattr(self, 'bar_revealed', False) else None
         self.rail_shoulder = self.corner_radius(height)
-        self.rail_offset = height if self.joined_side and auto_hide else 0
+        # Keep the two translucent surfaces adjacent. Painting the rail behind
+        # the bar composites their backgrounds twice and darkens the join.
+        self.rail_offset = height if self.joined_side else 0
         rail_base = palette['surface']
         rail_background = gradient_css(palette, rail_base, opacity=rail_opacity)
         rail_corners = f'{self.rail_radius:g}px'
         if self.joined_side:
+            fills = palette['fills']
+            if palette['vertical']:
+                join_color = fills[-1]
+            else:
+                bounds = self.monitor.get_geometry()
+                frame_prefs = quicklauncher.effective_bar_preferences(self.root)
+                monitor_prefs = frame_prefs['monitorOverrides'].get(self.display_key, {})
+                bar_width = max(1, bounds.width * monitor_prefs.get('width', frame_prefs['width']) / 100)
+                rail_width = round(appearance['app_rail_width'] * zoom) + 8
+                join_x = rail_width + self.rail_shoulder
+                if self.joined_side == 'right':
+                    join_x = bar_width - join_x
+                join_color = sample_stops(fills, join_x / bar_width)
+            palette['joinColor'] = join_color
             rail_corners = f'0 0 {rail_corners} {rail_corners}'
-            rail_background = stops_css(self.rail_stops(palette['fills']), True, rail_opacity)
+            rail_background = stops_css([join_color, *self.rail_stops(fills)[1:]], True, rail_opacity)
 
         stand_shadow = ('inset 0 -1px 0 ' + rgba('foreground', .18)
                         if appearance['rail_indicator'] == 'dot' else 'none')
@@ -3719,7 +3736,7 @@ class Dashboard:
             self.transaction=Transaction(self.settings.data)
 
     # One editor session owns both the dashboard draft and the bar preview lock.
-    HUB_BAR_PAGES = ('Top bar', 'Bar controls', 'Desktop', 'System', 'Theme Manager')
+    HUB_BAR_PAGES = ('Top bar', 'Bar controls', 'Side bar', 'Desktop', 'System', 'Theme Manager')
 
     def enter_hub(self):
         if not self.hub_active:
@@ -3735,15 +3752,17 @@ class Dashboard:
         self.drawer_route = None
         if section == 'bar':
             self.hub_bar_page(0)
-        elif section in ('rail', 'appearance'):
-            self.open_settings('App rail' if section == 'rail' else 'Appearance')
+        elif section == 'rail':
+            self.hub_bar_page(2)
+        elif section == 'appearance':
+            self.open_settings('Appearance')
         else:
             self.edit_menu()
 
     HUB_ICONS = {
         'Dashboard': 'layout-grid', 'Appearance': 'moon', 'Decks': 'panels-top-left',
         'Layouts': 'scan-line', 'Card refresh intervals': 'refresh-cw', 'Health monitoring': 'gauge',
-        'App rail': 'menu', 'Bar provider': 'monitor', 'Top bar': 'panels-top-left',
+        'Side bar': 'menu', 'Bar provider': 'monitor', 'Top bar': 'panels-top-left',
         'Bar controls': 'sliders-horizontal', 'Desktop': 'image', 'System': 'settings',
         'Theme Manager': 'leaf', 'Add / hide cards': 'layout-grid', 'Clock & date': 'rotate-ccw',
     }
@@ -3798,12 +3817,20 @@ class Dashboard:
             rows.append((item, (name + ' ' + keywords).casefold()))
 
         link('Dashboard', self.edit_menu, 'Move resize fit cards reset defaults', 'Edit dashboard')
-        link('App rail', lambda: self.open_settings('App rail'),
-             'Position icons spacing favourites blur opacity density rounding')
+        link('Appearance', lambda: self.open_settings('Appearance'), 'Dashboard cards glass colour opacity')
+        link('Decks', lambda: self.open_settings('Decks'), 'Dashboard decks profiles')
+        link('Layouts', lambda: self.open_settings('Layouts'), 'Dashboard layout sizes')
+        link('Clock & date', lambda: self.open_settings('Clock & date'), 'Dashboard clock date')
+        link('Health monitoring', lambda: self.open_settings('Health monitoring'), 'Dashboard health checks')
+        frame_heading = label('PoeDeck Frame', 'heading')
+        frame_heading.set_margin_top(10)
+        links.pack_start(frame_heading, False, False, 0)
         link('Bar provider', self.top_bar_settings, 'Native QuickShell or ML4W')
         for index, keywords in enumerate((
                 'Workspaces icons size clock text blur opacity density rounding auto-hide',
-                'Show hide order position buttons', 'Wallpaper accent login SDDM profile picture', 'Launcher window mode hypridle fastfetch',
+                'Show hide order position buttons',
+                'Position icons spacing favourites blur opacity density rounding app rail',
+                'Wallpaper accent login SDDM profile picture', 'Launcher window mode hypridle fastfetch',
                 'Palette themes import export')):
             link(self.HUB_BAR_PAGES[index], lambda i=index: self.hub_bar_page(i), keywords)
         empty = label('No matching settings', 'muted')
@@ -3822,7 +3849,8 @@ class Dashboard:
         if self.hub_bar is None:
             self.hub_bar = box(True, 6)
             self.hub_save_bar = quicklauncher.bar_settings_panel(
-                self.root, self.drawer.get_toplevel(), self.hub_bar, embedded=True)
+                self.root, self.drawer.get_toplevel(), self.hub_bar, embedded=True,
+                rail_settings=self.app_rail_settings)
         return self.hub_bar
 
     def hub_bar_page(self, index):
@@ -4215,7 +4243,8 @@ class Dashboard:
         if self.hub_active:
             heading.set_margin_top(6)
             heading.set_margin_end(8)
-        heading_text = 'Dashboard' if title == 'Edit dashboard' else title
+        heading_text = ('Dashboard' if title == 'Edit dashboard' else
+                        'PoeDeck Frame · ' + title if title in self.HUB_BAR_PAGES else title)
         caption = label('PoeDeck Control Hub  ·  ' + heading_text if self.hub_active else title, 'card-title')
         caption.get_style_context().add_class('panel-title')
         caption.set_xalign(.5)
@@ -4320,6 +4349,9 @@ class Dashboard:
         self.drawer_route = (title, lambda: reopen(current))
 
     def open_settings(self, section, tab='general'):
+        if section == 'App rail':
+            self.hub_bar_page(2)
+            return
         self.enter_hub()
         if section == 'Colours & transparency':
             section, tab = 'Appearance', 'colours'
@@ -4337,8 +4369,7 @@ class Dashboard:
         else:
             pages = {'Card refresh intervals': self.refresh_settings, 'Clock & date': self.clock_settings,
                      'Cards': self.card_settings, 'Layouts': self.profile_settings, 'Decks': self.deck_settings,
-                     'Health monitoring': self.health_settings, 'Add apps': self.favorite_apps_settings,
-                     'App rail': self.app_rail_settings}
+                     'Health monitoring': self.health_settings, 'Add apps': self.favorite_apps_settings}
             pages[section](content)
         reveal(self.drawer)
         self.message('Changes remain a preview until you Save · Cancel restores previous settings')
@@ -5299,20 +5330,22 @@ class Dashboard:
         section('Rail layout')
         toggle('Show app rail', 'show_recent_apps')
         blur = toggle('Blur behind the rail', 'app_rail_blur')
-        blur.set_tooltip_text('Blur the background behind the app rail independently of the top bar.')
+        blur.set_tooltip_text('Blur behind a detached or bottom rail. A joined side rail shares Frame blur.')
         mirror = None
+        editor = self.ensure_hub_bar()
+        parent.pack_start(label('Joined side rails share the Frame colour, opacity and blur strength.',
+                                'muted', wrap=True), False, False, 0)
+        quicklauncher.pack_blur_size(parent, editor.blur_adjustment)
         if not quicklauncher.is_hyprland():
             from gi.repository import GObject
-            editor = self.ensure_hub_bar()
-            if hasattr(editor, 'blur_adjustment'):
-                mirror = Gtk.CheckButton(label=editor.blur_toggle.get_label())
-                editor.blur_toggle.bind_property('active', mirror, 'active',
-                    GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
-                mirror.set_no_show_all(True)
-                parent.pack_start(mirror, False, False, 0)
-                quicklauncher.pack_blur_size(parent, editor.blur_adjustment)
+            mirror = Gtk.CheckButton(label=editor.blur_toggle.get_label())
+            editor.blur_toggle.bind_property('active', mirror, 'active',
+                GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+            mirror.set_no_show_all(True)
+            parent.pack_start(mirror, False, False, 0)
         else:
-            parent.pack_start(label('Blur strength and corner radius follow Hyprland.', 'muted'), False, False, 0)
+            parent.pack_start(label('Frame blur strength controls Hyprland blur for all blurred surfaces. '
+                                    'Corner radius follows Hyprland.', 'muted', wrap=True), False, False, 0)
         blur.set_no_show_all(True)
         toggle('Show rail on all workspaces', 'app_rail_standalone')
         toggle('Show workspace strip', 'app_rail_show_workspaces')
@@ -5348,7 +5381,7 @@ class Dashboard:
         section('Rail appearance')
         spin('Workspace text size', 'app_rail_workspace_text', (1, 54))
         choice('Running indicator', 'rail_indicator', RAIL_INDICATORS.items())
-        shared = label('This rail uses the Top bar settings for rounding, opacity, blur, edges and control style.',
+        shared = label('This rail uses PoeDeck Frame settings for rounding, opacity, blur, edges and control style.',
                        'muted', wrap=True)
         standalone = box(True, 8)
         for group in (shared, standalone):

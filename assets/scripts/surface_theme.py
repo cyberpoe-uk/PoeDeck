@@ -30,6 +30,17 @@ def blend_colors(base, tint, strength):
     return '#{:02x}{:02x}{:02x}'.format(*channels)
 
 
+def sample_stops(stops, fraction):
+    """Sample the same evenly spaced stops used by GTK and QuickShell."""
+    if not stops:
+        raise ValueError('Gradient needs at least one colour')
+    if len(stops) == 1:
+        return stops[0]
+    position = max(0, min(1, fraction)) * (len(stops) - 1)
+    index = min(len(stops) - 2, int(position))
+    return blend_colors(stops[index], stops[index + 1], position - index)
+
+
 # Rofi overlays each wallpaper colour at alpha 0x45 on the same surface.
 TINT = 0x45 / 255
 
